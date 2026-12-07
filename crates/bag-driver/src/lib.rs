@@ -1,22 +1,35 @@
 //! Baguette compiler driver library (Lane F).
 //!
-//! Orchestrates `lex -> parse -> resolve -> typecheck -> lower -> ownership -> codegen-rust`
-//! and (in Lane F) `bag.toml` loading, `cargo`/`rustc` invocation, and `bag-diagmap` reporting.
+//! Orchestrates `lex -> parse -> resolve -> typecheck -> lower -> ownership -> codegen-rust`,
+//! `bag.toml` manifest loading, `L0004` style enforcement, incremental FNV-1a caching,
+//! `rustc --error-format=json` invocation with `bag-diagmap` span mapping, and `bag explain`.
 
-use bag_bir::{BagiInterface, BirModule};
+pub mod cache;
+pub mod cli;
+pub mod manifest;
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use bag_bir::{pretty_print, BagiInterface, BirFn, BirModule, SmartPtrKind};
 use bag_codegen_rust::{CodegenConfig, CodegenOutput};
-use bag_diag::DiagnosticBag;
-use bag_diagmap::{SpanMapTable, SpanMapping};
+use bag_diag::{codes, Diagnostic, DiagnosticBag, LintKind};
+use bag_diagmap::{map_rustc_json, SpanMapTable, SpanMapping};
 use bag_ownership::OwnershipConfig;
-use bag_span::SourceMap;
-use bag_token::BlockStyle;
+use bag_span::{FileId, SourceMap, Span};
+use bag_token::{BlockStyle, TokenKind};
 
-/// Compilation options passed to the driver pipeline.
+use crate::cache::{compute_build_hash, IncrementalCache};
+use crate::manifest::{find_manifest_upwards, load_manifest, BagManifest};
+
+/// Compilation options passed to the frontend + BIR + codegen pipeline.
 #[derive(Clone, Debug, Default)]
 pub struct CompileOptions {
-    /// Promote lints (`implicit-clone`, `implicit-pointer`, etc.) to hard errors.
+    /// Promote lints (`implicit-clone`, `implicit-pointer`, `style-mismatch`, etc.) to hard errors.
     pub strict: bool,
-    /// Optional project default block style (emits `style-mismatch` if a file differs).
+    /// Optional project default block style (emits `L0004` `style-mismatch` if a file differs).
     pub project_style: Option<BlockStyle>,
     /// Codegen configuration.
     pub codegen: CodegenConfig,
@@ -41,16 +54,77 @@ impl CompileResult {
     }
 }
 
+/// Options for file/project builds (`bag build` / `bag run`).
+#[derive(Clone, Debug, Default)]
+pub struct BuildOptions {
+    pub release: bool,
+    pub strict: bool,
+    pub emit_rust: bool,
+    pub emit_bir: bool,
+    pub emit_bagi: bool,
+    pub output: Option<PathBuf>,
+    pub cache_dir: Option<PathBuf>,
+    pub style_override: Option<BlockStyle>,
+    pub codegen: CodegenConfig,
+    pub externs: Vec<(String, PathBuf)>,
+}
+
+/// Result of building a `.bag` file or project on disk.
+#[derive(Clone, Debug)]
+pub struct BuildOutput {
+    pub compile: CompileResult,
+    pub entry_path: PathBuf,
+    pub binary_path: Option<PathBuf>,
+    pub rust_path: Option<PathBuf>,
+    pub bir_path: Option<PathBuf>,
+    pub bagi_path: Option<PathBuf>,
+    pub cache_hit: bool,
+    pub rustc_args: Vec<String>,
+    pub rendered_diagnostics: String,
+}
+
+impl BuildOutput {
+    /// Returns `true` if compilation and backend linking succeeded without errors.
+    pub fn ok(&self) -> bool {
+        self.compile.ok()
+    }
+}
+
+/// Result of building and executing a Baguette binary (`bag run`).
+#[derive(Clone, Debug)]
+pub struct RunOutput {
+    pub build: BuildOutput,
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Summary of running `bag test`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TestRunReport {
+    pub passed: usize,
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+impl TestRunReport {
+    pub fn total(&self) -> usize {
+        self.passed + self.failed.len()
+    }
+
+    pub fn is_ok(&self) -> bool {
+        self.failed.is_empty()
+    }
+}
+
 /// Compiles a single `.bag` source file through the full compiler pipeline.
-///
-/// Phase 0 wires all lane stubs together; Lane F expands this with project/package builds,
-/// incremental caching, `rustc` execution, and `bag explain`.
 pub fn compile_source(name: &str, source: &str, opts: &CompileOptions) -> CompileResult {
     let mut sources = SourceMap::new();
     let file_id = sources.add_file(name, source);
     let mut diagnostics = DiagnosticBag::with_strict(opts.strict);
 
     let lex_out = bag_lexer::lex(file_id, source, &mut diagnostics);
+    check_project_style(file_id, &lex_out, opts.project_style, &mut diagnostics);
+
     let parse_out = bag_parser::parse(file_id, source, &lex_out.tokens, &mut diagnostics);
     let resolved = bag_resolve::resolve(&parse_out.arena, &parse_out.module, &mut diagnostics);
     let typed = bag_types::typecheck(
@@ -60,14 +134,24 @@ pub fn compile_source(name: &str, source: &str, opts: &CompileOptions) -> Compil
         &mut diagnostics,
     );
 
-    let module_name = name
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(name)
-        .trim_end_matches(".bag");
+    let module_name = module_name_from_path_str(name);
+
+    if diagnostics.has_errors() {
+        let bir = BirModule::new(module_name, file_id);
+        let interface = BagiInterface::from_module(&bir);
+        return CompileResult {
+            sources,
+            style: lex_out.style,
+            bir,
+            interface,
+            codegen: CodegenOutput::default(),
+            span_table: SpanMapTable::default(),
+            diagnostics,
+        };
+    }
 
     let mut bir = bag_lower::lower(
-        module_name,
+        &module_name,
         &parse_out.arena,
         &parse_out.module,
         &resolved,
@@ -84,8 +168,20 @@ pub fn compile_source(name: &str, source: &str, opts: &CompileOptions) -> Compil
     );
 
     let interface = BagiInterface::from_module(&bir);
-    let codegen = bag_codegen_rust::emit_rust(&bir, &opts.codegen, &mut diagnostics);
 
+    if diagnostics.has_errors() {
+        return CompileResult {
+            sources,
+            style: lex_out.style,
+            bir,
+            interface,
+            codegen: CodegenOutput::default(),
+            span_table: SpanMapTable::default(),
+            diagnostics,
+        };
+    }
+
+    let codegen = bag_codegen_rust::emit_rust(&bir, &opts.codegen, &mut diagnostics);
     let mappings = codegen
         .span_map
         .iter()
@@ -105,5 +201,886 @@ pub fn compile_source(name: &str, source: &str, opts: &CompileOptions) -> Compil
         codegen,
         span_table,
         diagnostics,
+    }
+}
+
+fn check_project_style(
+    file_id: FileId,
+    lex_out: &bag_lexer::LexOutput,
+    project_style: Option<BlockStyle>,
+    diagnostics: &mut DiagnosticBag,
+) {
+    let Some(expected) = project_style else {
+        return;
+    };
+    if lex_out.style == expected {
+        return;
+    }
+
+    let span = lex_out
+        .tokens
+        .iter()
+        .find(|t| matches!(t.kind, TokenKind::StylePragma(_)))
+        .or_else(|| lex_out.tokens.iter().find(|t| !t.is_eof()))
+        .map(|t| t.span)
+        .unwrap_or_else(|| Span::point(file_id, 0));
+
+    diagnostics.emit(
+        Diagnostic::lint(
+            LintKind::StyleMismatch,
+            format!(
+                "file uses `{}` block style, but project specifies `{}`",
+                lex_out.style, expected
+            ),
+        )
+        .with_primary_label(span, format!("expected `{expected}` block style here"))
+        .with_help(format!(
+            "convert this file to `{expected}` style or set `style = \"{}\"` in `bag.toml`",
+            lex_out.style
+        )),
+    );
+}
+
+fn module_name_from_path_str(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    base.strip_suffix(".bag").unwrap_or(base).to_owned()
+}
+
+/// Computes `rustc` flags for debug or release builds.
+pub fn rustc_flags_for(release: bool, manifest: Option<&BagManifest>) -> Vec<String> {
+    let mut args = vec!["--edition".to_owned(), "2021".to_owned()];
+    if release {
+        let profile = manifest
+            .map(|m| m.profile.release.clone())
+            .unwrap_or_default();
+        args.extend(profile.rustc_args());
+    } else {
+        args.push("-C".to_owned());
+        args.push("opt-level=0".to_owned());
+    }
+    args
+}
+
+/// Normalizes an executable path for the host platform (adding `.exe` on Windows if absent).
+pub fn normalize_exe_path(path: PathBuf) -> PathBuf {
+    if cfg!(windows) && path.extension().is_none() {
+        path.with_extension("exe")
+    } else {
+        path
+    }
+}
+
+/// Compiles generated Rust source with `rustc --error-format=json`, using the FNV-1a incremental
+/// cache to skip redundant builds when the Rust source, flags, and output artifact match.
+///
+/// Returns `Ok(true)` on cache hit and `Ok(false)` when `rustc` ran and succeeded (or failed with
+/// diagnostics recorded into `diags`).
+pub fn compile_rust_with_rustc(
+    rust_source: &str,
+    output_exe: &Path,
+    rustc_args: &[String],
+    span_table: &SpanMapTable,
+    diags: &mut DiagnosticBag,
+    cache_dir: Option<&Path>,
+    externs: &[(String, PathBuf)],
+) -> Result<bool, String> {
+    let exe_path = normalize_exe_path(output_exe.to_path_buf());
+    if let Some(parent) = exe_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create output dir `{}`: {e}", parent.display()))?;
+        }
+    }
+
+    let resolved_cache_dir = cache_dir.map(Path::to_path_buf).unwrap_or_else(|| {
+        exe_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .join(".bag-cache")
+    });
+    let cache = IncrementalCache::new(&resolved_cache_dir);
+    let build_hash = compute_build_hash(rust_source, rustc_args, &exe_path);
+
+    if cache.is_hit(&exe_path, build_hash) {
+        return Ok(true);
+    }
+
+    fs::create_dir_all(&resolved_cache_dir).map_err(|e| {
+        format!(
+            "failed to create cache dir `{}`: {e}",
+            resolved_cache_dir.display()
+        )
+    })?;
+
+    let stem = exe_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("bag_out");
+    let temp_rs = resolved_cache_dir.join(format!("{stem}-{build_hash:016x}.rs"));
+    fs::write(&temp_rs, rust_source)
+        .map_err(|e| format!("failed to write Rust source `{}`: {e}", temp_rs.display()))?;
+
+    let mut cmd = Command::new("rustc");
+    cmd.arg("--error-format=json")
+        .arg(&temp_rs)
+        .arg("-o")
+        .arg(&exe_path)
+        .args(rustc_args);
+
+    for (crate_name, rlib_path) in externs {
+        cmd.arg("--extern")
+            .arg(format!("{crate_name}={}", rlib_path.display()));
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("failed to invoke `rustc`: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let before = diags.error_count();
+        map_rustc_json(&stderr, span_table, diags);
+        if diags.error_count() == before {
+            let fallback = stderr.trim();
+            let msg = if fallback.is_empty() {
+                format!("`rustc` exited with status {}", output.status)
+            } else {
+                fallback.to_owned()
+            };
+            diags.emit(Diagnostic::error(codes::E0501, msg));
+        }
+        return Ok(false);
+    }
+
+    let _ = cache.record(&exe_path, build_hash);
+    Ok(false)
+}
+
+/// Resolves a file or project directory target into `(entry_bag_path, optional_manifest, project_root)`.
+pub fn resolve_target(target: &Path) -> Result<(PathBuf, Option<BagManifest>, PathBuf), String> {
+    if target.is_dir() {
+        let manifest_path = target.join("bag.toml");
+        if manifest_path.is_file() {
+            let manifest = load_manifest(&manifest_path)?;
+            let entry = manifest.resolve_entry(target)?;
+            return Ok((entry, Some(manifest), target.to_path_buf()));
+        }
+        for rel in ["src/main.bag", "main.bag"] {
+            let candidate = target.join(rel);
+            if candidate.is_file() {
+                return Ok((candidate, None, target.to_path_buf()));
+            }
+        }
+        return Err(format!(
+            "no `bag.toml` or entry `.bag` file found in `{}`",
+            target.display()
+        ));
+    }
+
+    if target.is_file() {
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if let Some(manifest_path) = find_manifest_upwards(parent) {
+            let manifest = load_manifest(&manifest_path)?;
+            let root = manifest_path.parent().unwrap_or(parent).to_path_buf();
+            return Ok((target.to_path_buf(), Some(manifest), root));
+        }
+        return Ok((target.to_path_buf(), None, parent.to_path_buf()));
+    }
+
+    Err(format!("path does not exist: `{}`", target.display()))
+}
+
+fn manifest_error_build_output(target: &Path, err: String, strict: bool) -> BuildOutput {
+    let mut sources = SourceMap::new();
+    let mut diagnostics = DiagnosticBag::with_strict(strict);
+    let manifest_file = if target.is_dir() {
+        target.join("bag.toml")
+    } else {
+        target.to_path_buf()
+    };
+    let name = manifest_file.to_string_lossy().replace('\\', "/");
+    if let Ok(text) = fs::read_to_string(&manifest_file) {
+        let fid = sources.add_file(&name, &text);
+        diagnostics.emit(
+            Diagnostic::error(codes::E0502, err)
+                .with_primary_label(Span::point(fid, 0), "invalid project manifest"),
+        );
+    } else {
+        diagnostics.emit(Diagnostic::error(codes::E0502, err));
+    }
+    let rendered = diagnostics.render_all(&sources);
+    let bir = BirModule::new("manifest_error", FileId::DUMMY);
+    let interface = BagiInterface::from_module(&bir);
+    BuildOutput {
+        compile: CompileResult {
+            sources,
+            style: BlockStyle::Indent,
+            bir,
+            interface,
+            codegen: CodegenOutput::default(),
+            span_table: SpanMapTable::default(),
+            diagnostics,
+        },
+        entry_path: target.to_path_buf(),
+        binary_path: None,
+        rust_path: None,
+        bir_path: None,
+        bagi_path: None,
+        cache_hit: false,
+        rustc_args: Vec::new(),
+        rendered_diagnostics: rendered,
+    }
+}
+
+/// Checks a `.bag` file or project directory without invoking `rustc`.
+pub fn check_file(target: &Path, opts: &CompileOptions) -> Result<CompileResult, String> {
+    let (entry, manifest, _root) = resolve_target(target)?;
+    let source = fs::read_to_string(&entry)
+        .map_err(|e| format!("failed to read `{}`: {e}", entry.display()))?;
+    let mut effective_opts = opts.clone();
+    if effective_opts.project_style.is_none() {
+        effective_opts.project_style = manifest.as_ref().and_then(|m| m.package.style);
+    }
+    let display_name = entry.to_string_lossy().replace('\\', "/");
+    Ok(compile_source(&display_name, &source, &effective_opts))
+}
+
+/// Builds a `.bag` file or project directory through the full pipeline and `rustc`.
+pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, String> {
+    let (entry, manifest, project_root) = match resolve_target(target) {
+        Ok(resolved) => resolved,
+        Err(err) if target.is_dir() && target.join("bag.toml").is_file() => {
+            return Ok(manifest_error_build_output(target, err, opts.strict));
+        }
+        Err(err) => return Err(err),
+    };
+
+    let source = fs::read_to_string(&entry)
+        .map_err(|e| format!("failed to read `{}`: {e}", entry.display()))?;
+
+    let project_style = opts
+        .style_override
+        .or_else(|| manifest.as_ref().and_then(|m| m.package.style));
+
+    let compile_opts = CompileOptions {
+        strict: opts.strict,
+        project_style,
+        codegen: opts.codegen,
+    };
+    let display_name = entry.to_string_lossy().replace('\\', "/");
+    let mut compile = compile_source(&display_name, &source, &compile_opts);
+
+    if !compile.ok() {
+        let rendered = compile.diagnostics.render_all(&compile.sources);
+        return Ok(BuildOutput {
+            compile,
+            entry_path: entry,
+            binary_path: None,
+            rust_path: None,
+            bir_path: None,
+            bagi_path: None,
+            cache_hit: false,
+            rustc_args: Vec::new(),
+            rendered_diagnostics: rendered,
+        });
+    }
+
+    let module_stem = compile.bir.name.clone();
+    let default_name = manifest
+        .as_ref()
+        .map(|m| m.package.name.as_str())
+        .unwrap_or(module_stem.as_str());
+    let profile_dir = if opts.release { "release" } else { "debug" };
+    let default_out_dir = project_root.join("target").join("bag").join(profile_dir);
+
+    let binary_path = normalize_exe_path(
+        opts.output
+            .clone()
+            .unwrap_or_else(|| default_out_dir.join(default_name)),
+    );
+    let artifact_dir = binary_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
+
+    fs::create_dir_all(&artifact_dir)
+        .map_err(|e| format!("failed to create output dir `{}`: {e}", artifact_dir.display()))?;
+
+    let mut bir_path = None;
+    if opts.emit_bir {
+        let p = artifact_dir.join(format!("{module_stem}.bir"));
+        fs::write(&p, pretty_print(&compile.bir))
+            .map_err(|e| format!("failed to write BIR `{}`: {e}", p.display()))?;
+        bir_path = Some(p);
+    }
+
+    let mut rust_path = None;
+    if opts.emit_rust {
+        let p = artifact_dir.join(format!("{module_stem}.rs"));
+        fs::write(&p, &compile.codegen.rust_source)
+            .map_err(|e| format!("failed to write Rust `{}`: {e}", p.display()))?;
+        rust_path = Some(p);
+    }
+
+    let mut bagi_path = None;
+    if opts.emit_bagi {
+        let p = artifact_dir.join(format!("{module_stem}.bagi"));
+        fs::write(&p, compile.interface.to_string())
+            .map_err(|e| format!("failed to write `.bagi` `{}`: {e}", p.display()))?;
+        bagi_path = Some(p);
+    }
+
+    let rustc_args = rustc_flags_for(opts.release, manifest.as_ref());
+    let cache_dir = opts
+        .cache_dir
+        .clone()
+        .unwrap_or_else(|| project_root.join("target").join("bag").join("cache"));
+
+    let cache_hit = compile_rust_with_rustc(
+        &compile.codegen.rust_source,
+        &binary_path,
+        &rustc_args,
+        &compile.span_table,
+        &mut compile.diagnostics,
+        Some(&cache_dir),
+        &opts.externs,
+    )?;
+
+    let rendered_diagnostics = compile.diagnostics.render_all(&compile.sources);
+    let final_bin = if compile.ok() {
+        Some(binary_path)
+    } else {
+        None
+    };
+
+    Ok(BuildOutput {
+        compile,
+        entry_path: entry,
+        binary_path: final_bin,
+        rust_path,
+        bir_path,
+        bagi_path,
+        cache_hit,
+        rustc_args,
+        rendered_diagnostics,
+    })
+}
+
+/// Builds and runs a Baguette file or project, returning its exit code and captured output.
+pub fn run_file(
+    target: &Path,
+    opts: &BuildOptions,
+    program_args: &[String],
+) -> Result<RunOutput, String> {
+    let build = build_file(target, opts)?;
+    if !build.ok() {
+        return Ok(RunOutput {
+            build,
+            exit_code: None,
+            stdout: String::new(),
+            stderr: String::new(),
+        });
+    }
+
+    let Some(bin) = &build.binary_path else {
+        return Err("build succeeded but produced no binary path".to_owned());
+    };
+
+    let output = Command::new(bin)
+        .args(program_args)
+        .output()
+        .map_err(|e| format!("failed to execute `{}`: {e}", bin.display()))?;
+
+    Ok(RunOutput {
+        build,
+        exit_code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
+}
+
+/// Explains the inferred signature, borrow modes, generic bounds, and ownership details of
+/// `fn_name` in an in-memory `.bag` source unit.
+pub fn explain_fn(
+    name: &str,
+    source: &str,
+    fn_name: &str,
+    opts: &CompileOptions,
+) -> Result<String, String> {
+    let result = compile_source(name, source, opts);
+    if !result.ok() {
+        return Err(result.diagnostics.render_all(&result.sources));
+    }
+    format_fn_explanation(&result.bir, fn_name)
+}
+
+/// Explains the inferred signature of `fn_name` in a `.bag` file on disk.
+pub fn explain_file(path: &Path, fn_name: &str, opts: &CompileOptions) -> Result<String, String> {
+    let (entry, manifest, _root) = resolve_target(path)?;
+    let source = fs::read_to_string(&entry)
+        .map_err(|e| format!("failed to read `{}`: {e}", entry.display()))?;
+    let mut effective_opts = opts.clone();
+    if effective_opts.project_style.is_none() {
+        effective_opts.project_style = manifest.as_ref().and_then(|m| m.package.style);
+    }
+    let display_name = entry.to_string_lossy().replace('\\', "/");
+    explain_fn(&display_name, &source, fn_name, &effective_opts)
+}
+
+/// Formats a human-readable explanation of `fn_name` from a [`BirModule`].
+pub fn format_fn_explanation(bir: &BirModule, fn_name: &str) -> Result<String, String> {
+    let func = find_bir_fn(bir, fn_name).ok_or_else(|| {
+        let available: Vec<&str> = bir.functions.iter().map(|f| f.name.as_str()).collect();
+        if available.is_empty() {
+            format!("function `{fn_name}` not found in module `{}` (no functions)", bir.name)
+        } else {
+            format!(
+                "function `{fn_name}` not found in module `{}` (available: {})",
+                bir.name,
+                available.join(", ")
+            )
+        }
+    })?;
+
+    let mut out = String::new();
+    let vis = if func.is_pub { "pub " } else { "" };
+    let generics = if func.generics.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", bag_bir::format_generics(&func.generics))
+    };
+    let params: Vec<String> = func
+        .params
+        .iter()
+        .map(|p| {
+            if p.is_self {
+                format!("{}self", p.borrow.as_prefix())
+            } else {
+                format!(
+                    "{}: {}{}",
+                    p.name,
+                    p.borrow.as_prefix(),
+                    bag_bir::format_type(&p.ty)
+                )
+            }
+        })
+        .collect();
+    let raises = match &func.err_ty {
+        Some(err) => format!(" raises {}", bag_bir::format_type(err)),
+        None => String::new(),
+    };
+
+    out.push_str(&format!(
+        "{vis}def {}{}({}) -> {}{raises}\n",
+        func.name,
+        generics,
+        params.join(", "),
+        bag_bir::format_type(&func.ret_ty)
+    ));
+
+    if !func.generics.is_empty() {
+        out.push_str("  generics:\n");
+        for g in &func.generics {
+            if g.bounds.is_empty() {
+                out.push_str(&format!("    {}\n", g.name));
+            } else {
+                let bounds: Vec<String> = g
+                    .bounds
+                    .iter()
+                    .map(|b| b.trait_name.clone())
+                    .collect();
+                out.push_str(&format!("    {}: {}\n", g.name, bounds.join(" + ")));
+            }
+        }
+    }
+
+    if !func.params.is_empty() {
+        out.push_str("  params:\n");
+        for p in &func.params {
+            let is_mut = func
+                .local(p.local)
+                .map(|l| l.is_mut)
+                .unwrap_or(false);
+            let mut_note = if is_mut { " (mut)" } else { "" };
+            out.push_str(&format!(
+                "    {}: {} [borrow: {}]{mut_note}\n",
+                p.name,
+                bag_bir::format_type(&p.ty),
+                p.borrow
+            ));
+        }
+    }
+
+    out.push_str(&format!(
+        "  returns: {}\n",
+        bag_bir::format_type(&func.ret_ty)
+    ));
+    if let Some(err) = &func.err_ty {
+        out.push_str(&format!("  raises: {}\n", bag_bir::format_type(err)));
+    }
+
+    let mut_locals: Vec<String> = func
+        .locals
+        .iter()
+        .filter(|l| {
+            !func.params.iter().any(|p| p.local == l.id)
+                && (l.is_mut || l.ptr != SmartPtrKind::None)
+        })
+        .map(|l| {
+            let mut tags = Vec::new();
+            if l.is_mut {
+                tags.push("mut".to_owned());
+            }
+            if l.ptr != SmartPtrKind::None {
+                tags.push(format!("ptr: {}", l.ptr));
+            }
+            format!(
+                "    {}: {} [{}]",
+                l.name,
+                bag_bir::format_type(&l.ty),
+                tags.join(", ")
+            )
+        })
+        .collect();
+    if !mut_locals.is_empty() {
+        out.push_str("  locals:\n");
+        for line in mut_locals {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+
+    Ok(out)
+}
+
+fn find_bir_fn<'a>(bir: &'a BirModule, fn_name: &str) -> Option<&'a BirFn> {
+    if let Some(found) = bir.functions.iter().find(|f| f.name == fn_name) {
+        return Some(found);
+    }
+    if let Some((owner, method)) = fn_name.split_once('.').or_else(|| fn_name.split_once("::")) {
+        for s in &bir.structs {
+            if s.name == owner {
+                for &fid in &s.methods {
+                    if let Some(f) = bir.function(fid) {
+                        if f.name == method {
+                            return Some(f);
+                        }
+                    }
+                }
+            }
+        }
+        for e in &bir.enums {
+            if e.name == owner {
+                for &fid in &e.methods {
+                    if let Some(f) = bir.function(fid) {
+                        if f.name == method {
+                            return Some(f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Discovers and runs Baguette tests under `root` (`*_test.bag` or `tests/**/*.bag`).
+pub fn discover_and_run_tests(root: &Path, opts: &BuildOptions) -> Result<TestRunReport, String> {
+    let mut test_files = Vec::new();
+    collect_test_files(root, false, &mut test_files)?;
+    test_files.sort();
+
+    let mut report = TestRunReport::default();
+    for path in test_files {
+        let mut test_opts = opts.clone();
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("test");
+        let temp_out = env::temp_dir()
+            .join("bag-test")
+            .join(format!("{stem}-{}", cache::fnv1a_64(path.to_string_lossy().as_bytes())));
+        test_opts.output = Some(temp_out);
+
+        match run_file(&path, &test_opts, &[]) {
+            Ok(run) if run.build.ok() && run.exit_code == Some(0) => {
+                report.passed += 1;
+            }
+            Ok(run) if !run.build.ok() => {
+                report.failed.push((path, run.build.rendered_diagnostics));
+            }
+            Ok(run) => {
+                report.failed.push((
+                    path,
+                    format!(
+                        "test exited with {:?}\n{}{}",
+                        run.exit_code, run.stdout, run.stderr
+                    ),
+                ));
+            }
+            Err(err) => report.failed.push((path, err)),
+        }
+    }
+    Ok(report)
+}
+
+fn collect_test_files(dir: &Path, in_tests_dir: bool, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    if !dir.is_dir() {
+        return Err(format!("test directory does not exist: `{}`", dir.display()));
+    }
+    let entries = fs::read_dir(dir)
+        .map_err(|e| format!("failed to read `{}`: {e}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("dir entry error: {e}"))?;
+        let path = entry.path();
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if path.is_dir() {
+            if matches!(name, "target" | ".git" | ".worktrees" | ".bag-cache") {
+                continue;
+            }
+            let child_in_tests = in_tests_dir || name == "tests";
+            collect_test_files(&path, child_in_tests, out)?;
+        } else if path.extension().and_then(|s| s.to_str()) == Some("bag")
+            && (in_tests_dir || name.ends_with("_test.bag"))
+        {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bag_bir::builder::{expr_binary, expr_local, expr_move, ModuleBuilder};
+    use bag_bir::{BirBinOp, BirStmt, BirStmtKind, BirType, BorrowMode, GenericParam, TraitBound, TypeParamId};
+    use bag_diag::Severity;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        env::temp_dir().join(format!("bag-driver-test-{label}-{nanos}"))
+    }
+
+    #[test]
+    fn style_mismatch_emits_l0004_and_strict_promotes_to_error() {
+        // Stub lexer returns BlockStyle::Indent; setting project_style = Braces triggers L0004.
+        let normal = compile_source(
+            "demo.bag",
+            "def main():\n    pass\n",
+            &CompileOptions {
+                strict: false,
+                project_style: Some(BlockStyle::Braces),
+                ..CompileOptions::default()
+            },
+        );
+        assert!(normal.ok());
+        assert_eq!(normal.diagnostics.lint_count(), 1);
+        assert_eq!(
+            normal.diagnostics.diagnostics()[0].lint,
+            Some(LintKind::StyleMismatch)
+        );
+        assert_eq!(
+            normal.diagnostics.diagnostics()[0].code,
+            Some(codes::L0004)
+        );
+        assert_eq!(normal.diagnostics.diagnostics()[0].severity, Severity::Lint);
+
+        let strict = compile_source(
+            "demo.bag",
+            "def main():\n    pass\n",
+            &CompileOptions {
+                strict: true,
+                project_style: Some(BlockStyle::Braces),
+                ..CompileOptions::default()
+            },
+        );
+        assert!(!strict.ok());
+        assert_eq!(strict.diagnostics.error_count(), 1);
+        assert_eq!(strict.diagnostics.diagnostics()[0].severity, Severity::Error);
+        assert_eq!(
+            strict.diagnostics.diagnostics()[0].code,
+            Some(codes::L0004)
+        );
+    }
+
+    #[test]
+    fn rustc_compile_run_and_incremental_cache_work_end_to_end() {
+        let dir = unique_temp_dir("rustc-run");
+        let exe = normalize_exe_path(dir.join("hello_bin"));
+        let cache_dir = dir.join("cache");
+        let src = "fn main() {\n    println!(\"baguette-rustc-ok\");\n}\n";
+        let flags = rustc_flags_for(false, None);
+        let mut diags = DiagnosticBag::new();
+        let table = SpanMapTable::default();
+
+        // First compile -> cache miss
+        let hit1 = compile_rust_with_rustc(
+            src,
+            &exe,
+            &flags,
+            &table,
+            &mut diags,
+            Some(&cache_dir),
+            &[],
+        )
+        .unwrap();
+        assert!(!hit1);
+        assert!(!diags.has_errors());
+        assert!(exe.is_file());
+
+        // Execute compiled binary
+        let out = Command::new(&exe).output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "baguette-rustc-ok");
+
+        // Second compile with identical source & flags -> cache hit
+        let hit2 = compile_rust_with_rustc(
+            src,
+            &exe,
+            &flags,
+            &table,
+            &mut diags,
+            Some(&cache_dir),
+            &[],
+        )
+        .unwrap();
+        assert!(hit2);
+
+        // Changing flags (e.g. release mode) -> cache miss
+        let rel_flags = rustc_flags_for(true, None);
+        assert!(rel_flags.contains(&"opt-level=3".to_owned()));
+        assert!(rel_flags.contains(&"lto=fat".to_owned()));
+        assert!(rel_flags.contains(&"codegen-units=1".to_owned()));
+        assert!(rel_flags.contains(&"panic=abort".to_owned()));
+        let hit3 = compile_rust_with_rustc(
+            src,
+            &exe,
+            &rel_flags,
+            &table,
+            &mut diags,
+            Some(&cache_dir),
+            &[],
+        )
+        .unwrap();
+        assert!(!hit3);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rustc_error_json_is_mapped_to_bag_span() {
+        let dir = unique_temp_dir("rustc-err");
+        let exe = normalize_exe_path(dir.join("bad_bin"));
+        let cache_dir = dir.join("cache");
+
+        let mut sm = SourceMap::new();
+        let bag_src = "def main():\n    x: int = \"oops\"\n";
+        let fid = sm.add_file("err.bag", bag_src);
+        let bad_off = bag_src.find("\"oops\"").unwrap() as u32;
+        let table = SpanMapTable::new(vec![SpanMapping {
+            rs_line: 2,
+            rs_col: 5,
+            bag_span: Span::new(fid, bad_off, bad_off + 6),
+        }]);
+
+        let rust_src = "fn main() {\n    let x: i32 = \"oops\";\n}\n";
+        let flags = rustc_flags_for(false, None);
+        let mut diags = DiagnosticBag::new();
+
+        let hit = compile_rust_with_rustc(
+            rust_src,
+            &exe,
+            &flags,
+            &table,
+            &mut diags,
+            Some(&cache_dir),
+            &[],
+        )
+        .unwrap();
+        assert!(!hit);
+        assert!(diags.has_errors());
+        let rendered = diags.render_all(&sm);
+        assert!(rendered.contains("err.bag:2:14"));
+        assert!(rendered.contains("type mismatch"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_file_emits_bir_rust_bagi_and_loads_manifest() {
+        let dir = unique_temp_dir("emit");
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("bag.toml"),
+            "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nstyle = \"indent\"\n",
+        )
+        .unwrap();
+        fs::write(dir.join("src/main.bag"), "def main():\n    pass\n").unwrap();
+
+        let out_bin = dir.join("out_bin");
+        let res = build_file(
+            &dir,
+            &BuildOptions {
+                emit_bir: true,
+                emit_rust: true,
+                emit_bagi: true,
+                output: Some(out_bin),
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert!(res.bir_path.as_ref().unwrap().is_file());
+        assert!(res.rust_path.as_ref().unwrap().is_file());
+        assert!(res.bagi_path.as_ref().unwrap().is_file());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explain_formats_inferred_signature_and_borrow_modes() {
+        let mut mb = ModuleBuilder::new("math", FileId(0));
+        let mut f = mb.start_fn("combine", BirType::Str).set_pub(true);
+        let t_id = TypeParamId(0);
+        f.add_generic(GenericParam {
+            id: t_id,
+            name: "T".into(),
+            bounds: vec![TraitBound::simple("Add")],
+        });
+        let t_ty = BirType::TypeParam {
+            id: t_id,
+            name: "T".into(),
+        };
+        let a = f.add_param("a", t_ty.clone(), BorrowMode::SharedRef);
+        let b = f.add_param("b", t_ty.clone(), BorrowMode::MutRef);
+        let mut built = f.build();
+        built.ret_ty = t_ty.clone();
+        built.err_ty = Some(BirType::Str);
+        built.body.push(BirStmt::new(
+            BirStmtKind::Return(Some(expr_binary(
+                BirBinOp::Add,
+                expr_move(expr_local(a, t_ty.clone())),
+                expr_move(expr_local(b, t_ty.clone())),
+                t_ty,
+            ))),
+            Span::dummy(),
+        ));
+        mb.push_fn(built);
+        let module = mb.build();
+
+        let explanation = format_fn_explanation(&module, "combine").unwrap();
+        assert!(explanation.contains("pub def combine[T: Add](a: &T, b: &mut T) -> T raises str"));
+        assert!(explanation.contains("[borrow: &]"));
+        assert!(explanation.contains("[borrow: &mut]"));
+        assert!(explanation.contains("raises: str"));
     }
 }
