@@ -1,0 +1,54 @@
+[workspace]
+resolver = "2"
+members = [
+    # Frozen contract crates (Phase 0)
+    "crates/bag-span",
+    "crates/bag-diag",
+    "crates/bag-token",
+    "crates/bag-ast",
+    "crates/bag-bir",
+    # Parallel lane crates (Lanes A-F)
+    "crates/bag-lexer",
+    "crates/bag-parser",
+    "crates/bag-resolve",
+    "crates/bag-types",
+    "crates/bag-lower",
+    "crates/bag-ownership",
+    "crates/bag-codegen-rust",
+    "crates/bag-diagmap",
+    "crates/bag-driver",
+    # Runtime & testing harness
+    "runtime/bag-std",
+    "crates/bag-spec-runner",
+    "tests/bir-fixtures",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+bag-span = { path = "crates/bag-span" }
+bag-diag = { path = "crates/bag-diag" }
+bag-token = { path = "crates/bag-token" }
+bag-ast = { path = "crates/bag-ast" }
+bag-bir = { path = "crates/bag-bir" }
+bag-lexer = { path = "crates/bag-lexer" }
+bag-parser = { path = "crates/bag-parser" }
+bag-resolve = { path = "crates/bag-resolve" }
+bag-types = { path = "crates/bag-types" }
+bag-lower = { path = "crates/bag-lower" }
+bag-ownership = { path = "crates/bag-ownership" }
+bag-codegen-rust = { path = "crates/bag-codegen-rust" }
+bag-diagmap = { path = "crates/bag-diagmap" }
+bag-driver = { path = "crates/bag-driver" }
+bag-std = { path = "runtime/bag-std" }
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

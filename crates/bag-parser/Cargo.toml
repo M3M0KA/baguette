@@ -1,0 +1,15 @@
+[package]
+name = "bag-parser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+bag-span.workspace = true
+bag-diag.workspace = true
+bag-token.workspace = true
+bag-ast.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "bag-bir-fixtures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+bag-span.workspace = true
+bag-bir.workspace = true
+
+[lints]
+workspace = true

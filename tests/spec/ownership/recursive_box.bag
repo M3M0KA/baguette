@@ -1,0 +1,12 @@
+//! pending: awaiting Lane D recursive Box insertion and implicit-pointer lint
+//! lint: implicit-pointer
+//! stdout: 1
+
+struct Node:
+    value: int
+    next: Node?
+
+def main():
+    leaf = Node(2, None)
+    head = Node(1, leaf)
+    print(head.value)

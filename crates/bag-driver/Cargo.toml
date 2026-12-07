@@ -1,0 +1,28 @@
+[package]
+name = "bag-driver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bag"
+path = "src/main.rs"
+
+[dependencies]
+bag-span.workspace = true
+bag-diag.workspace = true
+bag-token.workspace = true
+bag-ast.workspace = true
+bag-bir.workspace = true
+bag-lexer.workspace = true
+bag-parser.workspace = true
+bag-resolve.workspace = true
+bag-types.workspace = true
+bag-lower.workspace = true
+bag-ownership.workspace = true
+bag-codegen-rust.workspace = true
+bag-diagmap.workspace = true
+
+[lints]
+workspace = true

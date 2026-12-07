@@ -1,0 +1,16 @@
+//! pending: awaiting Lane C/D/E raises + try/except lowering
+//! stdout: div-zero
+
+enum MathError:
+    DivZero
+
+def div(a: int, b: int) -> int raises MathError:
+    if b == 0:
+        raise MathError.DivZero
+    return a / b
+
+def main():
+    try:
+        print(div(10, 0))
+    except MathError:
+        print("div-zero")

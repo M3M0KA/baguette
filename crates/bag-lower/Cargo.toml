@@ -1,0 +1,17 @@
+[package]
+name = "bag-lower"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+bag-span.workspace = true
+bag-diag.workspace = true
+bag-ast.workspace = true
+bag-resolve.workspace = true
+bag-types.workspace = true
+bag-bir.workspace = true
+
+[lints]
+workspace = true

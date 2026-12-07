@@ -1,0 +1,14 @@
+[package]
+name = "bag-codegen-rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+bag-span.workspace = true
+bag-diag.workspace = true
+bag-bir.workspace = true
+
+[lints]
+workspace = true

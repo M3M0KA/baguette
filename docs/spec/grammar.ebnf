@@ -1,0 +1,203 @@
+(* ============================================================================
+ * Baguette v0 Reference Grammar (EBNF)
+ *
+ * Matches frozen contracts: `bag-token` (v0.1.0) and `bag-ast` (v0.1.0).
+ *
+ * Block Style Normalization (performed by `bag-lexer`):
+ *   - Every `.bag` file uses EITHER `indent` OR `braces` style, never both (E0001).
+ *   - Optional first-line pragma: `#! style: indent` or `#! style: braces`.
+ *   - Otherwise inferred from the first block header (`:` + indent vs `{`).
+ *   - In BOTH modes the lexer emits `BLOCK_OPEN`, `BLOCK_CLOSE`, and `NEWLINE`.
+ *   - In `indent` mode, the header `:` is consumed before `BLOCK_OPEN` (or inline suite);
+ *     in `braces` mode, `{` emits `BLOCK_OPEN` and `}` emits `BLOCK_CLOSE`, and `;` is optional.
+ *   - Inside `(...)`, `[...]`, and dict `{...}`, `NEWLINE` is suppressed in both modes.
+ * ============================================================================ *)
+
+Program         = [ STYLE_PRAGMA ] { NEWLINE } { Item { NEWLINE } } EOF ;
+
+(* ---- Items ---- *)
+
+Item            = [ "pub" ] ( FnDecl
+                            | StructDecl
+                            | EnumDecl
+                            | ProtocolDecl
+                            | TypeAliasDecl
+                            | ConstDecl )
+                | ImplDecl
+                | ImportDecl
+                | InlineRust ;
+
+FnDecl          = "def" IDENT [ GenericParams ] "(" [ ParamList ] ")"
+                  [ "->" TypeExpr ] [ "raises" TypeExpr ]
+                  ( Block | NEWLINE ) ;
+
+ParamList       = SelfParam [ "," Param { "," Param } ] [ "," ]
+                | Param { "," Param } [ "," ] ;
+SelfParam       = "self" ;
+Param           = IDENT [ ":" TypeExpr ] [ "=" Expr ] ;
+
+GenericParams   = "[" GenericParam { "," GenericParam } [ "," ] "]" ;
+GenericParam    = IDENT [ ":" TypeExpr { "+" TypeExpr } ] ;
+
+StructDecl      = "struct" IDENT [ GenericParams ] [ "(" TypeList ")" ]
+                  BLOCK_OPEN { StructMember { NEWLINE } } BLOCK_CLOSE ;
+StructMember    = FnDecl
+                | [ "pub" ] IDENT [ ":" TypeExpr ] [ "=" Expr ]
+                | "pass" ;
+
+EnumDecl        = "enum" IDENT [ GenericParams ]
+                  BLOCK_OPEN { EnumMember { NEWLINE } } BLOCK_CLOSE ;
+EnumMember      = FnDecl
+                | VariantDecl ;
+VariantDecl     = IDENT [ "(" [ VariantField { "," VariantField } [ "," ] ] ")" ] ;
+VariantField    = [ IDENT ":" ] TypeExpr ;
+
+ProtocolDecl    = "protocol" IDENT [ GenericParams ] [ "(" TypeList ")" ]
+                  BLOCK_OPEN { FnDecl { NEWLINE } } BLOCK_CLOSE ;
+
+ImplDecl        = "impl" [ GenericParams ] [ TypeExpr "for" ] TypeExpr
+                  BLOCK_OPEN { FnDecl { NEWLINE } } BLOCK_CLOSE ;
+
+TypeAliasDecl   = "type" IDENT [ GenericParams ] "=" TypeExpr ;
+
+ConstDecl       = "const" IDENT [ ":" TypeExpr ] "=" Expr ;
+
+ImportDecl      = "import" ModulePath [ "as" IDENT ]
+                | "from" ModulePath "import" ( "*" | ImportItem { "," ImportItem } [ "," ] ) ;
+ModulePath      = IDENT { "." IDENT } ;
+ImportItem      = IDENT [ "as" IDENT ] ;
+
+InlineRust      = "rust" [ ":" ] RAW_STRING ;
+
+(* ---- Blocks & Statements ---- *)
+
+Block           = BLOCK_OPEN { Stmt { NEWLINE | ";" } } BLOCK_CLOSE
+                | SimpleStmt ;
+
+Stmt            = SimpleStmt ( NEWLINE | ";" )
+                | CompoundStmt ;
+
+SimpleStmt      = "let" Pattern [ ":" TypeExpr ] "=" Expr
+                | "return" [ Expr ]
+                | "raise" Expr
+                | "break" [ Expr ]
+                | "continue"
+                | "pass"
+                | InlineRust
+                | Expr [ ":" TypeExpr ] "=" Expr
+                | Expr AugAssignOp Expr
+                | Expr ;
+
+AugAssignOp     = "+=" | "-=" | "*=" | "/=" | "//=" | "%=" | "**="
+                | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
+
+CompoundStmt    = IfStmt
+                | WhileStmt
+                | ForStmt
+                | MatchStmt
+                | TryStmt
+                | WithStmt
+                | SpawnStmt
+                | UnsafeStmt
+                | Item ;
+
+IfStmt          = "if" Expr Block
+                  { "elif" Expr Block }
+                  [ "else" Block ] ;
+
+WhileStmt       = "while" Expr Block ;
+
+ForStmt         = "for" Pattern "in" Expr Block ;
+
+MatchStmt       = "match" Expr BLOCK_OPEN { MatchArm { NEWLINE } } BLOCK_CLOSE ;
+MatchArm        = Pattern [ "if" Expr ] Block ;
+
+TryStmt         = "try" Block
+                  { "except" [ TypeExpr [ "as" IDENT ] ] Block }
+                  [ "finally" Block ] ;
+
+WithStmt        = "with" WithItem { "," WithItem } Block ;
+WithItem        = Expr [ "as" IDENT ] ;
+
+SpawnStmt       = "spawn" Block ;
+UnsafeStmt      = "unsafe" Block ;
+
+(* ---- Types ---- *)
+
+TypeList        = TypeExpr { "," TypeExpr } [ "," ] ;
+
+TypeExpr        = TypeAtom [ "?" ] ;
+
+TypeAtom        = "box" "[" TypeExpr "]"                  (* contextual `box` *)
+                | "shared" "[" TypeExpr "]"               (* contextual `shared` *)
+                | "(" [ TypeList ] ")" [ "->" TypeExpr [ "raises" TypeExpr ] ]
+                | "[" TypeExpr "]"
+                | "{" TypeExpr ":" TypeExpr "}"
+                | "Self"
+                | "_"
+                | ModulePath [ "[" TypeList "]" ] ;
+
+(* ---- Patterns ---- *)
+
+Pattern         = OrPattern ;
+OrPattern       = PatternAtom { "|" PatternAtom } ;
+PatternAtom     = "_"
+                | Literal
+                | "(" [ Pattern { "," Pattern } [ "," ] ] ")"
+                | Path [ "(" [ FieldPattern { "," FieldPattern } [ "," ] ] ")" ]
+                | Expr ( ".." | "..=" ) Expr ;
+FieldPattern    = [ IDENT ":" ] Pattern | ".." ;
+
+(* ---- Expressions (Pratt precedence, lowest to highest) ---- *)
+
+Expr            = IfExpr | OrExpr ;
+IfExpr          = OrExpr "if" OrExpr "else" Expr ;
+
+OrExpr          = AndExpr { "or" AndExpr } ;
+AndExpr         = NotExpr { "and" NotExpr } ;
+NotExpr         = "not" NotExpr | CompareExpr ;
+
+CompareExpr     = RangeExpr { CompareOp RangeExpr } ;
+CompareOp       = "==" | "!=" | "<" | "<=" | ">" | ">=" | "is" [ "not" ] | [ "not" ] "in" ;
+
+RangeExpr       = BitOrExpr [ ( ".." | "..=" ) BitOrExpr ] ;
+BitOrExpr       = BitXorExpr { "|" BitXorExpr } ;
+BitXorExpr      = BitAndExpr { "^" BitAndExpr } ;
+BitAndExpr      = ShiftExpr { "&" ShiftExpr } ;
+ShiftExpr       = AddExpr { ( "<<" | ">>" ) AddExpr } ;
+AddExpr         = MulExpr { ( "+" | "-" ) MulExpr } ;
+MulExpr         = UnaryExpr { ( "*" | "/" | "//" | "%" ) UnaryExpr } ;
+UnaryExpr       = ( "-" | "+" | "~" ) UnaryExpr | PowExpr ;
+PowExpr         = CastExpr [ "**" UnaryExpr ] ;           (* right-associative *)
+CastExpr        = PostfixExpr { "as" TypeExpr } ;
+
+PostfixExpr     = Primary { CallSuffix | FieldSuffix | IndexSuffix | "?" } ;
+CallSuffix      = [ "[" TypeList "]" ] "(" [ CallArg { "," CallArg } [ "," ] ] ")" ;
+CallArg         = [ IDENT "=" ] Expr ;
+FieldSuffix     = "." IDENT ;
+IndexSuffix     = "[" SliceOrExpr "]" ;
+SliceOrExpr     = [ Expr ] ":" [ Expr ] [ ":" [ Expr ] ] | Expr ;
+
+Primary         = Literal
+                | FString
+                | IDENT
+                | "self"
+                | "(" [ Expr { "," Expr } [ "," ] ] ")"
+                | "[" [ ListBody ] "]"
+                | "{" [ DictBody ] "}"
+                | "spawn" Block
+                | "unsafe" Block
+                | InlineRust ;
+
+ListBody        = Expr CompClause { CompClause }
+                | Expr { "," Expr } [ "," ] ;
+
+DictBody        = Expr ":" Expr CompClause { CompClause }
+                | Expr ":" Expr { "," Expr ":" Expr } [ "," ] ;
+
+CompClause      = "for" Pattern "in" Expr [ "if" Expr ] ;
+
+FString         = FSTR_START { FSTR_TEXT | FSTR_EXPR_START Expr [ FSTR_FMT_SPEC ] FSTR_EXPR_END } FSTR_END ;
+
+Literal         = INT | FLOAT | STRING | RAW_STRING | CHAR | "true" | "false" | "None" ;
+Path            = IDENT { ( "." | "::" ) IDENT } ;
