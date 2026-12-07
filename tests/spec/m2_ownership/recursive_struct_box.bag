@@ -1,4 +1,3 @@
-//! pending: awaiting M2 recursive Box inference
 //! lint: L0002
 //! stdout: 1
 

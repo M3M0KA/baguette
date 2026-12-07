@@ -23,6 +23,14 @@ impl Parser<'_, '_, '_> {
         types
     }
 
+    pub(crate) fn parse_stored_field_type(&mut self) -> TypeId {
+        let prev = self.in_stored_field_type;
+        self.in_stored_field_type = true;
+        let ty = self.parse_type();
+        self.in_stored_field_type = prev;
+        ty
+    }
+
     /// `TypeExpr = TypeAtom [ "?" ] ;`
     pub(crate) fn parse_type(&mut self) -> TypeId {
         let mut ty = self.parse_type_atom();
@@ -191,6 +199,31 @@ impl Parser<'_, '_, '_> {
                 self.arena.alloc_type(TypeExpr {
                     kind: TypeKind::Named { path, args },
                     span: start.merge(end),
+                })
+            }
+            TokenKind::Amp => {
+                let amp = self.advance();
+                if self.peek_kind() == TokenKind::Ident && self.slice(self.peek().span) == "mut" {
+                    self.advance();
+                }
+                let inner = self.parse_type();
+                let span = amp.span.merge(self.arena.ty(inner).span);
+                if self.in_stored_field_type {
+                    self.error(
+                        codes::E0307,
+                        span,
+                        "stored borrowed reference in struct or enum field is not supported in Baguette v1",
+                    );
+                } else {
+                    self.error(
+                        codes::E0103,
+                        amp.span,
+                        "explicit `&T` reference types are not part of Baguette syntax; borrows are inferred automatically",
+                    );
+                }
+                self.arena.alloc_type(TypeExpr {
+                    kind: TypeKind::Error,
+                    span,
                 })
             }
             _ => {

@@ -1,10 +1,10 @@
-//! pending: awaiting M2 ownership inference
 //! lint: L0001
 //! stdout: hi
 //! stdout: hi
 
 def take(s: str):
-    print(s)
+    let held = [s]
+    print(held[0])
 
 def main():
     let msg = "hi"

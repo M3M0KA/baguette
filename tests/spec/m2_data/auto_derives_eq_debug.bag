@@ -1,4 +1,3 @@
-//! pending: awaiting M2 auto-derives
 //! stdout: true
 
 struct Pair:

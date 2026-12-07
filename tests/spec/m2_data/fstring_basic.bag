@@ -1,4 +1,3 @@
-//! pending: awaiting M2 f-strings
 //! stdout: baguette v1
 
 def main():

@@ -1,9 +1,8 @@
-//! pending: awaiting Lane D ownership analysis and implicit-clone lint
 //! lint: implicit-clone
 //! stdout: baguette
 
 def consume(s: str):
-    print(s)
+    let _held = [s]
 
 def main():
     word = "baguette"

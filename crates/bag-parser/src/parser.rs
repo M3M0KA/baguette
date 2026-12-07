@@ -13,6 +13,7 @@ pub(crate) struct Parser<'src, 'tok, 'diag> {
     pub pos: usize,
     pub arena: AstArena,
     pub diags: &'diag mut DiagnosticBag,
+    pub in_stored_field_type: bool,
 }
 
 impl<'src, 'tok, 'diag> Parser<'src, 'tok, 'diag> {
@@ -29,6 +30,7 @@ impl<'src, 'tok, 'diag> Parser<'src, 'tok, 'diag> {
             pos: 0,
             arena: AstArena::new(),
             diags,
+            in_stored_field_type: false,
         }
     }
 

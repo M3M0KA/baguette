@@ -1,4 +1,3 @@
-//! pending: awaiting M2 struct field defaults
 //! stdout: 8080
 
 struct Config:

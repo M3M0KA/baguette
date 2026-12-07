@@ -1,4 +1,3 @@
-//! pending: awaiting M2 dict comprehensions
 //! stdout: 9
 
 def main():

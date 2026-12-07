@@ -798,6 +798,25 @@ mod tests {
     }
 
     #[test]
+    fn stored_ref_in_struct_field_emits_e0307() {
+        let mut b = TokenBuilder::new();
+        b.push(TokenKind::KwStruct, "struct")
+            .ident("Holder")
+            .open()
+            .ident("r")
+            .push(TokenKind::Colon, ":")
+            .push(TokenKind::Amp, "&")
+            .ident("int")
+            .nl()
+            .close();
+        let (src, toks) = b.finish();
+        let mut diags = DiagnosticBag::new();
+        let _ = parse(FileId(0), &src, &toks, &mut diags);
+        assert!(diags.has_errors());
+        assert_eq!(diags.diagnostics()[0].code, Some(codes::E0307));
+    }
+
+    #[test]
     fn decodes_string_raw_fstring_and_inline_rust_literals() {
         let mut b = TokenBuilder::new();
         b.push(TokenKind::KwRust, "rust")

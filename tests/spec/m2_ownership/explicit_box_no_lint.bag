@@ -1,4 +1,3 @@
-//! pending: awaiting M2 explicit box[T]
 //! strict
 //! stdout: 7
 

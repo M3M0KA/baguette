@@ -1,4 +1,3 @@
-//! pending: awaiting M2 match exhaustiveness check
 //! error: E0305
 
 enum Flag:

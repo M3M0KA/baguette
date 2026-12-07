@@ -336,7 +336,7 @@ impl Parser<'_, '_, '_> {
                 let (f_name, f_sp) = self.expect_ident().unwrap();
                 let mut f_end = f_sp;
                 let ty = if self.eat(TokenKind::Colon).is_some() {
-                    let t = self.parse_type();
+                    let t = self.parse_stored_field_type();
                     f_end = self.arena.ty(t).span;
                     Some(t)
                 } else {
@@ -442,9 +442,9 @@ impl Parser<'_, '_, '_> {
                             let id = self.advance();
                             let sym = self.intern_span(id.span);
                             self.advance(); // `:`
-                            (Some(sym), self.parse_type())
+                            (Some(sym), self.parse_stored_field_type())
                         } else {
-                            (None, self.parse_type())
+                            (None, self.parse_stored_field_type())
                         };
                         let vf_end = self.arena.ty(ty).span;
                         vfields.push(VariantField {
@@ -472,7 +472,7 @@ impl Parser<'_, '_, '_> {
                         if let Some((sf_name, sf_sp)) = self.expect_ident() {
                             let mut sf_end = sf_sp;
                             let ty = if self.eat(TokenKind::Colon).is_some() {
-                                let t = self.parse_type();
+                                let t = self.parse_stored_field_type();
                                 sf_end = self.arena.ty(t).span;
                                 Some(t)
                             } else {

@@ -1,4 +1,4 @@
-//! pending: awaiting M2 Rc<RefCell> inference
+//! pending: awaiting M2 fix
 //! lint: L0002
 //! stdout: 11
 

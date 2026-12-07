@@ -1,4 +1,4 @@
-//! pending: awaiting M2 match destructuring
+//! pending: awaiting M2 fix
 //! stdout: 12
 
 enum Shape:

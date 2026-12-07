@@ -1,4 +1,3 @@
-//! pending: awaiting M2 stored reference rejection (requires parser/typechecker &T handling for E0307)
 //! error: E0307
 
 struct Holder:

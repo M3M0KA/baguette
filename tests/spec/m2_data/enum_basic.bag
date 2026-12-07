@@ -1,4 +1,3 @@
-//! pending: awaiting M2 enums
 //! stdout: red
 
 enum Color:

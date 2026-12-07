@@ -1,4 +1,3 @@
-//! pending: awaiting Lane D recursive Box insertion and implicit-pointer lint
 //! lint: implicit-pointer
 //! stdout: 1
 
