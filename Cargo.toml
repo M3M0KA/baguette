@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = [".worktrees"]
 members = [
     # Frozen contract crates (Phase 0)
     "crates/bag-span",
