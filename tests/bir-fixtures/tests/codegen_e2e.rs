@@ -136,7 +136,7 @@ fn e2e_raises_and_try_propagate() {
     let module = bag_bir_fixtures::raises_try_module();
     let (out, stdout) = compile_and_run("raises_try", &module, &CodegenConfig::default());
     assert!(out.rust_source.contains("-> Result<(), MathErr>"));
-    assert!(out.rust_source.contains("return Err(MathErr::DivByZero);"));
+    assert!(out.rust_source.contains("return Result::Err(MathErr::DivByZero);"));
     // 84 / 2 + 8 = 50
     assert_eq!(stdout.trim_end(), "50");
 }
@@ -158,4 +158,22 @@ fn e2e_kitchen_sink() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines, vec!["sum=10, combined=12, len=3", "42", "99"]);
     assert!(!out.span_map.is_empty());
+}
+
+#[test]
+fn e2e_method_len_returns_i32() {
+    let module = bag_bir_fixtures::method_len_i32_module();
+    let (out, stdout) = compile_and_run("method_len_i32", &module, &CodegenConfig::default());
+    assert!(out.rust_source.contains("bag_len("));
+    // "alpha"(5) + "beta"(4) = 9, count = 2, "baguette" = 8
+    assert_eq!(stdout.trim_end(), "9 2 8");
+}
+
+#[test]
+fn e2e_try_except_result_block_iife() {
+    let module = bag_bir_fixtures::try_except_block_module();
+    let (out, stdout) = compile_and_run("try_except_block", &module, &CodegenConfig::default());
+    assert!(out.rust_source.contains("(|| -> Result<(), Err> {"));
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines, vec!["caught", "1"]);
 }

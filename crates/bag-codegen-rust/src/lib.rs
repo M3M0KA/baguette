@@ -205,4 +205,60 @@ mod tests {
         assert!(out.rust_source.contains("unsafe {"));
         assert!(out.rust_source.contains("let _ = 0;"));
     }
+
+    #[test]
+    fn emits_collection_len_method_as_bag_len_and_result_block_as_iife() {
+        use bag_bir::{BirCallee, BirLit};
+
+        let mut mb = ModuleBuilder::new("len_and_try", FileId(0));
+        let mut f = mb.start_fn("check", BirType::I32).set_pub(true);
+        let s = f.add_param("s", BirType::Str, BorrowMode::SharedRef);
+        let n = f.add_local("n", BirType::I32, false);
+        f.stmt_let(
+            n,
+            BirExpr::new(
+                BirExprKind::Call {
+                    callee: BirCallee::Method {
+                        receiver: Box::new(expr_local(
+                            s,
+                            BirType::borrowed(BorrowMode::SharedRef, BirType::Str),
+                        )),
+                        name: "len".into(),
+                    },
+                    type_args: Vec::new(),
+                    args: Vec::new(),
+                },
+                BirType::I32,
+                Span::dummy(),
+            ),
+        );
+        let res_ty = BirType::result(BirType::Unit, BirType::I32);
+        let blk = BirExpr::new(
+            BirExprKind::Block {
+                stmts: vec![BirStmt::new(BirStmtKind::Raise(expr_i32(7)), Span::dummy())],
+                tail: Some(Box::new(BirExpr::new(
+                    BirExprKind::Ok(Box::new(BirExpr::new(
+                        BirExprKind::Lit(BirLit::Unit),
+                        BirType::Unit,
+                        Span::dummy(),
+                    ))),
+                    res_ty.clone(),
+                    Span::dummy(),
+                ))),
+            },
+            res_ty,
+            Span::dummy(),
+        );
+        f.stmt_expr(blk);
+        f.stmt_return(Some(expr_copy(expr_local(n, BirType::I32))));
+        mb.push_fn(f.build());
+
+        let mut diags = DiagnosticBag::new();
+        let out = emit_rust(&mb.build(), &CodegenConfig::default(), &mut diags);
+        assert!(!diags.has_errors());
+        assert!(out.rust_source.contains("let n: i32 = bag_len(&s);"));
+        assert!(out.rust_source.contains("(|| -> Result<(), i32> {"));
+        assert!(out.rust_source.contains("return Result::Err(7);"));
+        assert!(out.rust_source.contains("Result::Ok(())"));
+    }
 }
