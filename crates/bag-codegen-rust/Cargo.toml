@@ -9,6 +9,7 @@ license.workspace = true
 bag-span.workspace = true
 bag-diag.workspace = true
 bag-bir.workspace = true
+bag-std.workspace = true
 
 [lints]
 workspace = true
