@@ -2006,6 +2006,9 @@ impl<'a> Emitter<'a> {
                 self.write(" }");
             }
             BirExprKind::Block { stmts, tail } => {
+                if self.try_emit_list_comp_collect(&expr.ty, stmts, tail.as_deref(), ctx) {
+                    return;
+                }
                 if matches!(expr.ty, BirType::Result { .. }) {
                     // Emit Result-typed blocks (e.g. `try:` bodies) as an IIFE closure so
                     // `?` and `return Result::Err(...)` exit the block and are caught by an
@@ -2068,6 +2071,95 @@ impl<'a> Emitter<'a> {
                 self.write(code);
             }
         }
+    }
+
+    fn try_emit_list_comp_collect(
+        &mut self,
+        block_ty: &BirType,
+        stmts: &[BirStmt],
+        tail: Option<&BirExpr>,
+        ctx: &FnCtx<'_>,
+    ) -> bool {
+        if !matches!(block_ty, BirType::List(_)) || stmts.len() != 2 {
+            return false;
+        }
+        let BirStmtKind::Let {
+            local: comp_local,
+            value: init_val,
+        } = &stmts[0].kind
+        else {
+            return false;
+        };
+        if !matches!(&init_val.kind, BirExprKind::List(elems) if elems.is_empty()) {
+            return false;
+        }
+        let Some(tail_expr) = tail else {
+            return false;
+        };
+        if expr_local_id(tail_expr) != Some(*comp_local) {
+            return false;
+        }
+        let BirStmtKind::For {
+            binding,
+            iter,
+            by_ref,
+            body,
+        } = &stmts[1].kind
+        else {
+            return false;
+        };
+        if body.len() != 1 {
+            return false;
+        }
+        let BirStmtKind::Expr(BirExpr {
+            kind:
+                BirExprKind::Call {
+                    callee: BirCallee::Method { receiver, name },
+                    args,
+                    ..
+                },
+            ..
+        }) = &body[0].kind
+        else {
+            return false;
+        };
+        if name != "push"
+            || args.len() != 1
+            || expr_local_id(receiver) != Some(*comp_local)
+            || expr_has_control_flow(&args[0])
+        {
+            return false;
+        }
+
+        let is_range = matches!(iter.kind, BirExprKind::Range { .. })
+            || matches!(
+                &iter.kind,
+                BirExprKind::Call {
+                    callee: BirCallee::Builtin(n),
+                    ..
+                } if n == "range" || n == "range_inclusive"
+            );
+        if !is_range && *by_ref != BorrowMode::Owned {
+            return false;
+        }
+
+        self.write("(");
+        self.emit_expr(iter, ctx, 0);
+        self.write(")");
+        if !is_range {
+            self.write(".into_iter()");
+        }
+        self.write(".map(|");
+        if ctx.local_is_mut(*binding) {
+            self.write("mut ");
+        }
+        self.write(&ctx.local_name(*binding));
+        self.write("| ");
+        self.emit_expr(&args[0], ctx, 0);
+        self.write(").collect::<");
+        self.emit_type(block_ty);
+        self.write(">()");
+        true
     }
 
     fn emit_call(
@@ -2562,6 +2654,81 @@ fn is_borrowed_str(expr: &BirExpr, ctx: &FnCtx<'_>) -> bool {
         BirExprKind::Move(inner) | BirExprKind::Copy(inner) => is_borrowed_str(inner, ctx),
         BirExprKind::Borrow(inner) => inner.ty == BirType::Str,
         _ => false,
+    }
+}
+
+fn expr_local_id(expr: &BirExpr) -> Option<LocalId> {
+    match &expr.kind {
+        BirExprKind::Local(id) => Some(*id),
+        BirExprKind::Move(inner)
+        | BirExprKind::Copy(inner)
+        | BirExprKind::Borrow(inner)
+        | BirExprKind::MutBorrow(inner) => expr_local_id(inner),
+        _ => None,
+    }
+}
+
+fn expr_has_control_flow(expr: &BirExpr) -> bool {
+    match &expr.kind {
+        BirExprKind::TryPropagate(_) | BirExprKind::Raise(_) => true,
+        BirExprKind::Unary { operand, .. }
+        | BirExprKind::Cast { expr: operand, .. }
+        | BirExprKind::Field { base: operand, .. }
+        | BirExprKind::Move(operand)
+        | BirExprKind::Copy(operand)
+        | BirExprKind::Borrow(operand)
+        | BirExprKind::MutBorrow(operand)
+        | BirExprKind::Clone { expr: operand, .. }
+        | BirExprKind::WrapPtr { expr: operand, .. }
+        | BirExprKind::UnwrapPtr { expr: operand, .. }
+        | BirExprKind::Some(operand)
+        | BirExprKind::Ok(operand)
+        | BirExprKind::Err(operand) => expr_has_control_flow(operand),
+        BirExprKind::Binary { lhs, rhs, .. }
+        | BirExprKind::Index {
+            base: lhs,
+            index: rhs,
+        } => expr_has_control_flow(lhs) || expr_has_control_flow(rhs),
+        BirExprKind::Call { callee, args, .. } => {
+            let callee_cf = match callee {
+                BirCallee::Method { receiver, .. } | BirCallee::Value(receiver) => {
+                    expr_has_control_flow(receiver)
+                }
+                _ => false,
+            };
+            callee_cf || args.iter().any(expr_has_control_flow)
+        }
+        BirExprKind::StructInit { fields, .. } => {
+            fields.iter().any(|(_, e)| expr_has_control_flow(e))
+        }
+        BirExprKind::EnumInit { fields, .. } => {
+            fields.iter().any(|(_, e)| expr_has_control_flow(e))
+        }
+        BirExprKind::Tuple(es) | BirExprKind::List(es) => es.iter().any(expr_has_control_flow),
+        BirExprKind::Dict(pairs) => pairs
+            .iter()
+            .any(|(k, v)| expr_has_control_flow(k) || expr_has_control_flow(v)),
+        BirExprKind::Format { parts } => parts.iter().any(|p| match p {
+            BirFormatPart::Literal(_) => false,
+            BirFormatPart::Expr { expr, .. } => expr_has_control_flow(expr),
+        }),
+        BirExprKind::Range { start, end, .. } => {
+            start.as_deref().is_some_and(expr_has_control_flow)
+                || end.as_deref().is_some_and(expr_has_control_flow)
+        }
+        BirExprKind::IfExpr {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            expr_has_control_flow(cond)
+                || expr_has_control_flow(then_expr)
+                || expr_has_control_flow(else_expr)
+        }
+        BirExprKind::Block { .. }
+        | BirExprKind::Spawn { .. }
+        | BirExprKind::UnsafeBlock { .. } => true,
+        BirExprKind::Lit(_) | BirExprKind::Local(_) | BirExprKind::InlineRust { .. } => false,
     }
 }
 
