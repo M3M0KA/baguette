@@ -730,3 +730,74 @@ fn resolves_impl_protocol_type_alias_const_import_and_or_patterns() {
     assert_eq!(resolved.def(impl_m_def).kind, DefKind::Method);
     assert_eq!(resolved.def(impl_m_def).parent, Some(resolved.item_defs[&struct_item]));
 }
+
+#[test]
+fn resolves_dotted_module_import_root() {
+    let mut b = TestBuilder::new();
+
+    // import std.math
+    // def main(): std.math.min(2, 5)
+    let std_sym = b.sym("std");
+    let math_sym = b.sym("math");
+    let min_sym = b.sym("min");
+    let imp_sp = b.span();
+    let imp_item = b.arena.alloc_item(Item {
+        kind: ItemKind::Import(ImportDecl {
+            kind: ImportKind::Module {
+                path: vec![std_sym, math_sym],
+                alias: None,
+            },
+            span: imp_sp,
+        }),
+        span: imp_sp,
+    });
+
+    let std_e = b.expr_ident("std");
+    let f1_sp = b.span();
+    let std_math = b.arena.alloc_expr(Expr {
+        kind: ExprKind::Field {
+            object: std_e,
+            field: math_sym,
+        },
+        span: f1_sp,
+    });
+    let f2_sp = b.span();
+    let std_math_min = b.arena.alloc_expr(Expr {
+        kind: ExprKind::Field {
+            object: std_math,
+            field: min_sym,
+        },
+        span: f2_sp,
+    });
+    let i2 = b.expr_int("2");
+    let i5 = b.expr_int("5");
+    let call_e = b.expr_call(std_math_min, vec![i2, i5]);
+    let s = b.stmt(StmtKind::Expr(call_e));
+    let main_body = b.block(vec![s]);
+    let main_sym = b.sym("main");
+    let main_sp = b.span();
+    let main_item = b.arena.alloc_item(Item {
+        kind: ItemKind::Fn(FnDecl {
+            vis: Visibility::Private,
+            name: main_sym,
+            generics: vec![],
+            self_param: None,
+            params: vec![],
+            ret_ty: None,
+            raises_ty: None,
+            body: Some(main_body),
+            span: main_sp,
+        }),
+        span: main_sp,
+    });
+
+    let module = b.module(vec![imp_item, main_item]);
+    let mut diags = DiagnosticBag::new();
+    let resolved = resolve(&b.arena, &module, &mut diags);
+
+    assert!(!diags.has_errors(), "unexpected errors: {:?}", diags.diagnostics());
+    let imp_def = resolved.item_defs[&imp_item];
+    assert_eq!(resolved.expr_resolutions[&std_e], imp_def);
+    assert_eq!(resolved.expr_resolutions[&std_math], imp_def);
+    assert_eq!(resolved.expr_resolutions[&std_math_min], imp_def);
+}

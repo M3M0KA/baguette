@@ -1954,7 +1954,7 @@ impl<'a> TypeChecker<'a> {
                         )),
                     );
                 }
-                false
+                true
             }
             StmtKind::Break(opt_e) => {
                 if let Some(e) = *opt_e {
@@ -2322,7 +2322,7 @@ impl<'a> TypeChecker<'a> {
                         self.int_lit_expr_index.insert(expr_id, idx);
                         let ty = Ty::Var(var);
                         if let Some(exp) = expected {
-                            let r = self.unifier.resolve_shallow(exp);
+                            let r = self.peel_option_and_smart_ptr(exp);
                             if r.is_integer() {
                                 let _ = self.unifier.unify(&ty, &r);
                             }
@@ -2346,7 +2346,7 @@ impl<'a> TypeChecker<'a> {
                 let var = self.unifier.fresh_float_lit();
                 let ty = Ty::Var(var);
                 if let Some(exp) = expected {
-                    let r = self.unifier.resolve_shallow(exp);
+                    let r = self.peel_option_and_smart_ptr(exp);
                     if r.is_float() {
                         let _ = self.unifier.unify(&ty, &r);
                     }
@@ -2809,9 +2809,11 @@ impl<'a> TypeChecker<'a> {
         if !in_same_scc && meta.body_checked {
             for &qv in &meta.quantified_vars {
                 let root = self.unifier.find_root(qv);
-                let kind = self.unifier.var_kind(root);
                 let constraints = self.unifier.var_constraints(root);
-                let fresh = self.unifier.fresh_var(kind);
+                // Always instantiate with `VarKind::General` so conflicting call sites
+                // (e.g. `f(1)` vs `f("str")` on a literal-constrained param) are both
+                // recorded and reported as multi-span `E0301` during finalization.
+                let fresh = self.unifier.fresh_var(VarKind::General);
                 let fresh_ty = Ty::Var(fresh);
                 for c in constraints {
                     self.unifier.add_constraint(&fresh_ty, c);
@@ -2993,6 +2995,9 @@ impl<'a> TypeChecker<'a> {
         span: Span,
     ) {
         if self.is_caught_by_try(callee_err) {
+            // Inside `try:`, `bag-lower` wraps the body in a `Result`-returning block where
+            // fallible calls propagate via `?` (`TryPropagate`) into the `except` match arms.
+            self.auto_try_exprs.insert(call_expr);
             return;
         }
         if let Some(enclosing_err) = self.current_err_ty.clone() {
@@ -3733,9 +3738,11 @@ impl<'a> TypeChecker<'a> {
         if !in_same_scc && meta.body_checked {
             for &qv in &meta.quantified_vars {
                 let root = self.unifier.find_root(qv);
-                let kind = self.unifier.var_kind(root);
                 let constraints = self.unifier.var_constraints(root);
-                let fresh = self.unifier.fresh_var(kind);
+                // Always instantiate with `VarKind::General` so conflicting call sites
+                // (e.g. `f(1)` vs `f("str")` on a literal-constrained param) are both
+                // recorded and reported as multi-span `E0301` during finalization.
+                let fresh = self.unifier.fresh_var(VarKind::General);
                 let fresh_ty = Ty::Var(fresh);
                 for c in constraints {
                     self.unifier.add_constraint(&fresh_ty, c);
@@ -4491,20 +4498,59 @@ impl<'a> TypeChecker<'a> {
     }
 
     // =========================================================================
-    // Unification Helpers (with `T -> T?` optional lifting in assignable sites)
+    // Unification Helpers (with `T -> T?` and `T -> SmartPtr(T)` lifting)
     // =========================================================================
 
-    fn check_assignable(&mut self, actual: &Ty, expected: &Ty, span: Span) {
+    fn peel_option_and_smart_ptr(&self, ty: &Ty) -> Ty {
+        let mut cur = self.unifier.resolve_shallow(ty);
+        loop {
+            match cur {
+                Ty::Option(inner) | Ty::SmartPtr { inner, .. } => {
+                    cur = self.unifier.resolve_shallow(&inner);
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn is_general_var(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Var(v) if self.unifier.var_kind(*v) == VarKind::General)
+    }
+
+    fn try_assign_with_lifting(&mut self, actual: &Ty, expected: &Ty) -> bool {
         let ra = self.unifier.resolve_shallow(actual);
         let re = self.unifier.resolve_shallow(expected);
 
-        // Allow implicit `T` -> `T?` lifting (e.g. `Node(1, leaf)` where `next: Node?`).
+        // Allow implicit `T -> T?` lifting (including numeric literals and nested
+        // `T -> Option(SmartPtr(T))` such as `next: box[Node]? = Node(...)`).
         if let Ty::Option(exp_inner) = &re {
-            if !matches!(ra, Ty::Option(_) | Ty::Var(_) | Ty::Error | Ty::Never)
-                && self.unifier.unify(&ra, exp_inner).is_ok()
-            {
-                return;
+            if !matches!(ra, Ty::Option(_) | Ty::Error | Ty::Never) && !self.is_general_var(&ra) {
+                if self.try_assign_with_lifting(&ra, exp_inner) {
+                    return true;
+                }
+                if self.unifier.unify(&ra, exp_inner).is_ok() {
+                    return true;
+                }
             }
+        }
+
+        // Allow implicit `T -> box[T]` / `T -> shared[T]` lifting (e.g.
+        // `let item: shared[Item] = Item(v=9)` or `let rc_val: shared[int] = 10`).
+        if let Ty::SmartPtr { inner, .. } = &re {
+            if !matches!(ra, Ty::SmartPtr { .. } | Ty::Error | Ty::Never)
+                && !self.is_general_var(&ra)
+                && self.unifier.unify(&ra, inner).is_ok()
+            {
+                return true;
+            }
+        }
+
+        false
+    }
+
+    fn check_assignable(&mut self, actual: &Ty, expected: &Ty, span: Span) {
+        if self.try_assign_with_lifting(actual, expected) {
+            return;
         }
         self.unify_or_error(actual, expected, span);
     }

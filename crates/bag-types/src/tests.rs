@@ -1067,9 +1067,10 @@ fn raises_auto_try_try_except_and_unhandled_e0304() {
     assert_eq!(diags.error_count(), 1, "diags: {:?}", diags.diagnostics());
     assert_eq!(diags.diagnostics()[0].code, Some(codes::E0304));
 
-    // `auto_try_exprs` contains the fallible call in `propagate`, NOT the one inside `try`/`except`.
+    // `auto_try_exprs` contains BOTH the fallible call in `propagate` AND the fallible call inside
+    // `try:` (which `bag-lower` lowers to `?` inside a `Result`-returning block caught by `except`).
     assert!(typed.auto_try_exprs.contains(&auto_try_call));
-    assert!(!typed.auto_try_exprs.contains(&call_in_try));
+    assert!(typed.auto_try_exprs.contains(&call_in_try));
     assert_eq!(typed.expr_types[&auto_try_call], BirType::I32);
 
     // `div` signature records `err_ty: Some(MathError)`.
@@ -1626,4 +1627,259 @@ fn loops_comprehensions_aliases_consts_protocols_spawn_unsafe_rust() {
         typed.fn_sigs[&resolved.item_defs[&run_item]].ret_ty,
         BirType::list(BirType::I32)
     );
+}
+
+#[test]
+fn smart_ptr_implicit_lifting_shared_box_and_optional_box() {
+    let mut b = AstBuilder::new();
+
+    // struct Item: v: int
+    let item_sym = b.sym("Item");
+    let v_sym = b.sym("v");
+    let int_t1 = b.ty_named("int");
+    let item_sp = b.span();
+    let item_decl = b.arena.alloc_item(Item {
+        kind: ItemKind::Struct(StructDecl {
+            vis: Visibility::Private,
+            name: item_sym,
+            generics: vec![],
+            protocols: vec![],
+            fields: vec![FieldDecl {
+                vis: Visibility::Private,
+                name: v_sym,
+                ty: Some(int_t1),
+                default: None,
+                span: b.span(),
+            }],
+            methods: vec![],
+            span: item_sp,
+        }),
+        span: item_sp,
+    });
+
+    // struct Node: val: int; next: box[Node]?
+    let node_sym = b.sym("Node");
+    let val_sym = b.sym("val");
+    let next_sym = b.sym("next");
+    let int_t2 = b.ty_named("int");
+    let node_t = b.ty_named("Node");
+    let box_node_t = b.ty_box(node_t);
+    let opt_box_node_t = b.ty_opt(box_node_t);
+    let node_sp = b.span();
+    let node_decl = b.arena.alloc_item(Item {
+        kind: ItemKind::Struct(StructDecl {
+            vis: Visibility::Private,
+            name: node_sym,
+            generics: vec![],
+            protocols: vec![],
+            fields: vec![
+                FieldDecl {
+                    vis: Visibility::Private,
+                    name: val_sym,
+                    ty: Some(int_t2),
+                    default: None,
+                    span: b.span(),
+                },
+                FieldDecl {
+                    vis: Visibility::Private,
+                    name: next_sym,
+                    ty: Some(opt_box_node_t),
+                    default: None,
+                    span: b.span(),
+                },
+            ],
+            methods: vec![],
+            span: node_sp,
+        }),
+        span: node_sp,
+    });
+
+    // def maybe_num(ok: bool) -> int?:
+    //     if ok: return 42
+    //     return None
+    let ok_t = b.ty_named("bool");
+    let p_ok = b.param("ok", Some(ok_t));
+    let int_t3 = b.ty_named("int");
+    let opt_int_t = b.ty_opt(int_t3);
+    let ok_use = b.ident("ok");
+    let lit42 = b.int("42");
+    let ret42 = b.stmt(StmtKind::Return(Some(lit42)));
+    let s_if = b.stmt(StmtKind::If {
+        cond: ok_use,
+        then_block: b.block(vec![ret42]),
+        elifs: vec![],
+        else_block: None,
+    });
+    let none_e = b.none_lit();
+    let ret_none = b.stmt(StmtKind::Return(Some(none_e)));
+    let maybe_fn = b.fn_item(
+        Visibility::Private,
+        "maybe_num",
+        vec![p_ok],
+        Some(opt_int_t),
+        None,
+        b.block(vec![s_if, ret_none]),
+    );
+
+    // def main():
+    //     let item: shared[Item] = Item(9)
+    //     let rc_int: shared[int] = 10
+    //     let leaf = Node(2, None)
+    //     let head = Node(1, leaf)   <-- lifts `Node -> box[Node]?`
+    let item_pat_sym = b.sym("item");
+    let item_pat = b.arena.alloc_pattern(Pattern {
+        kind: PatternKind::Ident(item_pat_sym),
+        span: b.span(),
+    });
+    let item_ref_t = b.ty_named("Item");
+    let shared_item_t = b.ty_shared(item_ref_t);
+    let item_ctor = b.ident("Item");
+    let n9 = b.int("9");
+    let item_call = b.call(item_ctor, vec![n9]);
+    let s1 = b.stmt(StmtKind::Let {
+        pattern: item_pat,
+        ty: Some(shared_item_t),
+        value: item_call,
+    });
+
+    let rc_pat_sym = b.sym("rc_int");
+    let rc_pat = b.arena.alloc_pattern(Pattern {
+        kind: PatternKind::Ident(rc_pat_sym),
+        span: b.span(),
+    });
+    let int_t4 = b.ty_named("int");
+    let shared_int_t = b.ty_shared(int_t4);
+    let n10 = b.int("10");
+    let s2 = b.stmt(StmtKind::Let {
+        pattern: rc_pat,
+        ty: Some(shared_int_t),
+        value: n10,
+    });
+
+    let leaf_pat_sym = b.sym("leaf");
+    let leaf_pat = b.arena.alloc_pattern(Pattern {
+        kind: PatternKind::Ident(leaf_pat_sym),
+        span: b.span(),
+    });
+    let node_ctor1 = b.ident("Node");
+    let n2 = b.int("2");
+    let none2 = b.none_lit();
+    let leaf_call = b.call(node_ctor1, vec![n2, none2]);
+    let s3 = b.stmt(StmtKind::Let {
+        pattern: leaf_pat,
+        ty: None,
+        value: leaf_call,
+    });
+
+    let head_pat_sym = b.sym("head");
+    let head_pat = b.arena.alloc_pattern(Pattern {
+        kind: PatternKind::Ident(head_pat_sym),
+        span: b.span(),
+    });
+    let node_ctor2 = b.ident("Node");
+    let n1 = b.int("1");
+    let leaf_use = b.ident("leaf");
+    let head_call = b.call(node_ctor2, vec![n1, leaf_use]);
+    let s4 = b.stmt(StmtKind::Let {
+        pattern: head_pat,
+        ty: None,
+        value: head_call,
+    });
+
+    let main_fn = b.fn_item(
+        Visibility::Private,
+        "main",
+        vec![],
+        None,
+        None,
+        b.block(vec![s1, s2, s3, s4]),
+    );
+
+    let (_resolved, typed, diags) = b.check(vec![item_decl, node_decl, maybe_fn, main_fn]);
+    assert!(!diags.has_errors(), "errors: {:?}", diags.diagnostics());
+    assert_eq!(
+        typed.pattern_types[&rc_pat],
+        BirType::smart_ptr(SmartPtrKind::Rc, BirType::I32)
+    );
+    assert_eq!(typed.expr_types[&lit42], BirType::I32);
+    assert_eq!(typed.expr_types[&n10], BirType::I32);
+}
+
+#[test]
+fn raise_only_body_diverges_and_conflicting_int_str_emits_e0301() {
+    let mut b = AstBuilder::new();
+
+    // enum Boom: Fail
+    let boom_sym = b.sym("Boom");
+    let fail_sym = b.sym("Fail");
+    let esp = b.span();
+    let boom_item = b.arena.alloc_item(Item {
+        kind: ItemKind::Enum(EnumDecl {
+            vis: Visibility::Private,
+            name: boom_sym,
+            generics: vec![],
+            variants: vec![VariantDecl {
+                name: fail_sym,
+                fields: VariantFields::Unit,
+                span: b.span(),
+            }],
+            methods: vec![],
+            span: esp,
+        }),
+        span: esp,
+    });
+
+    // def fail_now() -> int raises Boom: raise Boom.Fail
+    let b_id = b.ident("Boom");
+    let b_fail = b.field(b_id, "Fail");
+    let s_raise = b.stmt(StmtKind::Raise(b_fail));
+    let ret_int = b.ty_named("int");
+    let err_boom = b.ty_named("Boom");
+    let fail_fn = b.fn_item(
+        Visibility::Private,
+        "fail_now",
+        vec![],
+        Some(ret_int),
+        Some(err_boom),
+        b.block(vec![s_raise]),
+    );
+
+    // def takes_same(x): return x + 1
+    let x_e = b.ident("x");
+    let one = b.int("1");
+    let plus = b.binary(BinaryOp::Add, x_e, one);
+    let ret = b.stmt(StmtKind::Return(Some(plus)));
+    let px = b.param("x", None);
+    let takes_fn = b.fn_item(
+        Visibility::Private,
+        "takes_same",
+        vec![px],
+        None,
+        None,
+        b.block(vec![ret]),
+    );
+
+    // def main(): takes_same(1); takes_same("not-an-int")
+    let f1 = b.ident("takes_same");
+    let n1 = b.int("1");
+    let c1 = b.call(f1, vec![n1]);
+    let s1 = b.stmt(StmtKind::Expr(c1));
+    let f2 = b.ident("takes_same");
+    let s_lit = b.str_lit("not-an-int");
+    let c2 = b.call(f2, vec![s_lit]);
+    let s2 = b.stmt(StmtKind::Expr(c2));
+    let main_fn = b.fn_item(
+        Visibility::Private,
+        "main",
+        vec![],
+        None,
+        None,
+        b.block(vec![s1, s2]),
+    );
+
+    let (_resolved, _typed, diags) = b.check(vec![boom_item, fail_fn, takes_fn, main_fn]);
+    // Exactly 1 error: E0301 on conflicting callers (NO spurious E0300 on `fail_now`!).
+    assert_eq!(diags.error_count(), 1, "diags: {:?}", diags.diagnostics());
+    assert_eq!(diags.diagnostics()[0].code, Some(codes::E0301));
+    assert!(diags.diagnostics()[0].labels.len() >= 3);
 }
