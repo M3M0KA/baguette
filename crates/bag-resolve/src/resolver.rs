@@ -511,7 +511,8 @@ impl<'a> Resolver<'a> {
     ) {
         match &decl.kind {
             ImportKind::Module { path, alias } => {
-                let Some(&bound_sym) = alias.as_ref().or_else(|| path.last()) else {
+                // `import a.b` binds `a` (so `a.b.f()` resolves); `import a.b as c` binds `c`.
+                let Some(&bound_sym) = alias.as_ref().or_else(|| path.first()) else {
                     self.diags.emit(
                         Diagnostic::error(codes::E0202, "empty import path")
                             .with_primary_label(decl.span, "expected module path"),
