@@ -127,6 +127,17 @@ impl Printer {
         let _ = writeln!(self.out, "module {} {{", module.name);
         self.indent += 1;
 
+        for c in &module.consts {
+            self.pad();
+            let vis = if c.is_pub { "pub " } else { "" };
+            let _ = writeln!(
+                self.out,
+                "{vis}const {}: {} = {};",
+                c.name,
+                format_type(&c.ty),
+                format_expr(&c.value)
+            );
+        }
         for s in &module.structs {
             self.write_struct(s);
         }

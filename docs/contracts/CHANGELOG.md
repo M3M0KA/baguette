@@ -64,10 +64,18 @@ If a lane discovers a missing token, AST node, BIR variant, or diagnostic code:
 - `BorrowMode::{Owned, SharedRef, MutRef}`.
 - `SmartPtrKind::{None, Box, Rc, RcRefCell, Arc, ArcMutex, ArcRwLock}`.
 - `DeriveKind`, `TraitBound`, `GenericParam`, `BirType` (default `BirType::int() == BirType::I32`).
-- `BirModule`, `BirStruct`, `BirEnum`, `BirProtocol`, `BirImpl`, `BirFn`, `BirParam`, `BirLocal`,
-  `BirPlace`, `BirPattern`, `BirStmt`/`BirStmtKind`, `BirExpr`/`BirExprKind` (with explicit
-  `Move`, `Copy`, `Borrow`, `MutBorrow`, `Clone { implicit }`, `WrapPtr`, `UnwrapPtr`,
+- `BirModule`, `BirConst`, `BirStruct`, `BirEnum`, `BirProtocol`, `BirImpl`, `BirFn`, `BirParam`,
+  `BirLocal`, `BirPlace`, `BirPattern`, `BirStmt`/`BirStmtKind`, `BirExpr`/`BirExprKind` (with
+  explicit `Move`, `Copy`, `Borrow`, `MutBorrow`, `Clone { implicit }`, `WrapPtr`, `UnwrapPtr`,
   `TryPropagate`, `Raise`, `Spawn`, `UnsafeBlock`, `InlineRust`).
 - `BagiInterface` (`BagiInterface::from_module`, deterministic `Display`).
 - Deterministic pretty-printer (`pretty_print`, `format_type`, `format_expr`, `Display` impls).
 - Ergonomic builders (`builder::ModuleBuilder`, `builder::FnBuilder`, `expr_*` helpers).
+
+### Cross-Lane Handoff Contracts (Lane C -> Lane D)
+- `bag-resolve`: `DefId`, `DefKind`, `DefInfo`, `ResolvedModule` (`defs`, `top_level_defs`,
+  `item_defs`, `decl_defs`, `local_intro_stmts`, `expr_resolutions`, `pattern_resolutions`,
+  `type_resolutions`).
+- `bag-types`: `FnSig`, `StructTypeInfo`, `EnumTypeInfo`, `TypedModule` (`expr_types`,
+  `pattern_types`, `def_types`, `fn_sigs`, `structs`, `enums`, `call_type_args`,
+  `method_resolutions`, `auto_try_exprs`, `interface`).

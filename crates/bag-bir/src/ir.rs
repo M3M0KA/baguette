@@ -16,6 +16,7 @@ pub struct BirModule {
     pub name: String,
     pub file: FileId,
     pub imports: Vec<BirImport>,
+    pub consts: Vec<BirConst>,
     pub structs: Vec<BirStruct>,
     pub enums: Vec<BirEnum>,
     pub protocols: Vec<BirProtocol>,
@@ -31,6 +32,7 @@ impl BirModule {
             name: name.into(),
             file,
             imports: Vec::new(),
+            consts: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
             protocols: Vec::new(),
@@ -63,6 +65,16 @@ pub struct BirImport {
     pub alias: Option<String>,
     pub items: Vec<(String, Option<String>)>,
     pub wildcard: bool,
+    pub span: Span,
+}
+
+/// Module-level constant declaration in BIR (`const PI: f64 = 3.14159`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BirConst {
+    pub name: String,
+    pub is_pub: bool,
+    pub ty: BirType,
+    pub value: BirExpr,
     pub span: Span,
 }
 
