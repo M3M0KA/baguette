@@ -1,4 +1,3 @@
-//! pending: awaiting M4 unsafe block
 //! stdout: 99
 
 def main():

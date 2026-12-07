@@ -2268,7 +2268,7 @@ impl<'a> TypeChecker<'a> {
             ExprKind::Block(b) | ExprKind::Unsafe(b) => self.check_block(b, expected).0,
             ExprKind::Spawn(b) => {
                 self.check_block(b, None);
-                Ty::Unit
+                Ty::Opaque("JoinHandle".to_owned())
             }
             ExprKind::TryPropagate(inner) => self.check_try_propagate(*inner, span),
             ExprKind::Cast { expr: inner, ty } => {
@@ -3966,6 +3966,10 @@ impl<'a> TypeChecker<'a> {
             (Ty::Result { ok, .. }, "unwrap_or") if args.len() == 1 => {
                 self.check_assignable(&args[0].1, ok, args[0].2);
                 self.unify_or_error(result, ok, span);
+                true
+            }
+            (Ty::Opaque(name), "join") if args.is_empty() && name == "JoinHandle" => {
+                self.unify_or_error(result, &Ty::Unit, span);
                 true
             }
             _ => false,

@@ -1,4 +1,3 @@
-//! pending: awaiting M4 module imports
 //! stdout: 2
 
 import std.math

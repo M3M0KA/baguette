@@ -352,7 +352,7 @@ pub(crate) fn stdlib_method_modes(
         | "to_lowercase" | "split" | "clone" | "is_some" | "is_none" | "is_ok" | "is_err" => {
             (BorrowMode::SharedRef, BorrowMode::SharedRef)
         }
-        "unwrap" | "expect" | "unwrap_or" | "into_iter" => {
+        "unwrap" | "expect" | "unwrap_or" | "into_iter" | "join" => {
             // Copy Options/Results don't move, non-Copy Option/Result unwrap consumes receiver.
             match base {
                 BirType::Option(_) | BirType::Result { .. } | BirType::List(_) => {

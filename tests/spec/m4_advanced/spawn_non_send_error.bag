@@ -1,7 +1,9 @@
-//! pending: awaiting M4 spawn Send/Sync check
 //! error: E0403
 
+struct Holder:
+    rc_val: shared[int]
+
 def main():
-    let rc_val: shared[int] = 10
+    let holder = Holder(rc_val=10)
     let _h = spawn:
-        print(rc_val)
+        print(holder.rc_val)

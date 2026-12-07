@@ -273,6 +273,31 @@ impl<'a> Emitter<'a> {
         if imp.path.first().map(String::as_str) == Some("bag_std") {
             return;
         }
+        if imp.path.len() >= 2 && imp.path[0] == "std" && imp.path[1] == "math" {
+            self.maybe_line_directive(imp.span);
+            self.record_span(imp.span);
+            if imp.wildcard {
+                self.writeln("use __bag_rt::math::*;");
+            } else if !imp.items.is_empty() {
+                self.write("use __bag_rt::math::{");
+                for (i, (item, alias)) in imp.items.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.write(item);
+                    if let Some(a) = alias {
+                        self.write(" as ");
+                        self.write(a);
+                    }
+                }
+                self.writeln("};");
+            } else if let Some(alias) = &imp.alias {
+                self.write("use __bag_rt::math as ");
+                self.write(alias);
+                self.writeln(";");
+            }
+            return;
+        }
         self.maybe_line_directive(imp.span);
         self.record_span(imp.span);
         self.write("use ");
@@ -835,7 +860,13 @@ impl<'a> Emitter<'a> {
                 }
             },
             BirType::Ref { mode, inner } => self.emit_borrowed_type(*mode, inner),
-            BirType::Opaque(name) => self.write(name),
+            BirType::Opaque(name) => {
+                if name == "JoinHandle" {
+                    self.write("std::thread::JoinHandle<()>");
+                } else {
+                    self.write(name);
+                }
+            }
         }
     }
 
@@ -2061,7 +2092,12 @@ impl<'a> Emitter<'a> {
             }
             BirCallee::Builtin(name) => self.emit_builtin_call(name, args, ctx),
             BirCallee::External(path) => {
-                self.write(path);
+                if let Some(rest) = path.strip_prefix("std::math::") {
+                    self.write("__bag_rt::math::");
+                    self.write(rest);
+                } else {
+                    self.write(path);
+                }
                 self.emit_turbofish(type_args);
                 self.write("(");
                 let takes_str_ref = matches!(path.as_str(), "fs::read" | "fs::write" | "fs::exists");
@@ -2091,6 +2127,17 @@ impl<'a> Emitter<'a> {
                         self.emit_receiver(receiver, ctx);
                     }
                     self.write(")");
+                    return;
+                }
+                if name == "join"
+                    && args.is_empty()
+                    && matches!(
+                        peel_type(&receiver.ty),
+                        BirType::Opaque(n) if n == "JoinHandle" || n.starts_with("JoinHandle")
+                    )
+                {
+                    self.emit_receiver(receiver, ctx);
+                    self.write(".join().unwrap()");
                     return;
                 }
                 self.emit_receiver(receiver, ctx);

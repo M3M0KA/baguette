@@ -1,5 +1,5 @@
-//! pending: awaiting M4 spawn + Arc inference
 //! lint: L0002
+//! stdout: 42
 //! stdout: 42
 
 struct SharedCfg:
@@ -10,3 +10,4 @@ def main():
     let h = spawn:
         print(cfg.val)
     h.join()
+    print(cfg.val)

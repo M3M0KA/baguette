@@ -84,9 +84,9 @@ impl Parser<'_, '_, '_> {
             }
             _ => {
                 let stmt = self.parse_simple_stmt();
-                // Consume trailing statement separator if present; otherwise if we're not at a
-                // block close / EOF, report unexpected token and sync.
-                if !self.at_stmt_end() {
+                // Consume trailing statement separator if present; a trailing `BlockClose` (e.g.
+                // `let h = spawn: ...`) already terminates the statement.
+                if !self.at_stmt_end() && self.prev_kind() != Some(TokenKind::BlockClose) {
                     let tok = self.peek();
                     self.error(
                         codes::E0100,
@@ -135,7 +135,10 @@ impl Parser<'_, '_, '_> {
             }
             TokenKind::KwRaise => {
                 self.advance();
-                let expr = self.parse_expr();
+                let prev_allow_as = self.allow_as_cast;
+            self.allow_as_cast = false;
+            let expr = self.parse_expr();
+            self.allow_as_cast = prev_allow_as;
                 let end = self.arena.expr(expr).span;
                 self.arena.alloc_stmt(Stmt {
                     kind: StmtKind::Raise(expr),
@@ -385,7 +388,10 @@ impl Parser<'_, '_, '_> {
         loop {
             let pos_before = self.pos;
             let item_start = self.current_span();
+            let prev_allow_as = self.allow_as_cast;
+            self.allow_as_cast = false;
             let expr = self.parse_expr();
+            self.allow_as_cast = prev_allow_as;
             let mut item_end = self.arena.expr(expr).span;
             let binding = if self.eat(TokenKind::KwAs).is_some() {
                 if let Some((sym, sp)) = self.expect_ident() {

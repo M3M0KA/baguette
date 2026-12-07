@@ -1,4 +1,3 @@
-//! pending: awaiting M4 spawn + Arc<Mutex> inference
 //! lint: L0002
 //! stdout: 1
 

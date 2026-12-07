@@ -1,4 +1,3 @@
-//! pending: awaiting M4 inline rust item
 //! stdout: 123
 
 rust: """

@@ -546,8 +546,8 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             }
 
             StmtKind::With { items, body } => {
-                let mut inner_body = self.lower_block_with_tail_expr(&body);
-                for item in items.into_iter().rev() {
+                let mut lowered_items = Vec::with_capacity(items.len());
+                for item in items {
                     let resource = self.lower_expr(item.expr);
                     let binding = item.binding.map(|sym| {
                         let bname = self.lowerer.arena.resolve(sym).to_owned();
@@ -563,13 +563,17 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                         self.name_to_local.insert(bname, lid);
                         lid
                     });
+                    lowered_items.push((binding, resource, item.span));
+                }
+                let mut inner_body = self.lower_block_with_tail_expr(&body);
+                for (binding, resource, item_span) in lowered_items.into_iter().rev() {
                     inner_body = vec![BirStmt::new(
                         BirStmtKind::WithScope {
                             binding,
                             resource,
                             body: inner_body,
                         },
-                        item.span,
+                        item_span,
                     )];
                 }
                 out.extend(inner_body);
@@ -1714,6 +1718,17 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     }
                 }
 
+                if let Some(import_segs) = self.collect_import_field_chain(expr_id) {
+                    let ty = self.expr_type(expr_id).unwrap_or(BirType::Unit);
+                    return BirExpr::new(
+                        BirExprKind::InlineRust {
+                            code: import_segs.join("::"),
+                        },
+                        ty,
+                        span,
+                    );
+                }
+
                 // Also check if `object` resolved to `DefKind::Enum` (`MathError.DivZero`).
                 if let Some(&obj_def) = self.lowerer.resolved.expr_resolutions.get(object) {
                     if self.lowerer.resolved.def(obj_def).kind == DefKind::Enum {
@@ -2173,7 +2188,21 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             }
         }
 
-        // 2. Check resolved `callee_id` definition (struct ctor, enum variant ctor, fn, builtin, import).
+        // 2. Dotted import call (`std.math.min(...)`).
+        if let Some(import_segs) = self.collect_import_field_chain(callee_id) {
+            let lowered_args = args.iter().map(|a| self.lower_expr(a.value)).collect();
+            return BirExpr::new(
+                BirExprKind::Call {
+                    callee: BirCallee::External(import_segs.join("::")),
+                    type_args,
+                    args: lowered_args,
+                },
+                ret_ty.unwrap_or(BirType::Unit),
+                span,
+            );
+        }
+
+        // 3. Check resolved `callee_id` definition (struct ctor, enum variant ctor, fn, builtin, import).
         if let Some(&callee_def) = self.lowerer.resolved.expr_resolutions.get(&callee_id) {
             let def = self.lowerer.resolved.def(callee_def).clone();
             match def.kind {
@@ -2234,7 +2263,7 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             }
         }
 
-        // 3. Field call (`receiver.method(...)`, `Enum.Variant(...)`, `module.func(...)`).
+        // 4. Field call (`receiver.method(...)`, `Enum.Variant(...)`, `module.func(...)`).
         if let ExprKind::Field { object, field } = callee_expr.kind {
             let field_name = self.lowerer.arena.resolve(field).to_owned();
 
@@ -2558,6 +2587,26 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             ty,
             span,
         )
+    }
+
+    fn collect_import_field_chain(&self, expr_id: ExprId) -> Option<Vec<String>> {
+        match &self.lowerer.arena.expr(expr_id).kind {
+            ExprKind::Ident(sym) => {
+                let &def_id = self.lowerer.resolved.expr_resolutions.get(&expr_id)?;
+                let def = self.lowerer.resolved.def(def_id);
+                if def.kind == DefKind::Import {
+                    Some(vec![self.lowerer.arena.resolve(*sym).to_owned()])
+                } else {
+                    None
+                }
+            }
+            ExprKind::Field { object, field } => {
+                let mut prefix = self.collect_import_field_chain(*object)?;
+                prefix.push(self.lowerer.arena.resolve(*field).to_owned());
+                Some(prefix)
+            }
+            _ => None,
+        }
     }
 
     fn lower_call_args_for_fn(

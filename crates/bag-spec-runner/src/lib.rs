@@ -244,7 +244,7 @@ pub fn run_case(case: &SpecCase) -> SpecOutcome {
     }
 
     let name = case.path.to_string_lossy().replace('\\', "/");
-    let result = compile_source(
+    let mut result = compile_source(
         &name,
         &case.source,
         &CompileOptions {
@@ -253,6 +253,26 @@ pub fn run_case(case: &SpecCase) -> SpecOutcome {
             ..CompileOptions::default()
         },
     );
+
+    if !result.diagnostics.has_errors()
+        && !case.header.expected_errors.is_empty()
+        && !result.codegen.rust_source.trim().is_empty()
+    {
+        if let Ok(temp) = TempDirGuard::new("bag_spec_err") {
+            let exe_name = if cfg!(windows) { "main.exe" } else { "main" };
+            let exe_path = temp.path.join(exe_name);
+            let rustc_args = bag_driver::rustc_flags_for(false, None);
+            let _ = bag_driver::compile_rust_with_rustc(
+                &result.codegen.rust_source,
+                &exe_path,
+                &rustc_args,
+                &result.span_table,
+                &mut result.diagnostics,
+                Some(&temp.path),
+                &[],
+            );
+        }
+    }
 
     let actual_errors: Vec<String> = result
         .diagnostics

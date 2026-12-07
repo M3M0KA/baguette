@@ -42,7 +42,7 @@ impl Parser<'_, '_, '_> {
 
         loop {
             // `as TypeExpr` cast (lbp = 28)
-            if self.at(TokenKind::KwAs) {
+            if self.allow_as_cast && self.at(TokenKind::KwAs) {
                 let lbp = 28;
                 if lbp < min_bp {
                     break;
@@ -615,6 +615,8 @@ impl Parser<'_, '_, '_> {
 
     fn parse_paren_or_tuple(&mut self) -> ExprId {
         let start = self.advance().span; // `(`
+        let prev_allow_as = self.allow_as_cast;
+        self.allow_as_cast = true;
         let mut elems = Vec::new();
         let mut had_comma = false;
         while !self.at(TokenKind::RParen) && !self.at_eof() {
@@ -629,6 +631,7 @@ impl Parser<'_, '_, '_> {
                 break;
             }
         }
+        self.allow_as_cast = prev_allow_as;
         let end = self
             .expect(TokenKind::RParen)
             .map_or_else(|| self.prev_span(), |t| t.span);

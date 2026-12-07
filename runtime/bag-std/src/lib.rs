@@ -249,6 +249,31 @@ pub mod prelude {
             .unwrap_or_else(|_| panic!("negative exponent {exp} not supported for integer pow"));
         base.pow(e)
     }
+
+    pub mod math {
+        #[inline]
+        pub fn min<T: PartialOrd>(a: T, b: T) -> T {
+            if a < b { a } else { b }
+        }
+
+        #[inline]
+        pub fn max<T: PartialOrd>(a: T, b: T) -> T {
+            if a > b { a } else { b }
+        }
+
+        #[inline]
+        pub fn abs(x: i32) -> i32 {
+            x.abs()
+        }
+
+        #[inline]
+        pub fn sqrt(x: f64) -> f64 {
+            x.sqrt()
+        }
+
+        pub const PI: f64 = std::f64::consts::PI;
+        pub const E: f64 = std::f64::consts::E;
+    }
 }
 
 pub mod fs {
@@ -499,6 +524,31 @@ mod __bag_rt {
         pub fn exists(path: &str) -> bool {
             std::path::Path::new(path).exists()
         }
+    }
+
+    pub mod math {
+        #[inline]
+        pub fn min<T: PartialOrd>(a: T, b: T) -> T {
+            if a < b { a } else { b }
+        }
+
+        #[inline]
+        pub fn max<T: PartialOrd>(a: T, b: T) -> T {
+            if a > b { a } else { b }
+        }
+
+        #[inline]
+        pub fn abs(x: i32) -> i32 {
+            x.abs()
+        }
+
+        #[inline]
+        pub fn sqrt(x: f64) -> f64 {
+            x.sqrt()
+        }
+
+        pub const PI: f64 = std::f64::consts::PI;
+        pub const E: f64 = std::f64::consts::E;
     }
 }
 #[allow(unused_imports)]

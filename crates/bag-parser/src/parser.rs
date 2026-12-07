@@ -14,6 +14,7 @@ pub(crate) struct Parser<'src, 'tok, 'diag> {
     pub arena: AstArena,
     pub diags: &'diag mut DiagnosticBag,
     pub in_stored_field_type: bool,
+    pub allow_as_cast: bool,
 }
 
 impl<'src, 'tok, 'diag> Parser<'src, 'tok, 'diag> {
@@ -31,6 +32,7 @@ impl<'src, 'tok, 'diag> Parser<'src, 'tok, 'diag> {
             arena: AstArena::new(),
             diags,
             in_stored_field_type: false,
+            allow_as_cast: true,
         }
     }
 
@@ -81,6 +83,14 @@ impl<'src, 'tok, 'diag> Parser<'src, 'tok, 'diag> {
         } else {
             self.current_span()
         }
+    }
+
+    #[inline]
+    pub fn prev_kind(&self) -> Option<TokenKind> {
+        self.pos
+            .checked_sub(1)
+            .and_then(|i| self.tokens.get(i))
+            .map(|t| t.kind)
     }
 
     #[inline]
