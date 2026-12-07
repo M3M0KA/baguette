@@ -475,8 +475,14 @@ impl<'a> FnRewriter<'a> {
                 body,
             } => {
                 // Decide borrow vs move on `iter`:
-                // Borrow (`SharedRef`) if `iter` is a local that is live after the loop, loop-outer,
-                // or already a borrowed parameter; otherwise move (`Owned`) on last use!
+                // Per Lane E (`bag-codegen-rust`) alignment (#29), `BirStmtKind::For` emits
+                // `&`/`&mut` directly from `by_ref`, so we MUST NOT also wrap `iter` in
+                // `BirExprKind::Borrow` when `by_ref == BorrowMode::SharedRef`!
+                // - Owned non-Copy local live after loop or loop-outer -> `by_ref = SharedRef`,
+                //   `iter` kept as bare `Local(lid)` (codegen emits `for x in &xs`).
+                // - Already-borrowed `SharedRef` param -> `by_ref = Owned` (avoid `&&xs`),
+                //   `iter` as `Copy(Local(lid))`, while `binding` is still treated as borrowed.
+                // - Owned non-Copy local NOT live after loop -> `by_ref = Owned`, `iter = Move(Local(lid))`.
                 let iter_inner = strip_ownership_wrappers(iter);
                 let iter_is_range = matches!(&iter_inner.kind, BirExprKind::Range { .. })
                     || matches!(
@@ -487,6 +493,8 @@ impl<'a> FnRewriter<'a> {
                         } if n == "range"
                     );
 
+                let mut already_ref_iter = false;
+                let mut borrow_iter_local: Option<LocalId> = None;
                 let iter_mode = if iter_is_range {
                     BorrowMode::Owned
                 } else if let BirExprKind::Local(lid) = iter_inner.kind {
@@ -494,7 +502,11 @@ impl<'a> FnRewriter<'a> {
                     let already_ref = self.local_borrow_mode(lid) != BorrowMode::Owned;
                     let live_or_outer = live_after.contains(&lid)
                         || self.loop_outer_locals.contains(&lid);
-                    if !is_copy_iter && (live_or_outer || already_ref) {
+                    if !is_copy_iter && already_ref {
+                        already_ref_iter = true;
+                        BorrowMode::Owned
+                    } else if !is_copy_iter && live_or_outer {
+                        borrow_iter_local = Some(lid);
                         BorrowMode::SharedRef
                     } else {
                         BorrowMode::Owned
@@ -504,9 +516,10 @@ impl<'a> FnRewriter<'a> {
                 };
                 *by_ref = iter_mode;
 
-                // If iterating by `&` over non-Copy elements, `binding` is a borrowed reference
-                // inside `body`.
-                let binding_is_borrowed_non_copy = iter_mode == BorrowMode::SharedRef
+                // If iterating by `&` (either via `by_ref` or an already-borrowed param) over
+                // non-Copy elements, `binding` is a borrowed reference inside `body`.
+                let binding_is_borrowed_non_copy = (iter_mode == BorrowMode::SharedRef
+                    || already_ref_iter)
                     && self
                         .local_info
                         .get(binding)
@@ -549,10 +562,15 @@ impl<'a> FnRewriter<'a> {
 
                 let mut live_before_loop = live_after.clone();
                 live_before_loop.extend(live_before_body);
-                if iter_is_range {
-                    self.rewrite_expr(iter, BorrowMode::Owned, &mut live_before_loop, hoisted);
+                if let Some(lid) = borrow_iter_local {
+                    // Keep `iter` unwrapped (`Local(lid)`) since `by_ref = SharedRef` already
+                    // instructs codegen to emit `&iter`!
+                    *iter = BirExpr::new(BirExprKind::Local(lid), iter_inner.ty.clone(), iter.span);
+                    live_before_loop.insert(lid);
+                } else if already_ref_iter {
+                    self.rewrite_expr(iter, BorrowMode::SharedRef, &mut live_before_loop, hoisted);
                 } else {
-                    self.rewrite_expr(iter, iter_mode, &mut live_before_loop, hoisted);
+                    self.rewrite_expr(iter, BorrowMode::Owned, &mut live_before_loop, hoisted);
                 }
                 live_before_loop
             }

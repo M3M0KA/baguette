@@ -569,13 +569,14 @@ fn for_loop_borrows_when_live_after_and_moves_on_last_use() {
 
     assert_eq!(diags.len(), 0);
     let body = &module.functions[0].body;
+    // `by_ref = SharedRef` with bare `Local(xs)` (no double-borrow `BirExprKind::Borrow` per #29)
     assert!(matches!(
         &body[2].kind,
         BirStmtKind::For {
             by_ref: BorrowMode::SharedRef,
             iter,
             ..
-        } if matches!(iter.kind, BirExprKind::Borrow(_))
+        } if matches!(iter.kind, BirExprKind::Local(l) if l == xs)
     ));
     assert!(matches!(
         &body[4].kind,
