@@ -117,13 +117,12 @@ impl ResolvedModule {
     }
 }
 
+mod resolver;
+
 /// Resolves names, scopes, and imports within `module`.
-///
-/// Phase 0 stub — Lane C replaces this implementation.
-pub fn resolve(
-    _arena: &AstArena,
-    _module: &Module,
-    _diags: &mut DiagnosticBag,
-) -> ResolvedModule {
-    ResolvedModule::default()
+pub fn resolve(arena: &AstArena, module: &Module, diags: &mut DiagnosticBag) -> ResolvedModule {
+    resolver::Resolver::new(arena, diags).resolve_module(module)
 }
+
+#[cfg(test)]
+mod tests;

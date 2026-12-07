@@ -94,14 +94,19 @@ pub struct TypedModule {
     pub interface: Option<BagiInterface>,
 }
 
+mod checker;
+mod infer;
+mod scc;
+
 /// Type-checks `module` and infers all omitted annotations.
-///
-/// Phase 0 stub — Lane C replaces this implementation.
 pub fn typecheck(
-    _arena: &AstArena,
-    _module: &Module,
-    _resolved: &ResolvedModule,
-    _diags: &mut DiagnosticBag,
+    arena: &AstArena,
+    module: &Module,
+    resolved: &ResolvedModule,
+    diags: &mut DiagnosticBag,
 ) -> TypedModule {
-    TypedModule::default()
+    checker::TypeChecker::new(arena, module, resolved, diags).run()
 }
+
+#[cfg(test)]
+mod tests;
