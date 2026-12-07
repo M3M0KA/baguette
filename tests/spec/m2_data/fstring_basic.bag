@@ -1,0 +1,7 @@
+//! pending: awaiting M2 f-strings
+//! stdout: baguette v1
+
+def main():
+    let name = "baguette"
+    let ver = 1
+    print(f"{name} v{ver}")

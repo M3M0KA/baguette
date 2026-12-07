@@ -1,0 +1,7 @@
+//! pending: awaiting M4 module imports
+//! stdout: 2
+
+import std.math
+
+def main():
+    print(std.math.min(2, 5))

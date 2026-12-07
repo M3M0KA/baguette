@@ -1,0 +1,20 @@
+//! pending: awaiting M3 raises propagation
+//! stdout: ok: 10
+
+enum ParseErr:
+    Empty
+
+def parse_pos(s: str) -> int raises ParseErr:
+    if s == "":
+        raise ParseErr.Empty
+    return 10
+
+def double_parsed(s: str) -> int raises ParseErr:
+    return parse_pos(s)
+
+def main():
+    try:
+        let v = double_parsed("10")
+        print(f"ok: {v}")
+    except ParseErr:
+        print("err")

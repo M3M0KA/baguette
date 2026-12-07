@@ -1,0 +1,7 @@
+//! pending: awaiting Lane A style enforcement
+//! error: E0001
+
+def main():
+    if true {
+        print("mixed")
+    }

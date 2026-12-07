@@ -1,0 +1,12 @@
+//! pending: awaiting M2 ownership inference
+//! lint: L0001
+//! stdout: hi
+//! stdout: hi
+
+def take(s: str):
+    print(s)
+
+def main():
+    let msg = "hi"
+    for _ in 0..2:
+        take(msg)

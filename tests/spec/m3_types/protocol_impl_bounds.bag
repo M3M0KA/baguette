@@ -1,0 +1,19 @@
+//! pending: awaiting M3 protocol bounds
+//! stdout: 10
+
+protocol Area:
+    def area(self) -> int
+
+struct Box2:
+    w: int
+    h: int
+
+impl Area for Box2:
+    def area(self) -> int:
+        return self.w * self.h
+
+def print_area[T: Area](shape: T):
+    print(shape.area())
+
+def main():
+    print_area(Box2(w=2, h=5))

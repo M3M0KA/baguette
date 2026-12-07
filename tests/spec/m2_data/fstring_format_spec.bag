@@ -1,0 +1,6 @@
+//! pending: awaiting M2 f-string format specifiers
+//! stdout: 3.14
+
+def main():
+    let pi = 3.14159
+    print(f"{pi:.2}")

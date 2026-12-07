@@ -1,0 +1,9 @@
+//! pending: awaiting M2 lists
+//! stdout: 3
+//! stdout: 30
+
+def main():
+    let xs = [10, 20]
+    xs.push(30)
+    print(xs.len())
+    print(xs[2])

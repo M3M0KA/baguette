@@ -1,0 +1,14 @@
+//! pending: awaiting M3 try/except
+//! stdout: caught
+
+enum Boom:
+    Fail
+
+def fail_now() -> int raises Boom:
+    raise Boom.Fail
+
+def main():
+    try:
+        let _ = fail_now()
+    except Boom:
+        print("caught")

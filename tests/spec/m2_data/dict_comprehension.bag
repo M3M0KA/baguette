@@ -1,0 +1,6 @@
+//! pending: awaiting M2 dict comprehensions
+//! stdout: 9
+
+def main():
+    let sq = {x: x * x for x in 1..4}
+    print(sq[3])

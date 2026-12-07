@@ -1,0 +1,8 @@
+//! pending: awaiting M2 stored reference rejection
+//! error: E0307
+
+struct Holder:
+    r: &int
+
+def main():
+    pass

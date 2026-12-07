@@ -1,0 +1,21 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 15
+
+def sum3(
+    a: int,
+    b: int,
+    c: int,
+) -> int:
+    return (
+        a +
+        b +
+        c
+    )
+
+def main():
+    let xs = [
+        1,
+        2,
+        12,
+    ]
+    print(sum3(xs[0], xs[1], xs[2]))

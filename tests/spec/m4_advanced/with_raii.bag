@@ -1,0 +1,11 @@
+//! pending: awaiting M4 with RAII statement
+//! stdout: acquired
+//! stdout: released
+
+struct Guard:
+    label: str
+
+def main():
+    with Guard(label="acquired") as g:
+        print(g.label)
+    print("released")

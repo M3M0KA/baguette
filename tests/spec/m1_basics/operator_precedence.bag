@@ -1,0 +1,9 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 14
+//! stdout: 20
+//! stdout: 512
+
+def main():
+    print(2 + 3 * 4)
+    print((2 + 3) * 4)
+    print(2 ** 3 ** 2)

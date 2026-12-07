@@ -1,0 +1,17 @@
+//! pending: awaiting M2 enums
+//! stdout: red
+
+enum Color:
+    Red
+    Green
+    Blue
+
+def main():
+    let c = Color.Red
+    match c:
+        Color.Red:
+            print("red")
+        Color.Green:
+            print("green")
+        Color.Blue:
+            print("blue")

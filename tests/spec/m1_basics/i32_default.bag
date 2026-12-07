@@ -1,0 +1,9 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 42
+//! stdout: 2147483647
+
+def main():
+    let x = 42
+    let max_i32 = 2147483647
+    print(x)
+    print(max_i32)

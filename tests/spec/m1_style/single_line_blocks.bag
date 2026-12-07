@@ -1,0 +1,9 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 10
+
+def clamp_pos(x: int) -> int:
+    if x < 0: return 0
+    return x
+
+def main():
+    print(clamp_pos(10))

@@ -1,0 +1,13 @@
+//! pending: awaiting M4 spawn + Arc<Mutex> inference
+//! lint: L0002
+//! stdout: 1
+
+struct Counter:
+    n: int
+
+def main():
+    let c = Counter(n=0)
+    let h = spawn:
+        c.n += 1
+    h.join()
+    print(c.n)

@@ -1,0 +1,7 @@
+//! pending: awaiting M4 from-import
+//! stdout: 5
+
+from std.math import max
+
+def main():
+    print(max(2, 5))

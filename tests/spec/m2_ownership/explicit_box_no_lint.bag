@@ -1,0 +1,11 @@
+//! pending: awaiting M2 explicit box[T]
+//! strict
+//! stdout: 7
+
+struct Node:
+    val: int
+    next: box[Node]?
+
+def main():
+    let n = Node(val=7, next=None)
+    print(n.val)

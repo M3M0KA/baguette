@@ -1,0 +1,8 @@
+//! pending: awaiting M2 str operations
+//! stdout: hello baguette
+//! stdout: 14
+
+def main():
+    let s = "hello " + "baguette"
+    print(s)
+    print(s.len())

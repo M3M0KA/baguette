@@ -1,0 +1,5 @@
+//! pending: awaiting M3 .bagi interface emission
+//! bagi-contains: pub def square(x: i32) -> i32
+
+pub def square(x: int) -> int:
+    return x * x

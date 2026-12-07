@@ -1,0 +1,14 @@
+//! pending: awaiting M2 ownership inference
+//! strict
+//! stdout: moved
+
+struct BoxedMsg:
+    text: str
+
+def make_msg(s: str) -> BoxedMsg:
+    return BoxedMsg(text=s)
+
+def main():
+    let s = "moved"
+    let m = make_msg(s)
+    print(m.text)

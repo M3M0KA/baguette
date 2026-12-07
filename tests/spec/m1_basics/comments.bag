@@ -1,0 +1,9 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 7
+
+# Top-level comment
+def main():
+    # Indented comment
+    let x = 3 # Inline comment
+    let y = 4
+    print(x + y)

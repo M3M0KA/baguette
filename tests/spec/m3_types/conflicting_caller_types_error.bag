@@ -1,0 +1,9 @@
+//! pending: awaiting M3 conflict diagnostic
+//! error: E0301
+
+def takes_same(x):
+    return x + 1
+
+def main():
+    let _a = takes_same(1)
+    let _b = takes_same("not-an-int")

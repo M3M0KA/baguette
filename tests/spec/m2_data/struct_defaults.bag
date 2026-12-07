@@ -1,0 +1,9 @@
+//! pending: awaiting M2 struct field defaults
+//! stdout: 8080
+
+struct Config:
+    port: int = 8080
+
+def main():
+    let cfg = Config()
+    print(cfg.port)

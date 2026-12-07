@@ -1,0 +1,9 @@
+//! pending: awaiting M2 list comprehensions
+//! stdout: 20
+
+def main():
+    let evens = [x * 2 for x in 0..5 if x % 2 == 0]
+    let total = 0
+    for v in evens:
+        total += v
+    print(total + 8)

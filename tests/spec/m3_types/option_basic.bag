@@ -1,0 +1,12 @@
+//! pending: awaiting M3 Option T?
+//! stdout: none
+
+def find_even(n: int) -> int?:
+    if n % 2 == 0:
+        return n
+    return None
+
+def main():
+    let r = find_even(3)
+    if r is None:
+        print("none")

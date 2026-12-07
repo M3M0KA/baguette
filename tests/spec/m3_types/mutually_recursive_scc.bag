@@ -1,0 +1,17 @@
+//! pending: awaiting M3 SCC type inference
+//! stdout: true
+//! stdout: false
+
+def is_even(n):
+    if n == 0:
+        return true
+    return is_odd(n - 1)
+
+def is_odd(n):
+    if n == 0:
+        return false
+    return is_even(n - 1)
+
+def main():
+    print(is_even(4))
+    print(is_even(5))

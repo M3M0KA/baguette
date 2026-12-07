@@ -1,0 +1,18 @@
+//! pending: awaiting M2 struct methods
+//! stdout: 0
+//! stdout: 5
+
+struct Counter:
+    value: int
+
+    def get(self) -> int:
+        return self.value
+
+    def inc(self, by: int):
+        self.value += by
+
+def main():
+    let c = Counter(value=0)
+    print(c.get())
+    c.inc(5)
+    print(c.get())

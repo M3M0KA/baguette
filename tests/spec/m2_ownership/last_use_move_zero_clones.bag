@@ -1,0 +1,10 @@
+//! pending: awaiting M2 ownership inference
+//! strict
+//! stdout: final
+
+def consume(s: str):
+    print(s)
+
+def main():
+    let s = "final"
+    consume(s)

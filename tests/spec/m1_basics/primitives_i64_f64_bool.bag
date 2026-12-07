@@ -1,0 +1,12 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 10000000000
+//! stdout: 3.5
+//! stdout: true
+
+def main():
+    let big: i64 = 10000000000
+    let ratio: f64 = 3.5
+    let flag: bool = true
+    print(big)
+    print(ratio)
+    print(flag)

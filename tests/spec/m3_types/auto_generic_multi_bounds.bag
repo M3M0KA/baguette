@@ -1,0 +1,8 @@
+//! pending: awaiting M3 auto-generic inference
+//! stdout: true
+
+def eq_and_add(a, b):
+    return (a + b) == (b + a)
+
+def main():
+    print(eq_and_add(3, 4))

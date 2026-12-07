@@ -2,9 +2,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bag_diag::LintKind;
 use bag_driver::{compile_source, CompileOptions};
+use bag_token::BlockStyle;
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Parsed directive header from a `.bag` spec test file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -13,12 +18,16 @@ pub struct SpecHeader {
     pub expected_stdout: Vec<String>,
     /// Expected error diagnostic codes (`//! error: E0001`).
     pub expected_errors: Vec<String>,
-    /// Expected lint names (`//! lint: implicit-clone`).
+    /// Expected lint kinds (`//! lint: implicit-clone` or `//! lint: L0001`).
     pub expected_lints: Vec<LintKind>,
     /// Whether this spec test is marked pending (`//! pending` or `//! pending: reason`).
     pub pending: Option<String>,
     /// Whether to compile under `--strict` (`//! strict`).
     pub strict: bool,
+    /// Optional project default block style (`//! style: indent | braces`).
+    pub project_style: Option<BlockStyle>,
+    /// Substrings that must appear in the generated `.bagi` interface (`//! bagi-contains: <substr>`).
+    pub bagi_contains: Vec<String>,
 }
 
 /// Discovered spec test case on disk.
@@ -55,6 +64,20 @@ impl SuiteReport {
     }
 }
 
+fn parse_lint_specifier(raw: &str) -> Option<LintKind> {
+    let trimmed = raw.trim();
+    if let Ok(kind) = trimmed.parse::<LintKind>() {
+        return Some(kind);
+    }
+    match trimmed {
+        "L0001" => Some(LintKind::ImplicitClone),
+        "L0002" => Some(LintKind::ImplicitPointer),
+        "L0003" => Some(LintKind::MissingPubTypes),
+        "L0004" => Some(LintKind::StyleMismatch),
+        _ => None,
+    }
+}
+
 /// Parses leading `//! ...` directive headers from a `.bag` test source string.
 pub fn parse_header(source: &str) -> Result<SpecHeader, String> {
     let mut header = SpecHeader::default();
@@ -81,9 +104,8 @@ pub fn parse_header(source: &str) -> Result<SpecHeader, String> {
             header.expected_errors.push(code.to_owned());
         } else if let Some(val) = directive.strip_prefix("lint:") {
             let name = val.trim();
-            let kind: LintKind = name
-                .parse()
-                .map_err(|_| format!("line {}: unknown lint `{name}`", idx + 1))?;
+            let kind = parse_lint_specifier(name)
+                .ok_or_else(|| format!("line {}: unknown lint `{name}`", idx + 1))?;
             header.expected_lints.push(kind);
         } else if directive == "pending" {
             header.pending = Some("marked pending".to_owned());
@@ -91,6 +113,21 @@ pub fn parse_header(source: &str) -> Result<SpecHeader, String> {
             header.pending = Some(reason.trim().to_owned());
         } else if directive == "strict" {
             header.strict = true;
+        } else if let Some(val) = directive.strip_prefix("style:") {
+            let style_str = val.trim();
+            let style: BlockStyle = style_str
+                .parse()
+                .map_err(|_| format!("line {}: unknown style `{style_str}`", idx + 1))?;
+            header.project_style = Some(style);
+        } else if let Some(val) = directive.strip_prefix("bagi-contains:") {
+            let substr = val.trim();
+            if substr.is_empty() {
+                return Err(format!(
+                    "line {}: empty `//! bagi-contains:` directive",
+                    idx + 1
+                ));
+            }
+            header.bagi_contains.push(substr.to_owned());
         } else {
             return Err(format!(
                 "line {}: unknown spec directive `//! {directive}`",
@@ -137,6 +174,69 @@ fn collect_bag_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    fn new(prefix: &str) -> Result<Self, String> {
+        let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let path = std::env::temp_dir().join(format!("{prefix}_{pid}_{id}"));
+        fs::create_dir_all(&path)
+            .map_err(|e| format!("failed to create temp dir {}: {e}", path.display()))?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Compiles `rust_source` with `rustc` in a temporary directory, executes the binary,
+/// and returns its stdout lines (with `\r\n` normalized to `\n`).
+pub fn compile_and_run_rust(rust_source: &str) -> Result<Vec<String>, String> {
+    let temp = TempDirGuard::new("bag_spec_run")?;
+    let rs_path = temp.path.join("main.rs");
+    let exe_name = if cfg!(windows) { "main.exe" } else { "main" };
+    let exe_path = temp.path.join(exe_name);
+
+    fs::write(&rs_path, rust_source)
+        .map_err(|e| format!("failed to write {}: {e}", rs_path.display()))?;
+
+    let rustc_out = Command::new("rustc")
+        .arg("--edition")
+        .arg("2021")
+        .arg(&rs_path)
+        .arg("-o")
+        .arg(&exe_path)
+        .output()
+        .map_err(|e| format!("failed to invoke `rustc`: {e}"))?;
+
+    if !rustc_out.status.success() {
+        let stderr = String::from_utf8_lossy(&rustc_out.stderr);
+        return Err(format!("`rustc` failed:\n{stderr}"));
+    }
+
+    let run_out = Command::new(&exe_path)
+        .output()
+        .map_err(|e| format!("failed to execute {}: {e}", exe_path.display()))?;
+
+    if !run_out.status.success() {
+        let stderr = String::from_utf8_lossy(&run_out.stderr);
+        return Err(format!(
+            "compiled binary exited with status {}:\n{stderr}",
+            run_out.status
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&run_out.stdout).replace("\r\n", "\n");
+    let lines = stdout.lines().map(str::to_owned).collect();
+    Ok(lines)
+}
+
 /// Executes a single [`SpecCase`], skipping it if marked `//! pending`.
 pub fn run_case(case: &SpecCase) -> SpecOutcome {
     if let Some(reason) = &case.header.pending {
@@ -149,6 +249,7 @@ pub fn run_case(case: &SpecCase) -> SpecOutcome {
         &case.source,
         &CompileOptions {
             strict: case.header.strict,
+            project_style: case.header.project_style,
             ..CompileOptions::default()
         },
     );
@@ -187,17 +288,41 @@ pub fn run_case(case: &SpecCase) -> SpecOutcome {
     for expected_lint in &case.header.expected_lints {
         if !actual_lints.contains(expected_lint) {
             return SpecOutcome::Failed(format!(
-                "expected lint `{expected_lint}`, got lints {actual_lints:?}"
+                "expected lint `{expected_lint}` ({}), got lints {actual_lints:?}",
+                expected_lint.code()
             ));
         }
     }
 
-    // Active stdout execution will be hooked into `bag-driver` runtime execution once Lane E + F land.
+    if !case.header.bagi_contains.is_empty() {
+        let bagi_text = result.interface.to_string();
+        for substr in &case.header.bagi_contains {
+            if !bagi_text.contains(substr) {
+                return SpecOutcome::Failed(format!(
+                    "expected `.bagi` interface to contain `{substr}`, got:\n{bagi_text}"
+                ));
+            }
+        }
+    }
+
     if !case.header.expected_stdout.is_empty() {
-        return SpecOutcome::Failed(
-            "active `//! stdout:` execution requires Lane E+F runtime execution (mark `//! pending` until M1)"
-                .to_owned(),
-        );
+        let rust_src = result.codegen.rust_source.trim();
+        if rust_src.is_empty() {
+            return SpecOutcome::Failed(
+                "expected stdout, but codegen emitted empty Rust source".to_owned(),
+            );
+        }
+        match compile_and_run_rust(&result.codegen.rust_source) {
+            Ok(actual_lines) => {
+                if actual_lines != case.header.expected_stdout {
+                    return SpecOutcome::Failed(format!(
+                        "stdout mismatch:\n  expected: {:?}\n  actual:   {:?}",
+                        case.header.expected_stdout, actual_lines
+                    ));
+                }
+            }
+            Err(err) => return SpecOutcome::Failed(err),
+        }
     }
 
     SpecOutcome::Passed
@@ -230,8 +355,10 @@ mod tests {
 //! stdout: world
 //! error: E0001
 //! lint: implicit-clone
-//! lint: implicit-pointer
+//! lint: L0002
 //! strict
+//! style: braces
+//! bagi-contains: pub fn add
 //! pending: awaiting M1
 def main():
     pass
@@ -244,7 +371,18 @@ def main():
             vec![LintKind::ImplicitClone, LintKind::ImplicitPointer]
         );
         assert!(header.strict);
+        assert_eq!(header.project_style, Some(BlockStyle::Braces));
+        assert_eq!(header.bagi_contains, vec!["pub fn add"]);
         assert_eq!(header.pending.as_deref(), Some("awaiting M1"));
+    }
+
+    #[test]
+    fn rejects_invalid_directives() {
+        assert!(parse_header("//! unknown-directive\n").is_err());
+        assert!(parse_header("//! error:\n").is_err());
+        assert!(parse_header("//! lint: L9999\n").is_err());
+        assert!(parse_header("//! style: tabs\n").is_err());
+        assert!(parse_header("//! bagi-contains:\n").is_err());
     }
 
     #[test]
@@ -255,5 +393,27 @@ def main():
             header: parse_header("//! pending\n//! stdout: hi\n").unwrap(),
         };
         assert!(matches!(run_case(&case), SpecOutcome::Pending(_)));
+    }
+
+    #[test]
+    fn compile_and_run_rust_verifies_stdout() {
+        let rust_src = r#"
+fn main() {
+    println!("line one");
+    println!("42");
+}
+"#;
+        let lines = compile_and_run_rust(rust_src).expect("rustc should compile and run");
+        assert_eq!(lines, vec!["line one", "42"]);
+    }
+
+    #[test]
+    fn active_case_runs_pipeline_when_no_stdout_required() {
+        let case = SpecCase {
+            path: PathBuf::from("tests/spec/active_ok.bag"),
+            source: "def main():\n    pass\n".into(),
+            header: SpecHeader::default(),
+        };
+        assert_eq!(run_case(&case), SpecOutcome::Passed);
     }
 }

@@ -1,0 +1,12 @@
+//! pending: awaiting M2 Rc inference
+//! lint: L0002
+//! stdout: 42
+
+struct Data:
+    v: int
+
+def main():
+    let d = Data(v=42)
+    let a = d
+    let b = d
+    print(a.v + b.v - 42)

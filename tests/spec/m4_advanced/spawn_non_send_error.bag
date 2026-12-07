@@ -1,0 +1,7 @@
+//! pending: awaiting M4 spawn Send/Sync check
+//! error: E0403
+
+def main():
+    let rc_val: shared[int] = 10
+    let _h = spawn:
+        print(rc_val)

@@ -1,0 +1,10 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 1
+//! stdout: 6
+
+def main():
+    let x = 1
+    print(x)
+    x = 3
+    x *= 2
+    print(x)
