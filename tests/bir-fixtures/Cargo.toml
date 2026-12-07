@@ -9,5 +9,10 @@ license.workspace = true
 bag-span.workspace = true
 bag-bir.workspace = true
 
+[dev-dependencies]
+bag-codegen-rust.workspace = true
+bag-diag.workspace = true
+bag-std.workspace = true
+
 [lints]
 workspace = true

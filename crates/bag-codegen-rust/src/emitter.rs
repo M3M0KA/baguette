@@ -1,0 +1,2429 @@
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+
+use bag_bir::{
+    BirBinOp, BirCallee, BirConst, BirEnum, BirExpr, BirExprKind, BirField, BirFn, BirFormatPart,
+    BirImpl, BirImport, BirLit, BirModule, BirParam, BirPattern, BirPlace, BirProtocol, BirStmt,
+    BirStmtKind, BirStruct, BirType, BirUnaryOp, BirVariant, BorrowMode, FnId, GenericParam,
+    LocalId, SmartPtrKind, TraitBound,
+};
+use bag_diag::DiagnosticBag;
+use bag_span::Span;
+
+use crate::{CodegenConfig, CodegenOutput, GeneratedSpan};
+
+/// Pre-sized buffer + source-map tracker for direct BIR-to-Rust emission.
+struct Emitter<'a> {
+    module: &'a BirModule,
+    config: &'a CodegenConfig,
+    buf: String,
+    span_map: Vec<GeneratedSpan>,
+    line: u32,
+    col: u32,
+    indent: usize,
+}
+
+/// Per-function context for local variable naming, return wrapping, and type lookups.
+struct FnCtx<'a> {
+    func: &'a BirFn,
+    local_names: HashMap<LocalId, String>,
+    has_err: bool,
+}
+
+impl<'a> FnCtx<'a> {
+    fn new(func: &'a BirFn) -> Self {
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for local in &func.locals {
+            *counts.entry(local.name.as_str()).or_insert(0) += 1;
+        }
+        let self_local = func
+            .params
+            .iter()
+            .find(|p| p.is_self)
+            .map(|p| p.local);
+
+        let mut local_names = HashMap::with_capacity(func.locals.len());
+        for local in &func.locals {
+            let resolved = if Some(local.id) == self_local {
+                "self".to_owned()
+            } else if local.name.is_empty() {
+                format!("__tmp_{}", local.id.0)
+            } else if counts.get(local.name.as_str()).copied().unwrap_or(0) > 1 {
+                format!("{}_{}", sanitize_ident(&local.name), local.id.0)
+            } else {
+                sanitize_ident(&local.name)
+            };
+            local_names.insert(local.id, resolved);
+        }
+
+        Self {
+            func,
+            local_names,
+            has_err: func.err_ty.is_some(),
+        }
+    }
+
+    fn local_name(&self, id: LocalId) -> String {
+        self.local_names
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| format!("__tmp_{}", id.0))
+    }
+
+    fn local_ty(&self, id: LocalId) -> Option<&'a BirType> {
+        self.func.local(id).map(|l| &l.ty)
+    }
+
+    fn local_is_mut(&self, id: LocalId) -> bool {
+        self.func.local(id).is_some_and(|l| l.is_mut)
+    }
+
+    fn local_ptr(&self, id: LocalId) -> SmartPtrKind {
+        self.func
+            .local(id)
+            .map(|l| l.ptr)
+            .unwrap_or(SmartPtrKind::None)
+    }
+
+    fn param_borrow(&self, id: LocalId) -> Option<BorrowMode> {
+        self.func
+            .params
+            .iter()
+            .find(|p| p.local == id)
+            .map(|p| p.borrow)
+    }
+}
+
+pub(crate) fn emit_module(
+    module: &BirModule,
+    config: &CodegenConfig,
+    _diags: &mut DiagnosticBag,
+) -> CodegenOutput {
+    let est_cap = bag_std::EMBEDDED_PRELUDE.len()
+        + module.functions.len() * 512
+        + module.structs.len() * 256
+        + module.enums.len() * 256
+        + 512;
+
+    let mut e = Emitter {
+        module,
+        config,
+        buf: String::with_capacity(est_cap),
+        span_map: Vec::with_capacity(module.functions.len() * 16),
+        line: 1,
+        col: 1,
+        indent: 0,
+    };
+
+    e.emit_all();
+
+    CodegenOutput {
+        rust_source: e.buf,
+        span_map: e.span_map,
+    }
+}
+
+impl<'a> Emitter<'a> {
+    // ------------------------------------------------------------------------
+    // Low-level writing & source-map tracking
+    // ------------------------------------------------------------------------
+
+    #[inline]
+    fn write(&mut self, s: &str) {
+        self.buf.push_str(s);
+        for b in s.bytes() {
+            if b == b'\n' {
+                self.line += 1;
+                self.col = 1;
+            } else {
+                self.col += 1;
+            }
+        }
+    }
+
+    #[inline]
+    fn writeln(&mut self, s: &str) {
+        self.write(s);
+        self.write("\n");
+    }
+
+    #[inline]
+    fn write_indent(&mut self) {
+        for _ in 0..self.indent {
+            self.write("    ");
+        }
+    }
+
+    #[inline]
+    fn record_span(&mut self, span: Span) {
+        if !span.is_dummy() {
+            self.span_map.push(GeneratedSpan {
+                rs_line: self.line,
+                rs_col: self.col,
+                bag_span: span,
+            });
+        }
+    }
+
+    fn maybe_line_directive(&mut self, span: Span) {
+        if self.config.emit_line_directives && !span.is_dummy() {
+            self.write_indent();
+            let directive = format!("// @bag:{}:{}:{}\n", span.file.0, span.start, span.end);
+            self.write(&directive);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Top-level module emission
+    // ------------------------------------------------------------------------
+
+    fn emit_all(&mut self) {
+        self.write("// Generated by Baguette (bag-codegen-rust) for module `");
+        self.write(&self.module.name);
+        self.writeln("`");
+        self.write(bag_std::EMBEDDED_PRELUDE);
+        self.write("\n");
+
+        // Collect all FnIds owned by structs, enums, impls, or protocol defaults
+        // so they are emitted ONLY inside their impl/trait blocks and never duplicated at top level.
+        let mut method_fn_ids: HashSet<FnId> = HashSet::new();
+        for s in &self.module.structs {
+            for &id in &s.methods {
+                method_fn_ids.insert(id);
+            }
+        }
+        for en in &self.module.enums {
+            for &id in &en.methods {
+                method_fn_ids.insert(id);
+            }
+        }
+        for imp in &self.module.impls {
+            for &id in &imp.methods {
+                method_fn_ids.insert(id);
+            }
+        }
+        for proto in &self.module.protocols {
+            for m in &proto.methods {
+                if let Some(id) = m.default_body {
+                    method_fn_ids.insert(id);
+                }
+            }
+        }
+
+        // Imports
+        for imp in &self.module.imports {
+            self.emit_import(imp);
+        }
+        if !self.module.imports.is_empty() {
+            self.write("\n");
+        }
+
+        // Module-level inline Rust
+        for (code, span) in &self.module.inline_rust {
+            self.maybe_line_directive(*span);
+            self.record_span(*span);
+            self.writeln(code);
+        }
+
+        // Constants
+        for c in &self.module.consts {
+            self.emit_const(c);
+            self.write("\n");
+        }
+
+        // Structs + inherent methods
+        for s in &self.module.structs {
+            self.emit_struct(s);
+            self.write("\n");
+        }
+
+        // Enums + inherent methods
+        for en in &self.module.enums {
+            self.emit_enum(en);
+            self.write("\n");
+        }
+
+        // Protocols (traits)
+        for proto in &self.module.protocols {
+            self.emit_protocol(proto);
+            self.write("\n");
+        }
+
+        // Explicit impl blocks
+        for imp in &self.module.impls {
+            self.emit_impl(imp);
+            self.write("\n");
+        }
+
+        // Free functions (excluding all method FnIds)
+        for func in &self.module.functions {
+            if method_fn_ids.contains(&func.id) {
+                continue;
+            }
+            self.emit_fn(func, false);
+            self.write("\n");
+        }
+    }
+
+    fn emit_import(&mut self, imp: &BirImport) {
+        if imp.path.is_empty() {
+            return;
+        }
+        // Skip built-in bag_std / std::fs imports already provided by __bag_rt.
+        if imp.path.first().map(String::as_str) == Some("bag_std") {
+            return;
+        }
+        self.maybe_line_directive(imp.span);
+        self.record_span(imp.span);
+        self.write("use ");
+        self.write(&imp.path.join("::"));
+        if imp.wildcard {
+            self.write("::*");
+        } else if !imp.items.is_empty() {
+            self.write("::{");
+            for (i, (item, alias)) in imp.items.iter().enumerate() {
+                if i > 0 {
+                    self.write(", ");
+                }
+                self.write(item);
+                if let Some(a) = alias {
+                    self.write(" as ");
+                    self.write(a);
+                }
+            }
+            self.write("}");
+        } else if let Some(alias) = &imp.alias {
+            self.write(" as ");
+            self.write(alias);
+        }
+        self.writeln(";");
+    }
+
+    fn emit_const(&mut self, c: &BirConst) {
+        self.maybe_line_directive(c.span);
+        self.record_span(c.span);
+        if c.is_pub {
+            self.write("pub ");
+        }
+        self.write("const ");
+        self.write(&c.name);
+        self.write(": ");
+        if c.ty == BirType::Str {
+            self.write("&'static str");
+        } else {
+            self.emit_type(&c.ty);
+        }
+        self.write(" = ");
+        if let BirExprKind::Lit(BirLit::Str(s)) = &c.value.kind {
+            self.emit_str_lit(s);
+        } else {
+            let dummy_fn = BirFn {
+                id: FnId(u32::MAX),
+                name: String::new(),
+                is_pub: false,
+                generics: Vec::new(),
+                params: Vec::new(),
+                ret_ty: c.ty.clone(),
+                err_ty: None,
+                locals: Vec::new(),
+                body: Vec::new(),
+                span: c.span,
+            };
+            let ctx = FnCtx::new(&dummy_fn);
+            self.emit_expr(&c.value, &ctx, 0);
+        }
+        self.writeln(";");
+    }
+
+    fn emit_derives(&mut self, derives: &[bag_bir::DeriveKind]) {
+        if derives.is_empty() {
+            return;
+        }
+        self.write_indent();
+        self.write("#[derive(");
+        for (i, d) in derives.iter().enumerate() {
+            if i > 0 {
+                self.write(", ");
+            }
+            self.write(d.as_str());
+        }
+        self.writeln(")]");
+    }
+
+    fn emit_struct(&mut self, s: &BirStruct) {
+        self.maybe_line_directive(s.span);
+        self.emit_derives(&s.derives);
+        self.record_span(s.span);
+        if s.is_pub {
+            self.write("pub ");
+        }
+        self.write("struct ");
+        self.write(&s.name);
+        self.emit_generic_params(&s.generics);
+        self.writeln(" {");
+        self.indent += 1;
+        for f in &s.fields {
+            self.emit_field(f, true);
+        }
+        self.indent -= 1;
+        self.writeln("}");
+
+        if !s.methods.is_empty() {
+            self.write("\nimpl");
+            self.emit_generic_params(&s.generics);
+            self.write(" ");
+            self.write(&s.name);
+            self.emit_generic_names(&s.generics);
+            self.writeln(" {");
+            self.indent += 1;
+            for &fn_id in &s.methods {
+                if let Some(func) = self.module.function(fn_id) {
+                    self.emit_fn(func, false);
+                }
+            }
+            self.indent -= 1;
+            self.writeln("}");
+        }
+    }
+
+    fn emit_field(&mut self, f: &BirField, allow_pub: bool) {
+        self.write_indent();
+        self.record_span(f.span);
+        if allow_pub && f.is_pub {
+            self.write("pub ");
+        }
+        self.write(&sanitize_ident(&f.name));
+        self.write(": ");
+        self.emit_type(&f.ty);
+        self.writeln(",");
+    }
+
+    fn emit_enum(&mut self, en: &BirEnum) {
+        self.maybe_line_directive(en.span);
+        self.emit_derives(&en.derives);
+        self.record_span(en.span);
+        if en.is_pub {
+            self.write("pub ");
+        }
+        self.write("enum ");
+        self.write(&en.name);
+        self.emit_generic_params(&en.generics);
+        self.writeln(" {");
+        self.indent += 1;
+        for v in &en.variants {
+            self.emit_variant(v);
+        }
+        self.indent -= 1;
+        self.writeln("}");
+
+        if !en.methods.is_empty() {
+            self.write("\nimpl");
+            self.emit_generic_params(&en.generics);
+            self.write(" ");
+            self.write(&en.name);
+            self.emit_generic_names(&en.generics);
+            self.writeln(" {");
+            self.indent += 1;
+            for &fn_id in &en.methods {
+                if let Some(func) = self.module.function(fn_id) {
+                    self.emit_fn(func, false);
+                }
+            }
+            self.indent -= 1;
+            self.writeln("}");
+        }
+    }
+
+    fn emit_variant(&mut self, v: &BirVariant) {
+        self.write_indent();
+        self.record_span(v.span);
+        self.write(&v.name);
+        if !v.fields.is_empty() {
+            let is_tuple = v
+                .fields
+                .iter()
+                .all(|f| f.name.is_empty() || f.name.chars().all(|c| c.is_ascii_digit()));
+            if is_tuple {
+                self.write("(");
+                for (i, f) in v.fields.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.emit_type(&f.ty);
+                }
+                self.write(")");
+            } else {
+                self.writeln(" {");
+                self.indent += 1;
+                for f in &v.fields {
+                    self.emit_field(f, false);
+                }
+                self.indent -= 1;
+                self.write_indent();
+                self.write("}");
+            }
+        }
+        self.writeln(",");
+    }
+
+    fn emit_protocol(&mut self, proto: &BirProtocol) {
+        self.maybe_line_directive(proto.span);
+        self.record_span(proto.span);
+        if proto.is_pub {
+            self.write("pub ");
+        }
+        self.write("trait ");
+        self.write(&proto.name);
+        self.emit_generic_params(&proto.generics);
+        if !proto.super_traits.is_empty() {
+            self.write(": ");
+            for (i, st) in proto.super_traits.iter().enumerate() {
+                if i > 0 {
+                    self.write(" + ");
+                }
+                self.emit_trait_bound(st);
+            }
+        }
+        self.writeln(" {");
+        self.indent += 1;
+        for m in &proto.methods {
+            if let Some(default_id) = m.default_body {
+                if let Some(func) = self.module.function(default_id) {
+                    self.emit_fn(func, true);
+                    continue;
+                }
+            }
+            self.write_indent();
+            self.record_span(m.span);
+            self.write("fn ");
+            self.write(&sanitize_ident(&m.name));
+            self.emit_generic_params(&m.generics);
+            self.write("(");
+            for (i, p) in m.params.iter().enumerate() {
+                if i > 0 {
+                    self.write(", ");
+                }
+                self.emit_param(p, None);
+            }
+            self.write(")");
+            self.emit_ret_sig(&m.ret_ty, m.err_ty.as_ref());
+            self.writeln(";");
+        }
+        self.indent -= 1;
+        self.writeln("}");
+    }
+
+    fn emit_impl(&mut self, imp: &BirImpl) {
+        self.maybe_line_directive(imp.span);
+        self.record_span(imp.span);
+        self.write("impl");
+        self.emit_generic_params(&imp.generics);
+        self.write(" ");
+        let is_trait_impl = imp.protocol.is_some();
+        if let Some(proto) = &imp.protocol {
+            self.emit_trait_bound(proto);
+            self.write(" for ");
+        }
+        self.emit_type(&imp.target_ty);
+        self.writeln(" {");
+        self.indent += 1;
+        for &fn_id in &imp.methods {
+            if let Some(func) = self.module.function(fn_id) {
+                self.emit_fn(func, is_trait_impl);
+            }
+        }
+        self.indent -= 1;
+        self.writeln("}");
+    }
+
+    // ------------------------------------------------------------------------
+    // Functions & Signatures
+    // ------------------------------------------------------------------------
+
+    fn emit_fn(&mut self, func: &BirFn, in_trait_or_trait_impl: bool) {
+        let ctx = FnCtx::new(func);
+        self.maybe_line_directive(func.span);
+        self.write_indent();
+        self.record_span(func.span);
+        if func.is_pub && !in_trait_or_trait_impl {
+            self.write("pub ");
+        }
+        self.write("fn ");
+        self.write(&sanitize_ident(&func.name));
+        self.emit_generic_params(&func.generics);
+        self.write("(");
+        for (i, p) in func.params.iter().enumerate() {
+            if i > 0 {
+                self.write(", ");
+            }
+            self.emit_param(p, Some(&ctx));
+        }
+        self.write(")");
+        self.emit_ret_sig(&func.ret_ty, func.err_ty.as_ref());
+        self.writeln(" {");
+
+        self.indent += 1;
+        for stmt in &func.body {
+            self.emit_stmt(stmt, &ctx);
+        }
+        // If fallible function returns `()` and does not end with Return/Raise, append `Ok(())`.
+        if func.err_ty.is_some()
+            && func.ret_ty == BirType::Unit
+            && !matches!(
+                func.body.last().map(|s| &s.kind),
+                Some(BirStmtKind::Return(_) | BirStmtKind::Raise(_))
+            )
+        {
+            self.write_indent();
+            self.writeln("Ok(())");
+        }
+        self.indent -= 1;
+        self.write_indent();
+        self.writeln("}");
+    }
+
+    fn emit_param(&mut self, p: &BirParam, ctx: Option<&FnCtx<'_>>) {
+        let is_owned_mut = p.borrow == BorrowMode::Owned
+            && ctx.is_some_and(|c| c.local_is_mut(p.local));
+        if p.is_self {
+            match p.borrow {
+                BorrowMode::Owned => {
+                    if is_owned_mut {
+                        self.write("mut self");
+                    } else {
+                        self.write("self");
+                    }
+                }
+                BorrowMode::SharedRef => self.write("&self"),
+                BorrowMode::MutRef => self.write("&mut self"),
+            }
+            return;
+        }
+        if is_owned_mut {
+            self.write("mut ");
+        }
+        if let Some(c) = ctx {
+            self.write(&c.local_name(p.local));
+        } else {
+            self.write(&sanitize_ident(&p.name));
+        }
+        self.write(": ");
+        self.emit_borrowed_type(p.borrow, &p.ty);
+    }
+
+    fn emit_ret_sig(&mut self, ret_ty: &BirType, err_ty: Option<&BirType>) {
+        if let Some(err) = err_ty {
+            self.write(" -> Result<");
+            self.emit_type(ret_ty);
+            self.write(", ");
+            self.emit_type(err);
+            self.write(">");
+        } else if *ret_ty != BirType::Unit {
+            self.write(" -> ");
+            self.emit_type(ret_ty);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Types & Generics
+    // ------------------------------------------------------------------------
+
+    fn emit_generic_params(&mut self, generics: &[GenericParam]) {
+        if generics.is_empty() {
+            return;
+        }
+        self.write("<");
+        for (i, g) in generics.iter().enumerate() {
+            if i > 0 {
+                self.write(", ");
+            }
+            self.write(&g.name);
+            if !g.bounds.is_empty() {
+                self.write(": ");
+                for (j, b) in g.bounds.iter().enumerate() {
+                    if j > 0 {
+                        self.write(" + ");
+                    }
+                    self.emit_trait_bound(b);
+                }
+            }
+        }
+        self.write(">");
+    }
+
+    fn emit_generic_names(&mut self, generics: &[GenericParam]) {
+        if generics.is_empty() {
+            return;
+        }
+        self.write("<");
+        for (i, g) in generics.iter().enumerate() {
+            if i > 0 {
+                self.write(", ");
+            }
+            self.write(&g.name);
+        }
+        self.write(">");
+    }
+
+    fn emit_trait_bound(&mut self, bound: &TraitBound) {
+        self.write(&bound.trait_name);
+        if !bound.type_args.is_empty() {
+            self.write("<");
+            for (i, arg) in bound.type_args.iter().enumerate() {
+                if i > 0 {
+                    self.write(", ");
+                }
+                self.emit_type(arg);
+            }
+            self.write(">");
+        }
+    }
+
+    fn emit_borrowed_type(&mut self, mode: BorrowMode, ty: &BirType) {
+        match (mode, ty) {
+            (BorrowMode::Owned, _) => self.emit_type(ty),
+            (BorrowMode::SharedRef, BirType::Str) => self.write("&str"),
+            (BorrowMode::SharedRef, _) => {
+                self.write("&");
+                self.emit_type(ty);
+            }
+            (BorrowMode::MutRef, _) => {
+                self.write("&mut ");
+                self.emit_type(ty);
+            }
+        }
+    }
+
+    fn emit_type(&mut self, ty: &BirType) {
+        match ty {
+            BirType::Unit => self.write("()"),
+            BirType::Never => self.write("!"),
+            BirType::Bool => self.write("bool"),
+            BirType::I8 => self.write("i8"),
+            BirType::I16 => self.write("i16"),
+            BirType::I32 => self.write("i32"),
+            BirType::I64 => self.write("i64"),
+            BirType::Isize => self.write("isize"),
+            BirType::U8 => self.write("u8"),
+            BirType::U16 => self.write("u16"),
+            BirType::U32 => self.write("u32"),
+            BirType::U64 => self.write("u64"),
+            BirType::Usize => self.write("usize"),
+            BirType::F32 => self.write("f32"),
+            BirType::F64 => self.write("f64"),
+            BirType::Char => self.write("char"),
+            BirType::Str => self.write("String"),
+            BirType::Option(inner) => {
+                self.write("Option<");
+                self.emit_type(inner);
+                self.write(">");
+            }
+            BirType::Result { ok, err } => {
+                self.write("Result<");
+                self.emit_type(ok);
+                self.write(", ");
+                self.emit_type(err);
+                self.write(">");
+            }
+            BirType::Tuple(elems) => {
+                self.write("(");
+                for (i, e) in elems.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.emit_type(e);
+                }
+                if elems.len() == 1 {
+                    self.write(",");
+                }
+                self.write(")");
+            }
+            BirType::List(elem) => {
+                self.write("Vec<");
+                self.emit_type(elem);
+                self.write(">");
+            }
+            BirType::Dict { key, value } => {
+                self.write("HashMap<");
+                self.emit_type(key);
+                self.write(", ");
+                self.emit_type(value);
+                self.write(">");
+            }
+            BirType::Struct {
+                name, type_args, ..
+            }
+            | BirType::Enum {
+                name, type_args, ..
+            } => {
+                self.write(name);
+                if !type_args.is_empty() {
+                    self.write("<");
+                    for (i, a) in type_args.iter().enumerate() {
+                        if i > 0 {
+                            self.write(", ");
+                        }
+                        self.emit_type(a);
+                    }
+                    self.write(">");
+                }
+            }
+            BirType::TypeParam { name, .. } => self.write(name),
+            BirType::FnPtr { params, ret } => {
+                self.write("fn(");
+                for (i, p) in params.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.emit_type(p);
+                }
+                self.write(")");
+                if **ret != BirType::Unit {
+                    self.write(" -> ");
+                    self.emit_type(ret);
+                }
+            }
+            BirType::SmartPtr { kind, inner } => match kind {
+                SmartPtrKind::None => self.emit_type(inner),
+                SmartPtrKind::Box => {
+                    self.write("Box<");
+                    self.emit_type(inner);
+                    self.write(">");
+                }
+                SmartPtrKind::Rc => {
+                    self.write("Rc<");
+                    self.emit_type(inner);
+                    self.write(">");
+                }
+                SmartPtrKind::RcRefCell => {
+                    self.write("Rc<RefCell<");
+                    self.emit_type(inner);
+                    self.write(">>");
+                }
+                SmartPtrKind::Arc => {
+                    self.write("Arc<");
+                    self.emit_type(inner);
+                    self.write(">");
+                }
+                SmartPtrKind::ArcMutex => {
+                    self.write("Arc<Mutex<");
+                    self.emit_type(inner);
+                    self.write(">>");
+                }
+                SmartPtrKind::ArcRwLock => {
+                    self.write("Arc<RwLock<");
+                    self.emit_type(inner);
+                    self.write(">>");
+                }
+            },
+            BirType::Ref { mode, inner } => self.emit_borrowed_type(*mode, inner),
+            BirType::Opaque(name) => self.write(name),
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Statements
+    // ------------------------------------------------------------------------
+
+    fn emit_stmt(&mut self, stmt: &BirStmt, ctx: &FnCtx<'_>) {
+        self.maybe_line_directive(stmt.span);
+        match &stmt.kind {
+            BirStmtKind::Let { local, value } => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.write("let ");
+                if ctx.local_is_mut(*local) {
+                    self.write("mut ");
+                }
+                self.write(&ctx.local_name(*local));
+                if let Some(ty) = ctx.local_ty(*local) {
+                    if !matches!(ty, BirType::Opaque(s) if s.is_empty() || s == "_") {
+                        self.write(": ");
+                        self.emit_type(ty);
+                    }
+                }
+                self.write(" = ");
+                self.emit_expr(value, ctx, 0);
+                self.writeln(";");
+            }
+            BirStmtKind::Assign { target, value } => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                // Special-case Dict index assignment: `dict[k] = v` -> `dict.insert(k, v);`
+                if let BirPlace::Index { base, index } = target {
+                    if is_dict_place(base, ctx) {
+                        self.emit_place(base, ctx);
+                        self.write(".insert(");
+                        self.emit_expr(index, ctx, 0);
+                        self.write(", ");
+                        self.emit_expr(value, ctx, 0);
+                        self.writeln(");");
+                        return;
+                    }
+                }
+                self.emit_place(target, ctx);
+                self.write(" = ");
+                self.emit_expr(value, ctx, 0);
+                self.writeln(";");
+            }
+            BirStmtKind::AugAssign { target, op, value } => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                match op {
+                    BirBinOp::FloorDiv => {
+                        self.emit_place(target, ctx);
+                        self.write(" = ");
+                        match value.ty {
+                            BirType::I64 => {
+                                self.write("bag_floor_div_i64(");
+                                self.emit_place(target, ctx);
+                                self.write(", ");
+                                self.emit_expr(value, ctx, 0);
+                                self.write(")");
+                            }
+                            BirType::F32 | BirType::F64 => {
+                                self.write("(");
+                                self.emit_place(target, ctx);
+                                self.write(" / ");
+                                self.emit_expr(value, ctx, 2);
+                                self.write(").floor()");
+                            }
+                            _ => {
+                                self.write("bag_floor_div_i32(");
+                                self.emit_place(target, ctx);
+                                self.write(", ");
+                                self.emit_expr(value, ctx, 0);
+                                self.write(")");
+                            }
+                        }
+                        self.writeln(";");
+                    }
+                    BirBinOp::Pow => {
+                        self.emit_place(target, ctx);
+                        self.write(" = ");
+                        match value.ty {
+                            BirType::I64 => {
+                                self.write("bag_pow_i64(");
+                                self.emit_place(target, ctx);
+                                self.write(", ");
+                                self.emit_expr(value, ctx, 0);
+                                self.write(")");
+                            }
+                            BirType::F32 | BirType::F64 => {
+                                self.emit_place(target, ctx);
+                                self.write(".powf(");
+                                self.emit_expr(value, ctx, 0);
+                                self.write(")");
+                            }
+                            _ => {
+                                self.write("bag_pow_i32(");
+                                self.emit_place(target, ctx);
+                                self.write(", ");
+                                self.emit_expr(value, ctx, 0);
+                                self.write(")");
+                            }
+                        }
+                        self.writeln(";");
+                    }
+                    _ => {
+                        self.emit_place(target, ctx);
+                        self.write(" ");
+                        self.write(op.as_str());
+                        self.write("= ");
+                        self.emit_expr(value, ctx, 0);
+                        self.writeln(";");
+                    }
+                }
+            }
+            BirStmtKind::Expr(expr) => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.emit_expr(expr, ctx, 0);
+                self.writeln(";");
+            }
+            BirStmtKind::Return(expr_opt) => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                if ctx.has_err {
+                    match expr_opt {
+                        None => self.writeln("return Ok(());"),
+                        Some(expr) => {
+                            let already_result = matches!(
+                                expr.kind,
+                                BirExprKind::Ok(_) | BirExprKind::Err(_)
+                            ) || matches!(expr.ty, BirType::Result { .. });
+                            if already_result {
+                                self.write("return ");
+                                self.emit_expr(expr, ctx, 0);
+                                self.writeln(";");
+                            } else {
+                                self.write("return Ok(");
+                                self.emit_expr(expr, ctx, 0);
+                                self.writeln(");");
+                            }
+                        }
+                    }
+                } else {
+                    match expr_opt {
+                        None => self.writeln("return;"),
+                        Some(expr) => {
+                            self.write("return ");
+                            self.emit_expr(expr, ctx, 0);
+                            self.writeln(";");
+                        }
+                    }
+                }
+            }
+            BirStmtKind::Raise(expr) => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.write("return Err(");
+                self.emit_expr(expr, ctx, 0);
+                self.writeln(");");
+            }
+            BirStmtKind::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                self.write_indent();
+                self.emit_if_chain(stmt.span, cond, then_body, else_body, ctx);
+            }
+            BirStmtKind::While { cond, body } => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.write("while ");
+                self.emit_expr(cond, ctx, 0);
+                self.writeln(" {");
+                self.indent += 1;
+                for s in body {
+                    self.emit_stmt(s, ctx);
+                }
+                self.indent -= 1;
+                self.write_indent();
+                self.writeln("}");
+            }
+            BirStmtKind::For {
+                binding,
+                iter,
+                by_ref,
+                body,
+            } => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.write("for ");
+                if ctx.local_is_mut(*binding) {
+                    self.write("mut ");
+                }
+                self.write(&ctx.local_name(*binding));
+                self.write(" in ");
+                let is_range = matches!(iter.kind, BirExprKind::Range { .. })
+                    || matches!(
+                        &iter.kind,
+                        BirExprKind::Call {
+                            callee: BirCallee::Builtin(n),
+                            ..
+                        } if n == "range" || n == "range_inclusive"
+                    );
+                if !is_range {
+                    match by_ref {
+                        BorrowMode::SharedRef => self.write("&"),
+                        BorrowMode::MutRef => self.write("&mut "),
+                        BorrowMode::Owned => {}
+                    }
+                }
+                self.emit_expr(iter, ctx, 0);
+                self.writeln(" {");
+                self.indent += 1;
+                for s in body {
+                    self.emit_stmt(s, ctx);
+                }
+                self.indent -= 1;
+                self.write_indent();
+                self.writeln("}");
+            }
+            BirStmtKind::Match { scrutinee, arms } => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.write("match ");
+                self.emit_expr(scrutinee, ctx, 0);
+                self.writeln(" {");
+                self.indent += 1;
+                for arm in arms {
+                    self.write_indent();
+                    self.record_span(arm.span);
+                    self.emit_pattern(&arm.pattern, ctx);
+                    if let Some(g) = &arm.guard {
+                        self.write(" if ");
+                        self.emit_expr(g, ctx, 0);
+                    }
+                    self.writeln(" => {");
+                    self.indent += 1;
+                    for s in &arm.body {
+                        self.emit_stmt(s, ctx);
+                    }
+                    self.indent -= 1;
+                    self.write_indent();
+                    self.writeln("}");
+                }
+                self.indent -= 1;
+                self.write_indent();
+                self.writeln("}");
+            }
+            BirStmtKind::Break => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.writeln("break;");
+            }
+            BirStmtKind::Continue => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.writeln("continue;");
+            }
+            BirStmtKind::WithScope {
+                binding,
+                resource,
+                body,
+            } => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.writeln("{");
+                self.indent += 1;
+                self.write_indent();
+                self.write("let ");
+                if let Some(b) = binding {
+                    if ctx.local_is_mut(*b) {
+                        self.write("mut ");
+                    }
+                    self.write(&ctx.local_name(*b));
+                } else {
+                    self.write("_bag_with_guard");
+                }
+                self.write(" = ");
+                self.emit_expr(resource, ctx, 0);
+                self.writeln(";");
+                for s in body {
+                    self.emit_stmt(s, ctx);
+                }
+                self.indent -= 1;
+                self.write_indent();
+                self.writeln("}");
+            }
+            BirStmtKind::Spawn { body, captured } => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.emit_spawn_block(body, captured, ctx, true);
+                self.writeln(";");
+            }
+            BirStmtKind::UnsafeBlock { body } => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.writeln("unsafe {");
+                self.indent += 1;
+                for s in body {
+                    self.emit_stmt(s, ctx);
+                }
+                self.indent -= 1;
+                self.write_indent();
+                self.writeln("}");
+            }
+            BirStmtKind::InlineRust { code } => {
+                self.write_indent();
+                self.record_span(stmt.span);
+                self.writeln(code);
+            }
+        }
+    }
+
+    fn emit_if_chain(
+        &mut self,
+        span: Span,
+        cond: &BirExpr,
+        then_body: &[BirStmt],
+        else_body: &[BirStmt],
+        ctx: &FnCtx<'_>,
+    ) {
+        self.record_span(span);
+        self.write("if ");
+        self.emit_expr(cond, ctx, 0);
+        self.writeln(" {");
+        self.indent += 1;
+        for s in then_body {
+            self.emit_stmt(s, ctx);
+        }
+        self.indent -= 1;
+        self.write_indent();
+        self.write("}");
+        if else_body.len() == 1 {
+            if let BirStmtKind::If {
+                cond: ec,
+                then_body: et,
+                else_body: ee,
+            } = &else_body[0].kind
+            {
+                self.write(" else ");
+                self.emit_if_chain(else_body[0].span, ec, et, ee, ctx);
+                return;
+            }
+        }
+        if !else_body.is_empty() {
+            self.writeln(" else {");
+            self.indent += 1;
+            for s in else_body {
+                self.emit_stmt(s, ctx);
+            }
+            self.indent -= 1;
+            self.write_indent();
+            self.writeln("}");
+        } else {
+            self.write("\n");
+        }
+    }
+
+    fn emit_spawn_block(
+        &mut self,
+        body: &[BirStmt],
+        captured: &[LocalId],
+        ctx: &FnCtx<'_>,
+        auto_join: bool,
+    ) {
+        let arc_captures: Vec<LocalId> = captured
+            .iter()
+            .copied()
+            .filter(|id| {
+                matches!(
+                    ctx.local_ptr(*id),
+                    SmartPtrKind::Arc | SmartPtrKind::ArcMutex | SmartPtrKind::ArcRwLock
+                ) || matches!(
+                    ctx.local_ty(*id),
+                    Some(BirType::SmartPtr {
+                        kind: SmartPtrKind::Arc | SmartPtrKind::ArcMutex | SmartPtrKind::ArcRwLock,
+                        ..
+                    })
+                )
+            })
+            .collect();
+
+        if !arc_captures.is_empty() {
+            self.writeln("{");
+            self.indent += 1;
+            for id in &arc_captures {
+                let name = ctx.local_name(*id);
+                self.write_indent();
+                self.write("let ");
+                self.write(&name);
+                self.write(" = ");
+                self.write(&name);
+                self.writeln(".clone();");
+            }
+            self.write_indent();
+        }
+
+        self.writeln("std::thread::spawn(move || {");
+        self.indent += 1;
+        for s in body {
+            self.emit_stmt(s, ctx);
+        }
+        self.indent -= 1;
+        self.write_indent();
+        self.write("})");
+        if auto_join {
+            self.write(".join().unwrap()");
+        }
+
+        if !arc_captures.is_empty() {
+            self.write("\n");
+            self.indent -= 1;
+            self.write_indent();
+            self.write("}");
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Places & Patterns
+    // ------------------------------------------------------------------------
+
+    fn emit_place(&mut self, place: &BirPlace, ctx: &FnCtx<'_>) {
+        match place {
+            BirPlace::Local(id) => self.write(&ctx.local_name(*id)),
+            BirPlace::Field { base, field } => {
+                self.emit_place_for_field(base, ctx);
+                self.write(".");
+                self.write(&sanitize_ident(field));
+            }
+            BirPlace::Index { base, index } => {
+                self.write("*bag_index_mut(&mut ");
+                self.emit_place(base, ctx);
+                self.write(", ");
+                self.emit_expr(index, ctx, 0);
+                self.write(")");
+            }
+            BirPlace::Deref(inner) => {
+                if let BirPlace::Local(id) = inner.as_ref() {
+                    let ptr = effective_ptr(ctx, *id);
+                    match ptr {
+                        SmartPtrKind::ArcMutex => {
+                            self.write("*");
+                            self.write(&ctx.local_name(*id));
+                            self.write(".lock().unwrap()");
+                            return;
+                        }
+                        SmartPtrKind::ArcRwLock => {
+                            self.write("*");
+                            self.write(&ctx.local_name(*id));
+                            self.write(".write().unwrap()");
+                            return;
+                        }
+                        SmartPtrKind::RcRefCell => {
+                            self.write("*");
+                            self.write(&ctx.local_name(*id));
+                            self.write(".borrow_mut()");
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                self.write("*");
+                self.emit_place(inner, ctx);
+            }
+        }
+    }
+
+    fn emit_place_for_field(&mut self, place: &BirPlace, ctx: &FnCtx<'_>) {
+        if let BirPlace::Deref(inner) = place {
+            if let BirPlace::Local(id) = inner.as_ref() {
+                match effective_ptr(ctx, *id) {
+                    SmartPtrKind::ArcMutex => {
+                        self.write(&ctx.local_name(*id));
+                        self.write(".lock().unwrap()");
+                        return;
+                    }
+                    SmartPtrKind::ArcRwLock => {
+                        self.write(&ctx.local_name(*id));
+                        self.write(".write().unwrap()");
+                        return;
+                    }
+                    SmartPtrKind::RcRefCell => {
+                        self.write(&ctx.local_name(*id));
+                        self.write(".borrow_mut()");
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.emit_place(place, ctx);
+    }
+
+    fn emit_pattern(&mut self, pat: &BirPattern, ctx: &FnCtx<'_>) {
+        match pat {
+            BirPattern::Wildcard => self.write("_"),
+            BirPattern::Bind { local, mode } => {
+                match mode {
+                    BorrowMode::SharedRef => self.write("ref "),
+                    BorrowMode::MutRef => self.write("ref mut "),
+                    BorrowMode::Owned => {
+                        if ctx.local_is_mut(*local) {
+                            self.write("mut ");
+                        }
+                    }
+                }
+                self.write(&ctx.local_name(*local));
+            }
+            BirPattern::Literal(lit) => self.emit_lit(lit, true),
+            BirPattern::Tuple(pats) => {
+                self.write("(");
+                for (i, p) in pats.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.emit_pattern(p, ctx);
+                }
+                if pats.len() == 1 {
+                    self.write(",");
+                }
+                self.write(")");
+            }
+            BirPattern::Variant {
+                enum_name,
+                variant,
+                fields,
+            } => {
+                if !enum_name.is_empty() {
+                    self.write(enum_name);
+                    self.write("::");
+                }
+                self.write(variant);
+                if !fields.is_empty() {
+                    let is_tuple = fields.iter().all(|(name, _)| name.is_none());
+                    if is_tuple {
+                        self.write("(");
+                        for (i, (_, p)) in fields.iter().enumerate() {
+                            if i > 0 {
+                                self.write(", ");
+                            }
+                            self.emit_pattern(p, ctx);
+                        }
+                        self.write(")");
+                    } else {
+                        self.write(" { ");
+                        for (i, (name, p)) in fields.iter().enumerate() {
+                            if i > 0 {
+                                self.write(", ");
+                            }
+                            if let Some(n) = name {
+                                self.emit_named_field_pattern(n, p, ctx);
+                            } else {
+                                self.emit_pattern(p, ctx);
+                            }
+                        }
+                        self.write(" }");
+                    }
+                }
+            }
+            BirPattern::Struct {
+                struct_name,
+                fields,
+            } => {
+                self.write(struct_name);
+                self.write(" { ");
+                for (i, (name, p)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.emit_named_field_pattern(name, p, ctx);
+                }
+                self.write(" }");
+            }
+            BirPattern::Or(pats) => {
+                for (i, p) in pats.iter().enumerate() {
+                    if i > 0 {
+                        self.write(" | ");
+                    }
+                    self.emit_pattern(p, ctx);
+                }
+            }
+        }
+    }
+
+    fn emit_named_field_pattern(&mut self, field_name: &str, pat: &BirPattern, ctx: &FnCtx<'_>) {
+        let sanitized = sanitize_ident(field_name);
+        if let BirPattern::Bind { local, mode } = pat {
+            if ctx.local_name(*local) == sanitized {
+                match mode {
+                    BorrowMode::SharedRef => self.write("ref "),
+                    BorrowMode::MutRef => self.write("ref mut "),
+                    BorrowMode::Owned => {
+                        if ctx.local_is_mut(*local) {
+                            self.write("mut ");
+                        }
+                    }
+                }
+                self.write(&sanitized);
+                return;
+            }
+        }
+        self.write(&sanitized);
+        self.write(": ");
+        self.emit_pattern(pat, ctx);
+    }
+
+    // ------------------------------------------------------------------------
+    // Expressions
+    // ------------------------------------------------------------------------
+
+    /// `min_prec`: 0 = top-level (no parens needed), >0 = inside binary/unary/postfix.
+    fn emit_expr(&mut self, expr: &BirExpr, ctx: &FnCtx<'_>, min_prec: u8) {
+        self.record_span(expr.span);
+        match &expr.kind {
+            BirExprKind::Lit(lit) => self.emit_lit(lit, false),
+            BirExprKind::Local(id) => self.write(&ctx.local_name(*id)),
+            BirExprKind::Move(inner) | BirExprKind::Copy(inner) => {
+                self.emit_expr(inner, ctx, min_prec);
+            }
+            BirExprKind::Borrow(inner) => {
+                if let BirExprKind::Lit(BirLit::Str(s)) = &inner.kind {
+                    self.emit_str_lit(s);
+                } else {
+                    let need_paren = min_prec > 12;
+                    if need_paren {
+                        self.write("(");
+                    }
+                    self.write("&");
+                    self.emit_expr(inner, ctx, 13);
+                    if need_paren {
+                        self.write(")");
+                    }
+                }
+            }
+            BirExprKind::MutBorrow(inner) => {
+                let need_paren = min_prec > 12;
+                if need_paren {
+                    self.write("(");
+                }
+                self.write("&mut ");
+                self.emit_expr(inner, ctx, 13);
+                if need_paren {
+                    self.write(")");
+                }
+            }
+            BirExprKind::Clone { expr: inner, .. } => {
+                self.emit_receiver(inner, ctx);
+                self.write(".clone()");
+            }
+            BirExprKind::WrapPtr { kind, expr: inner, .. } => match kind {
+                SmartPtrKind::None => self.emit_expr(inner, ctx, min_prec),
+                SmartPtrKind::Box => {
+                    self.write("Box::new(");
+                    self.emit_expr(inner, ctx, 0);
+                    self.write(")");
+                }
+                SmartPtrKind::Rc => {
+                    self.write("Rc::new(");
+                    self.emit_expr(inner, ctx, 0);
+                    self.write(")");
+                }
+                SmartPtrKind::RcRefCell => {
+                    self.write("Rc::new(RefCell::new(");
+                    self.emit_expr(inner, ctx, 0);
+                    self.write("))");
+                }
+                SmartPtrKind::Arc => {
+                    self.write("Arc::new(");
+                    self.emit_expr(inner, ctx, 0);
+                    self.write(")");
+                }
+                SmartPtrKind::ArcMutex => {
+                    self.write("Arc::new(Mutex::new(");
+                    self.emit_expr(inner, ctx, 0);
+                    self.write("))");
+                }
+                SmartPtrKind::ArcRwLock => {
+                    self.write("Arc::new(RwLock::new(");
+                    self.emit_expr(inner, ctx, 0);
+                    self.write("))");
+                }
+            },
+            BirExprKind::UnwrapPtr {
+                kind,
+                expr: inner,
+                mutable,
+            } => {
+                let copy = expr.ty.is_copy_primitive();
+                match kind {
+                    SmartPtrKind::None => self.emit_expr(inner, ctx, min_prec),
+                    SmartPtrKind::Box => {
+                        let need_paren = min_prec > 12;
+                        if need_paren {
+                            self.write("(");
+                        }
+                        self.write("*");
+                        self.emit_expr(inner, ctx, 13);
+                        if need_paren {
+                            self.write(")");
+                        }
+                    }
+                    SmartPtrKind::Rc | SmartPtrKind::Arc => {
+                        if copy {
+                            let need_paren = min_prec > 12;
+                            if need_paren {
+                                self.write("(");
+                            }
+                            self.write("*");
+                            self.emit_expr(inner, ctx, 13);
+                            if need_paren {
+                                self.write(")");
+                            }
+                        } else {
+                            self.emit_receiver(inner, ctx);
+                            self.write(".as_ref()");
+                        }
+                    }
+                    SmartPtrKind::RcRefCell => {
+                        if *mutable {
+                            self.write("*");
+                            self.emit_receiver(inner, ctx);
+                            self.write(".borrow_mut()");
+                        } else if copy {
+                            self.write("*");
+                            self.emit_receiver(inner, ctx);
+                            self.write(".borrow()");
+                        } else {
+                            self.emit_receiver(inner, ctx);
+                            self.write(".borrow().clone()");
+                        }
+                    }
+                    SmartPtrKind::ArcMutex => {
+                        if copy || *mutable {
+                            self.write("*");
+                            self.emit_receiver(inner, ctx);
+                            self.write(".lock().unwrap()");
+                        } else {
+                            self.emit_receiver(inner, ctx);
+                            self.write(".lock().unwrap().clone()");
+                        }
+                    }
+                    SmartPtrKind::ArcRwLock => {
+                        if *mutable {
+                            self.write("*");
+                            self.emit_receiver(inner, ctx);
+                            self.write(".write().unwrap()");
+                        } else if copy {
+                            self.write("*");
+                            self.emit_receiver(inner, ctx);
+                            self.write(".read().unwrap()");
+                        } else {
+                            self.emit_receiver(inner, ctx);
+                            self.write(".read().unwrap().clone()");
+                        }
+                    }
+                }
+            }
+            BirExprKind::Unary { op, operand } => {
+                let need_paren = min_prec > 12;
+                if need_paren {
+                    self.write("(");
+                }
+                match op {
+                    BirUnaryOp::Neg => self.write("-"),
+                    BirUnaryOp::Not | BirUnaryOp::BitNot => self.write("!"),
+                }
+                self.emit_expr(operand, ctx, 13);
+                if need_paren {
+                    self.write(")");
+                }
+            }
+            BirExprKind::Binary { op, lhs, rhs } => {
+                // String concatenation
+                if *op == BirBinOp::Add && expr.ty == BirType::Str {
+                    self.write("bag_str_concat(");
+                    self.emit_as_str_ref(lhs, ctx);
+                    self.write(", ");
+                    self.emit_as_str_ref(rhs, ctx);
+                    self.write(")");
+                    return;
+                }
+                // Floor division
+                if *op == BirBinOp::FloorDiv {
+                    match expr.ty {
+                        BirType::I64 => {
+                            self.write("bag_floor_div_i64(");
+                            self.emit_expr(lhs, ctx, 0);
+                            self.write(", ");
+                            self.emit_expr(rhs, ctx, 0);
+                            self.write(")");
+                        }
+                        BirType::F32 | BirType::F64 => {
+                            self.write("(");
+                            self.emit_expr(lhs, ctx, 10);
+                            self.write(" / ");
+                            self.emit_expr(rhs, ctx, 11);
+                            self.write(").floor()");
+                        }
+                        _ => {
+                            self.write("bag_floor_div_i32(");
+                            self.emit_expr(lhs, ctx, 0);
+                            self.write(", ");
+                            self.emit_expr(rhs, ctx, 0);
+                            self.write(")");
+                        }
+                    }
+                    return;
+                }
+                // Exponentiation
+                if *op == BirBinOp::Pow {
+                    match expr.ty {
+                        BirType::I64 => {
+                            self.write("bag_pow_i64(");
+                            self.emit_expr(lhs, ctx, 0);
+                            self.write(", ");
+                            self.emit_expr(rhs, ctx, 0);
+                            self.write(")");
+                        }
+                        BirType::F32 | BirType::F64 => {
+                            self.emit_receiver(lhs, ctx);
+                            self.write(".powf(");
+                            self.emit_expr(rhs, ctx, 0);
+                            self.write(")");
+                        }
+                        _ => {
+                            self.write("bag_pow_i32(");
+                            self.emit_expr(lhs, ctx, 0);
+                            self.write(", ");
+                            self.emit_expr(rhs, ctx, 0);
+                            self.write(")");
+                        }
+                    }
+                    return;
+                }
+
+                let prec = binop_prec(*op);
+                let need_paren = prec < min_prec;
+                if need_paren {
+                    self.write("(");
+                }
+
+                // String comparison: if one side is `&str` and the other is a string literal,
+                // emit the literal as `&str` so `&str == &str` compiles cleanly.
+                let is_cmp = matches!(
+                    op,
+                    BirBinOp::Eq
+                        | BirBinOp::Ne
+                        | BirBinOp::Lt
+                        | BirBinOp::Le
+                        | BirBinOp::Gt
+                        | BirBinOp::Ge
+                );
+                if is_cmp && is_borrowed_str(lhs, ctx) {
+                    self.emit_expr(lhs, ctx, prec);
+                    self.write(" ");
+                    self.write(op.as_str());
+                    self.write(" ");
+                    if let BirExprKind::Lit(BirLit::Str(s)) = &rhs.kind {
+                        self.emit_str_lit(s);
+                    } else {
+                        self.emit_expr(rhs, ctx, prec + 1);
+                    }
+                } else if is_cmp && is_borrowed_str(rhs, ctx) {
+                    if let BirExprKind::Lit(BirLit::Str(s)) = &lhs.kind {
+                        self.emit_str_lit(s);
+                    } else {
+                        self.emit_expr(lhs, ctx, prec);
+                    }
+                    self.write(" ");
+                    self.write(op.as_str());
+                    self.write(" ");
+                    self.emit_expr(rhs, ctx, prec + 1);
+                } else {
+                    self.emit_expr(lhs, ctx, prec);
+                    self.write(" ");
+                    self.write(op.as_str());
+                    self.write(" ");
+                    self.emit_expr(rhs, ctx, prec + 1);
+                }
+
+                if need_paren {
+                    self.write(")");
+                }
+            }
+            BirExprKind::Cast {
+                expr: inner,
+                target_ty,
+            } => {
+                let need_paren = min_prec > 11;
+                if need_paren {
+                    self.write("(");
+                }
+                self.emit_expr(inner, ctx, 12);
+                self.write(" as ");
+                self.emit_type(target_ty);
+                if need_paren {
+                    self.write(")");
+                }
+            }
+            BirExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => self.emit_call(callee, type_args, args, ctx),
+            BirExprKind::StructInit {
+                name,
+                type_args,
+                fields,
+                ..
+            } => {
+                self.write(name);
+                self.emit_turbofish(type_args);
+                self.write(" { ");
+                for (i, (fname, fval)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.write(&sanitize_ident(fname));
+                    self.write(": ");
+                    self.emit_expr(fval, ctx, 0);
+                }
+                self.write(" }");
+            }
+            BirExprKind::EnumInit {
+                enum_name,
+                variant,
+                type_args,
+                fields,
+                ..
+            } => {
+                if !enum_name.is_empty() {
+                    self.write(enum_name);
+                    self.emit_turbofish(type_args);
+                    self.write("::");
+                }
+                self.write(variant);
+                if !fields.is_empty() {
+                    let is_tuple = fields.iter().all(|(n, _)| n.is_none());
+                    if is_tuple {
+                        self.write("(");
+                        for (i, (_, val)) in fields.iter().enumerate() {
+                            if i > 0 {
+                                self.write(", ");
+                            }
+                            self.emit_expr(val, ctx, 0);
+                        }
+                        self.write(")");
+                    } else {
+                        self.write(" { ");
+                        for (i, (name, val)) in fields.iter().enumerate() {
+                            if i > 0 {
+                                self.write(", ");
+                            }
+                            if let Some(n) = name {
+                                self.write(&sanitize_ident(n));
+                                self.write(": ");
+                            }
+                            self.emit_expr(val, ctx, 0);
+                        }
+                        self.write(" }");
+                    }
+                }
+            }
+            BirExprKind::Field { base, field } => {
+                self.emit_receiver(base, ctx);
+                self.write(".");
+                self.write(&sanitize_ident(field));
+            }
+            BirExprKind::Index { base, index } => {
+                if is_dict_type(&base.ty) {
+                    if expr.ty.is_copy_primitive() {
+                        self.write("*");
+                        self.emit_receiver(base, ctx);
+                        self.write(".get(&");
+                        self.emit_expr(index, ctx, 13);
+                        self.write(").expect(\"key not found\")");
+                    } else {
+                        self.emit_receiver(base, ctx);
+                        self.write(".get(&");
+                        self.emit_expr(index, ctx, 13);
+                        self.write(").expect(\"key not found\").clone()");
+                    }
+                } else if expr.ty.is_copy_primitive() {
+                    self.write("*bag_index(&");
+                    self.emit_expr(base, ctx, 13);
+                    self.write(", ");
+                    self.emit_expr(index, ctx, 0);
+                    self.write(")");
+                } else {
+                    self.write("bag_index(&");
+                    self.emit_expr(base, ctx, 13);
+                    self.write(", ");
+                    self.emit_expr(index, ctx, 0);
+                    self.write(").clone()");
+                }
+            }
+            BirExprKind::Tuple(elems) => {
+                self.write("(");
+                for (i, el) in elems.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.emit_expr(el, ctx, 0);
+                }
+                if elems.len() == 1 {
+                    self.write(",");
+                }
+                self.write(")");
+            }
+            BirExprKind::List(elems) => {
+                self.write("vec![");
+                for (i, el) in elems.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.emit_expr(el, ctx, 0);
+                }
+                self.write("]");
+            }
+            BirExprKind::Dict(entries) => {
+                if entries.is_empty() {
+                    self.write("HashMap::new()");
+                } else {
+                    self.write("bag_dict_from([");
+                    for (i, (k, v)) in entries.iter().enumerate() {
+                        if i > 0 {
+                            self.write(", ");
+                        }
+                        self.write("(");
+                        self.emit_expr(k, ctx, 0);
+                        self.write(", ");
+                        self.emit_expr(v, ctx, 0);
+                        self.write(")");
+                    }
+                    self.write("])");
+                }
+            }
+            BirExprKind::Format { parts } => {
+                self.write("format!(\"");
+                let mut format_args: Vec<&BirExpr> = Vec::new();
+                for part in parts {
+                    match part {
+                        BirFormatPart::Literal(lit) => {
+                            for ch in lit.chars() {
+                                match ch {
+                                    '{' => self.write("{{"),
+                                    '}' => self.write("}}"),
+                                    _ => {
+                                        let mut esc = String::new();
+                                        let _ = write!(&mut esc, "{}", ch.escape_default());
+                                        self.write(&esc);
+                                    }
+                                }
+                            }
+                        }
+                        BirFormatPart::Expr { expr: e, spec } => {
+                            self.write("{");
+                            if let Some(sp) = spec {
+                                self.write(":");
+                                self.write(sp);
+                            }
+                            self.write("}");
+                            format_args.push(e);
+                        }
+                    }
+                }
+                self.write("\"");
+                for arg in format_args {
+                    self.write(", ");
+                    self.emit_expr(arg, ctx, 0);
+                }
+                self.write(")");
+            }
+            BirExprKind::Some(inner) => {
+                self.write("Some(");
+                self.emit_expr(inner, ctx, 0);
+                self.write(")");
+            }
+            BirExprKind::Ok(inner) => {
+                self.write("Ok(");
+                self.emit_expr(inner, ctx, 0);
+                self.write(")");
+            }
+            BirExprKind::Err(inner) => {
+                self.write("Err(");
+                self.emit_expr(inner, ctx, 0);
+                self.write(")");
+            }
+            BirExprKind::TryPropagate(inner) => {
+                self.emit_receiver(inner, ctx);
+                self.write("?");
+            }
+            BirExprKind::Raise(inner) => {
+                self.write("return Err(");
+                self.emit_expr(inner, ctx, 0);
+                self.write(")");
+            }
+            BirExprKind::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let need_paren = min_prec > 1;
+                if need_paren {
+                    self.write("(");
+                }
+                if let Some(s) = start {
+                    self.emit_expr(s, ctx, 2);
+                }
+                if *inclusive {
+                    self.write("..=");
+                } else {
+                    self.write("..");
+                }
+                if let Some(e) = end {
+                    self.emit_expr(e, ctx, 2);
+                }
+                if need_paren {
+                    self.write(")");
+                }
+            }
+            BirExprKind::IfExpr {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                self.write("if ");
+                self.emit_expr(cond, ctx, 0);
+                self.write(" { ");
+                self.emit_expr(then_expr, ctx, 0);
+                self.write(" } else { ");
+                self.emit_expr(else_expr, ctx, 0);
+                self.write(" }");
+            }
+            BirExprKind::Block { stmts, tail } => {
+                self.writeln("{");
+                self.indent += 1;
+                for s in stmts {
+                    self.emit_stmt(s, ctx);
+                }
+                if let Some(t) = tail {
+                    self.write_indent();
+                    self.emit_expr(t, ctx, 0);
+                    self.write("\n");
+                }
+                self.indent -= 1;
+                self.write_indent();
+                self.write("}");
+            }
+            BirExprKind::Spawn { body, captured } => {
+                self.emit_spawn_block(body, captured, ctx, false);
+            }
+            BirExprKind::UnsafeBlock { body, tail } => {
+                self.writeln("unsafe {");
+                self.indent += 1;
+                for s in body {
+                    self.emit_stmt(s, ctx);
+                }
+                if let Some(t) = tail {
+                    self.write_indent();
+                    self.emit_expr(t, ctx, 0);
+                    self.write("\n");
+                }
+                self.indent -= 1;
+                self.write_indent();
+                self.write("}");
+            }
+            BirExprKind::InlineRust { code } => {
+                self.write(code);
+            }
+        }
+    }
+
+    fn emit_call(
+        &mut self,
+        callee: &BirCallee,
+        type_args: &[BirType],
+        args: &[BirExpr],
+        ctx: &FnCtx<'_>,
+    ) {
+        match callee {
+            BirCallee::Fn(_id, name) => {
+                self.write(&sanitize_ident(name));
+                self.emit_turbofish(type_args);
+                self.write("(");
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.emit_expr(a, ctx, 0);
+                }
+                self.write(")");
+            }
+            BirCallee::Builtin(name) => self.emit_builtin_call(name, args, ctx),
+            BirCallee::External(path) => {
+                self.write(path);
+                self.emit_turbofish(type_args);
+                self.write("(");
+                let takes_str_ref = matches!(path.as_str(), "fs::read" | "fs::write" | "fs::exists");
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    if takes_str_ref {
+                        self.emit_as_str_ref(a, ctx);
+                    } else {
+                        self.emit_expr(a, ctx, 0);
+                    }
+                }
+                self.write(")");
+            }
+            BirCallee::Method { receiver, name } => {
+                self.emit_receiver(receiver, ctx);
+                self.write(".");
+                self.write(&sanitize_ident(name));
+                self.emit_turbofish(type_args);
+                self.write("(");
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.emit_expr(a, ctx, 0);
+                }
+                self.write(")");
+            }
+            BirCallee::Value(val) => {
+                self.emit_receiver(val, ctx);
+                self.write("(");
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.emit_expr(a, ctx, 0);
+                }
+                self.write(")");
+            }
+        }
+    }
+
+    fn emit_builtin_call(&mut self, name: &str, args: &[BirExpr], ctx: &FnCtx<'_>) {
+        match name {
+            "print" | "println" => match args.len() {
+                0 => self.write("println!()"),
+                1 => {
+                    self.write("bag_println(");
+                    if let BirExprKind::Lit(BirLit::Str(s)) = &args[0].kind {
+                        self.emit_str_lit(s);
+                    } else {
+                        self.emit_expr(&args[0], ctx, 0);
+                    }
+                    self.write(")");
+                }
+                _ => {
+                    self.write("println!(\"");
+                    for i in 0..args.len() {
+                        if i > 0 {
+                            self.write(" ");
+                        }
+                        self.write("{}");
+                    }
+                    self.write("\"");
+                    for a in args {
+                        self.write(", ");
+                        if let BirExprKind::Lit(BirLit::Str(s)) = &a.kind {
+                            self.emit_str_lit(s);
+                        } else {
+                            self.emit_expr(a, ctx, 0);
+                        }
+                    }
+                    self.write(")");
+                }
+            },
+            "eprint" | "eprintln" => {
+                self.write("eprintln!(\"");
+                for i in 0..args.len() {
+                    if i > 0 {
+                        self.write(" ");
+                    }
+                    self.write("{}");
+                }
+                self.write("\"");
+                for a in args {
+                    self.write(", ");
+                    self.emit_expr(a, ctx, 0);
+                }
+                self.write(")");
+            }
+            "len" if args.len() == 1 => {
+                self.write("bag_len(");
+                if matches!(args[0].kind, BirExprKind::Borrow(_))
+                    || matches!(args[0].ty, BirType::Ref { .. })
+                {
+                    self.emit_expr(&args[0], ctx, 0);
+                } else {
+                    self.write("&");
+                    self.emit_expr(&args[0], ctx, 13);
+                }
+                self.write(")");
+            }
+            "range" if args.len() == 1 => {
+                self.write("bag_range(0, ");
+                self.emit_expr(&args[0], ctx, 0);
+                self.write(")");
+            }
+            "range" if args.len() == 2 => {
+                self.write("bag_range(");
+                self.emit_expr(&args[0], ctx, 0);
+                self.write(", ");
+                self.emit_expr(&args[1], ctx, 0);
+                self.write(")");
+            }
+            "range_inclusive" if args.len() == 2 => {
+                self.write("bag_range_inclusive(");
+                self.emit_expr(&args[0], ctx, 0);
+                self.write(", ");
+                self.emit_expr(&args[1], ctx, 0);
+                self.write(")");
+            }
+            "str" if args.len() == 1 => {
+                self.write("bag_str(");
+                self.emit_expr(&args[0], ctx, 0);
+                self.write(")");
+            }
+            "abs" if args.len() == 1 => {
+                self.emit_receiver(&args[0], ctx);
+                self.write(".abs()");
+            }
+            "min" if args.len() == 2 => {
+                self.write("std::cmp::min(");
+                self.emit_expr(&args[0], ctx, 0);
+                self.write(", ");
+                self.emit_expr(&args[1], ctx, 0);
+                self.write(")");
+            }
+            "max" if args.len() == 2 => {
+                self.write("std::cmp::max(");
+                self.emit_expr(&args[0], ctx, 0);
+                self.write(", ");
+                self.emit_expr(&args[1], ctx, 0);
+                self.write(")");
+            }
+            "assert" if args.len() == 1 => {
+                self.write("assert!(");
+                self.emit_expr(&args[0], ctx, 0);
+                self.write(")");
+            }
+            "assert" if args.len() >= 2 => {
+                self.write("assert!(");
+                self.emit_expr(&args[0], ctx, 0);
+                self.write(", \"{}\", ");
+                self.emit_expr(&args[1], ctx, 0);
+                self.write(")");
+            }
+            "panic" => {
+                if args.is_empty() {
+                    self.write("panic!()");
+                } else {
+                    self.write("panic!(\"{}\", ");
+                    self.emit_expr(&args[0], ctx, 0);
+                    self.write(")");
+                }
+            }
+            other => {
+                self.write(other);
+                self.write("(");
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        self.write(", ");
+                    }
+                    self.emit_expr(a, ctx, 0);
+                }
+                self.write(")");
+            }
+        }
+    }
+
+    /// Emits `expr` as a method/field/postfix receiver without unnecessary parens,
+    /// unwrapping transparent ownership wrappers and smart-pointer guards cleanly.
+    fn emit_receiver(&mut self, expr: &BirExpr, ctx: &FnCtx<'_>) {
+        match &expr.kind {
+            BirExprKind::Move(inner)
+            | BirExprKind::Copy(inner)
+            | BirExprKind::Borrow(inner)
+            | BirExprKind::MutBorrow(inner) => self.emit_receiver(inner, ctx),
+            BirExprKind::UnwrapPtr {
+                kind,
+                expr: inner,
+                mutable,
+            } => match kind {
+                SmartPtrKind::None | SmartPtrKind::Box | SmartPtrKind::Rc | SmartPtrKind::Arc => {
+                    self.emit_receiver(inner, ctx);
+                }
+                SmartPtrKind::RcRefCell => {
+                    self.emit_receiver(inner, ctx);
+                    if *mutable {
+                        self.write(".borrow_mut()");
+                    } else {
+                        self.write(".borrow()");
+                    }
+                }
+                SmartPtrKind::ArcMutex => {
+                    self.emit_receiver(inner, ctx);
+                    self.write(".lock().unwrap()");
+                }
+                SmartPtrKind::ArcRwLock => {
+                    self.emit_receiver(inner, ctx);
+                    if *mutable {
+                        self.write(".write().unwrap()");
+                    } else {
+                        self.write(".read().unwrap()");
+                    }
+                }
+            },
+            BirExprKind::Local(_)
+            | BirExprKind::Lit(_)
+            | BirExprKind::Field { .. }
+            | BirExprKind::Call { .. }
+            | BirExprKind::Clone { .. }
+            | BirExprKind::Tuple(_)
+            | BirExprKind::List(_)
+            | BirExprKind::Dict(_)
+            | BirExprKind::StructInit { .. }
+            | BirExprKind::EnumInit { .. }
+            | BirExprKind::Format { .. }
+            | BirExprKind::Some(_)
+            | BirExprKind::Ok(_)
+            | BirExprKind::Err(_)
+            | BirExprKind::TryPropagate(_)
+            | BirExprKind::WrapPtr { .. }
+            | BirExprKind::Block { .. } => self.emit_expr(expr, ctx, 14),
+            _ => {
+                self.write("(");
+                self.emit_expr(expr, ctx, 0);
+                self.write(")");
+            }
+        }
+    }
+
+    fn emit_as_str_ref(&mut self, expr: &BirExpr, ctx: &FnCtx<'_>) {
+        match &expr.kind {
+            BirExprKind::Lit(BirLit::Str(s)) => self.emit_str_lit(s),
+            BirExprKind::Borrow(inner) => {
+                if let BirExprKind::Lit(BirLit::Str(s)) = &inner.kind {
+                    self.emit_str_lit(s);
+                } else {
+                    self.emit_expr(expr, ctx, 0);
+                }
+            }
+            _ if is_borrowed_str(expr, ctx) => self.emit_expr(expr, ctx, 0),
+            _ => {
+                self.write("&");
+                self.emit_expr(expr, ctx, 13);
+            }
+        }
+    }
+
+    fn emit_turbofish(&mut self, type_args: &[BirType]) {
+        if type_args.is_empty() {
+            return;
+        }
+        self.write("::<");
+        for (i, a) in type_args.iter().enumerate() {
+            if i > 0 {
+                self.write(", ");
+            }
+            self.emit_type(a);
+        }
+        self.write(">");
+    }
+
+    fn emit_lit(&mut self, lit: &BirLit, in_pattern: bool) {
+        match lit {
+            BirLit::Unit => self.write("()"),
+            BirLit::Bool(b) => self.write(if *b { "true" } else { "false" }),
+            BirLit::Int(v) => {
+                let s = v.to_string();
+                self.write(&s);
+            }
+            BirLit::Uint(v) => {
+                let s = v.to_string();
+                self.write(&s);
+            }
+            BirLit::Float(v) => {
+                if v.is_nan() {
+                    self.write("f64::NAN");
+                } else if v.is_infinite() {
+                    if v.is_sign_positive() {
+                        self.write("f64::INFINITY");
+                    } else {
+                        self.write("f64::NEG_INFINITY");
+                    }
+                } else if v.fract() == 0.0 {
+                    let s = format!("{v:.1}");
+                    self.write(&s);
+                } else {
+                    let s = format!("{v}");
+                    self.write(&s);
+                }
+            }
+            BirLit::Char(c) => {
+                let s = format!("'{}'", c.escape_debug());
+                self.write(&s);
+            }
+            BirLit::Str(s) => {
+                if in_pattern {
+                    self.emit_str_lit(s);
+                } else {
+                    self.write("String::from(");
+                    self.emit_str_lit(s);
+                    self.write(")");
+                }
+            }
+            BirLit::None => self.write("None"),
+        }
+    }
+
+    fn emit_str_lit(&mut self, s: &str) {
+        self.write("\"");
+        let escaped: String = s.escape_debug().collect();
+        self.write(&escaped);
+        self.write("\"");
+    }
+}
+
+// ============================================================================
+// Pure helpers
+// ============================================================================
+
+fn binop_prec(op: BirBinOp) -> u8 {
+    match op {
+        BirBinOp::Or => 2,
+        BirBinOp::And => 3,
+        BirBinOp::Eq
+        | BirBinOp::Ne
+        | BirBinOp::Lt
+        | BirBinOp::Le
+        | BirBinOp::Gt
+        | BirBinOp::Ge => 4,
+        BirBinOp::BitOr => 5,
+        BirBinOp::BitXor => 6,
+        BirBinOp::BitAnd => 7,
+        BirBinOp::Shl | BirBinOp::Shr => 8,
+        BirBinOp::Add | BirBinOp::Sub => 9,
+        BirBinOp::Mul | BirBinOp::Div | BirBinOp::FloorDiv | BirBinOp::Mod => 10,
+        BirBinOp::Pow => 11,
+    }
+}
+
+fn effective_ptr(ctx: &FnCtx<'_>, id: LocalId) -> SmartPtrKind {
+    let p = ctx.local_ptr(id);
+    if p.is_wrapped() {
+        return p;
+    }
+    if let Some(BirType::SmartPtr { kind, .. }) = ctx.local_ty(id) {
+        return *kind;
+    }
+    SmartPtrKind::None
+}
+
+fn is_dict_type(ty: &BirType) -> bool {
+    match ty {
+        BirType::Dict { .. } => true,
+        BirType::Ref { inner, .. } => is_dict_type(inner),
+        _ => false,
+    }
+}
+
+fn is_dict_place(place: &BirPlace, ctx: &FnCtx<'_>) -> bool {
+    match place {
+        BirPlace::Local(id) => ctx.local_ty(*id).is_some_and(is_dict_type),
+        _ => false,
+    }
+}
+
+fn is_borrowed_str(expr: &BirExpr, ctx: &FnCtx<'_>) -> bool {
+    match &expr.ty {
+        BirType::Ref {
+            mode: BorrowMode::SharedRef,
+            inner,
+        } if **inner == BirType::Str => return true,
+        _ => {}
+    }
+    match &expr.kind {
+        BirExprKind::Local(id) => {
+            ctx.local_ty(*id) == Some(&BirType::Str)
+                && ctx.param_borrow(*id) == Some(BorrowMode::SharedRef)
+        }
+        BirExprKind::Move(inner) | BirExprKind::Copy(inner) => is_borrowed_str(inner, ctx),
+        BirExprKind::Borrow(inner) => inner.ty == BirType::Str,
+        _ => false,
+    }
+}
+
+fn sanitize_ident(name: &str) -> String {
+    match name {
+        "as" | "async" | "await" | "break" | "const" | "continue" | "dyn" | "else" | "enum"
+        | "extern" | "false" | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match"
+        | "mod" | "move" | "mut" | "pub" | "ref" | "return" | "static" | "struct" | "trait"
+        | "true" | "type" | "unsafe" | "use" | "where" | "while" | "abstract" | "become"
+        | "box" | "do" | "final" | "macro" | "override" | "priv" | "try" | "typeof"
+        | "unsized" | "virtual" | "yield" => format!("r#{name}"),
+        "self" | "Self" | "super" | "crate" => format!("{name}_"),
+        _ => name.to_owned(),
+    }
+}

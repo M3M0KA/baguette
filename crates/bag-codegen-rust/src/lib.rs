@@ -3,6 +3,8 @@
 //! Writes emitted Rust directly into a pre-sized `String` buffer without a `syn`/`quote`
 //! round-trip and records generated-line to `.bag` [`Span`] mappings for `bag-diagmap`.
 
+mod emitter;
+
 use bag_bir::BirModule;
 use bag_diag::DiagnosticBag;
 use bag_span::Span;
@@ -10,7 +12,7 @@ use bag_span::Span;
 /// Configuration for Rust code emission.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodegenConfig {
-    /// Emit `// @bag:file:line:col` source mapping comments.
+    /// Emit `// @bag:file:start:end` source mapping comments.
     pub emit_line_directives: bool,
     /// Pretty-format generated Rust (optional `--pretty` flag).
     pub pretty: bool,
@@ -31,16 +33,176 @@ pub struct CodegenOutput {
     pub span_map: Vec<GeneratedSpan>,
 }
 
-/// Emits Rust source code for `module`.
-///
-/// Phase 0 stub — Lane E replaces this implementation.
+/// Emits standalone, warning-free Rust source code for `module`.
 pub fn emit_rust(
     module: &BirModule,
-    _config: &CodegenConfig,
-    _diags: &mut DiagnosticBag,
+    config: &CodegenConfig,
+    diags: &mut DiagnosticBag,
 ) -> CodegenOutput {
-    CodegenOutput {
-        rust_source: format!("// generated stub for Baguette module `{}`\n", module.name),
-        span_map: Vec::new(),
+    emitter::emit_module(module, config, diags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bag_bir::builder::*;
+    use bag_bir::{
+        BirBinOp, BirExpr, BirExprKind, BirImpl, BirLocal, BirParam, BirPlace, BirProtocol,
+        BirProtocolMethod, BirStmt, BirStmtKind, BirType, BorrowMode, DeriveKind, LocalId,
+        ProtocolId, SmartPtrKind, TraitBound,
+    };
+    use bag_span::{FileId, Span};
+
+    #[test]
+    fn emits_protocol_and_trait_impl_without_pub_on_impl_methods() {
+        let mut mb = ModuleBuilder::new("proto_demo", FileId(0));
+        let dog_id = mb.add_struct("Dog", true, vec![], vec![DeriveKind::Debug]);
+        let dog_ty = BirType::Struct {
+            id: dog_id,
+            name: "Dog".into(),
+            type_args: Vec::new(),
+        };
+
+        let mut speak_fn = mb.start_fn("speak", BirType::Str).set_pub(true).build();
+        speak_fn.locals.push(BirLocal {
+            id: LocalId(0),
+            name: "self".into(),
+            ty: dog_ty.clone(),
+            is_mut: false,
+            ptr: SmartPtrKind::None,
+            span: Span::dummy(),
+        });
+        speak_fn.params.push(BirParam {
+            local: LocalId(0),
+            name: "self".into(),
+            ty: dog_ty.clone(),
+            borrow: BorrowMode::SharedRef,
+            is_self: true,
+            span: Span::dummy(),
+        });
+        speak_fn.body.push(BirStmt::new(
+            BirStmtKind::Return(Some(expr_str("woof"))),
+            Span::new(FileId(0), 10, 25),
+        ));
+        let speak_id = mb.push_fn(speak_fn);
+
+        let mut module = mb.build();
+        module.protocols.push(BirProtocol {
+            id: ProtocolId(0),
+            name: "Greeter".into(),
+            is_pub: true,
+            generics: Vec::new(),
+            super_traits: Vec::new(),
+            methods: vec![BirProtocolMethod {
+                name: "speak".into(),
+                generics: Vec::new(),
+                params: vec![BirParam {
+                    local: LocalId(0),
+                    name: "self".into(),
+                    ty: BirType::Opaque("Self".into()),
+                    borrow: BorrowMode::SharedRef,
+                    is_self: true,
+                    span: Span::dummy(),
+                }],
+                ret_ty: BirType::Str,
+                err_ty: None,
+                default_body: None,
+                span: Span::dummy(),
+            }],
+            span: Span::dummy(),
+        });
+        module.impls.push(BirImpl {
+            protocol: Some(TraitBound::simple("Greeter")),
+            target_ty: dog_ty,
+            generics: Vec::new(),
+            methods: vec![speak_id],
+            span: Span::dummy(),
+        });
+
+        let mut diags = DiagnosticBag::new();
+        let out = emit_rust(&module, &CodegenConfig::default(), &mut diags);
+        assert!(!diags.has_errors());
+        assert!(out.rust_source.contains("pub trait Greeter {"));
+        assert!(out.rust_source.contains("impl Greeter for Dog {"));
+        // Trait impl method must NOT have `pub fn` and must NOT be emitted twice.
+        assert_eq!(out.rust_source.matches("fn speak(&self) -> String").count(), 2); // 1 in trait + 1 in impl
+        assert!(!out.rust_source.contains("pub fn speak("));
+        assert_eq!(out.span_map.len(), 1);
+        assert_eq!(out.span_map[0].bag_span, Span::new(FileId(0), 10, 25));
+    }
+
+    #[test]
+    fn emits_smart_pointers_while_unsafe_and_inline_rust() {
+        let mut mb = ModuleBuilder::new("ptrs", FileId(0));
+        let mut f = mb.start_fn("demo", BirType::Unit).set_pub(true);
+        let rc = f.add_local(
+            "rc",
+            BirType::smart_ptr(SmartPtrKind::RcRefCell, BirType::I32),
+            false,
+        );
+        f.stmt_let(
+            rc,
+            BirExpr::new(
+                BirExprKind::WrapPtr {
+                    kind: SmartPtrKind::RcRefCell,
+                    expr: Box::new(expr_i32(1)),
+                    implicit: true,
+                },
+                BirType::smart_ptr(SmartPtrKind::RcRefCell, BirType::I32),
+                Span::dummy(),
+            ),
+        );
+        let rw = f.add_local(
+            "rw",
+            BirType::smart_ptr(SmartPtrKind::ArcRwLock, BirType::I32),
+            false,
+        );
+        f.stmt_let(
+            rw,
+            BirExpr::new(
+                BirExprKind::WrapPtr {
+                    kind: SmartPtrKind::ArcRwLock,
+                    expr: Box::new(expr_i32(2)),
+                    implicit: true,
+                },
+                BirType::smart_ptr(SmartPtrKind::ArcRwLock, BirType::I32),
+                Span::dummy(),
+            ),
+        );
+        f.push_stmt(BirStmt::new(
+            BirStmtKind::Assign {
+                target: BirPlace::Deref(Box::new(BirPlace::Local(rc))),
+                value: expr_i32(5),
+            },
+            Span::dummy(),
+        ));
+        f.push_stmt(BirStmt::new(
+            BirStmtKind::While {
+                cond: expr_binary(BirBinOp::Lt, expr_i32(0), expr_i32(0), BirType::Bool),
+                body: vec![BirStmt::new(BirStmtKind::Break, Span::dummy())],
+            },
+            Span::dummy(),
+        ));
+        f.push_stmt(BirStmt::new(
+            BirStmtKind::UnsafeBlock {
+                body: vec![BirStmt::new(
+                    BirStmtKind::InlineRust {
+                        code: "let _ = 0;".into(),
+                    },
+                    Span::dummy(),
+                )],
+            },
+            Span::dummy(),
+        ));
+        mb.push_fn(f.build());
+
+        let mut diags = DiagnosticBag::new();
+        let out = emit_rust(&mb.build(), &CodegenConfig::default(), &mut diags);
+        assert!(out.rust_source.contains("Rc::new(RefCell::new(1))"));
+        assert!(out.rust_source.contains("Arc::new(RwLock::new(2))"));
+        assert!(out.rust_source.contains("*rc.borrow_mut() = 5;"));
+        assert!(out.rust_source.contains("while 0 < 0 {"));
+        assert!(out.rust_source.contains("unsafe {"));
+        assert!(out.rust_source.contains("let _ = 0;"));
     }
 }
