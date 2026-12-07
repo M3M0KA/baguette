@@ -1,4 +1,3 @@
-//! pending: awaiting M1 end-to-end pipeline
 //! stdout: ok
 
 def main():

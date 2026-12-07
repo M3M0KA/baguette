@@ -798,6 +798,77 @@ mod tests {
     }
 
     #[test]
+    fn decodes_string_raw_fstring_and_inline_rust_literals() {
+        let mut b = TokenBuilder::new();
+        b.push(TokenKind::KwRust, "rust")
+            .push(TokenKind::Colon, ":")
+            .raw_str("\"\"\"fn raw() {}\"\"\"")
+            .nl()
+            .push(TokenKind::KwDef, "def")
+            .ident("s")
+            .push(TokenKind::LParen, "(")
+            .push(TokenKind::RParen, ")")
+            .open()
+            .ident("a")
+            .push(TokenKind::Eq, "=")
+            .str_lit("\"hi\\n\"")
+            .nl()
+            .ident("c")
+            .push(TokenKind::Eq, "=")
+            .raw_str("r#\"a\\b\"#")
+            .nl()
+            .ident("d")
+            .push(TokenKind::Eq, "=")
+            .push(TokenKind::FStringStart, "f\"")
+            .push(TokenKind::FStringText, "{{x}} ")
+            .push(TokenKind::FStringExprStart, "{")
+            .ident("v")
+            .push(TokenKind::FStringFormatSpec, ":.2")
+            .push(TokenKind::FStringExprEnd, "}")
+            .push(TokenKind::FStringEnd, "\"")
+            .nl()
+            .close();
+
+        let out = parse_ok(b);
+        assert!(matches!(
+            &out.arena.item(out.module.items[0]).kind,
+            ItemKind::InlineRust { code } if out.arena.resolve(*code) == "fn raw() {}"
+        ));
+        let ItemKind::Fn(f) = &out.arena.item(out.module.items[1]).kind else {
+            panic!("expected Fn");
+        };
+        let stmts = &f.body.as_ref().unwrap().stmts;
+        let StmtKind::Assign { value: a_val, .. } = out.arena.stmt(stmts[0]).kind else {
+            panic!("expected assign");
+        };
+        assert!(matches!(
+            out.arena.expr(a_val).kind,
+            ExprKind::Literal(Literal::Str(sym)) if out.arena.resolve(sym) == "hi\n"
+        ));
+        let StmtKind::Assign { value: c_val, .. } = out.arena.stmt(stmts[1]).kind else {
+            panic!("expected assign");
+        };
+        assert!(matches!(
+            out.arena.expr(c_val).kind,
+            ExprKind::Literal(Literal::Str(sym)) if out.arena.resolve(sym) == "a\\b"
+        ));
+        let StmtKind::Assign { value: d_val, .. } = out.arena.stmt(stmts[2]).kind else {
+            panic!("expected assign");
+        };
+        let ExprKind::FString(segs) = &out.arena.expr(d_val).kind else {
+            panic!("expected fstring");
+        };
+        assert!(matches!(
+            segs[0],
+            FStringSegment::Literal(sym) if out.arena.resolve(sym) == "{x} "
+        ));
+        assert!(matches!(
+            segs[1],
+            FStringSegment::Expr { format_spec: Some(spec), .. } if out.arena.resolve(spec) == ".2"
+        ));
+    }
+
+    #[test]
     fn synthetic_throughput_smoke() {
         // Build a synthetic 20,000-line token stream and measure parse throughput.
         let lines = 20_000usize;

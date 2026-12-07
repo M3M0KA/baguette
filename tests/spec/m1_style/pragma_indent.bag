@@ -1,5 +1,4 @@
 #! style: indent
-//! pending: awaiting M1 end-to-end pipeline
 //! stdout: pragma-indent
 
 def main():

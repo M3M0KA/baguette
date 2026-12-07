@@ -1,4 +1,3 @@
-//! pending: awaiting M1 end-to-end pipeline
 //! stdout: 10000000000
 //! stdout: 3.5
 //! stdout: true

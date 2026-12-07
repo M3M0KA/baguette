@@ -1,4 +1,3 @@
-//! pending: awaiting M1 end-to-end pipeline
 //! stdout: 14
 //! stdout: 20
 //! stdout: 512

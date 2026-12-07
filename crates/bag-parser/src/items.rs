@@ -136,7 +136,8 @@ impl Parser<'_, '_, '_> {
             TokenKind::RawStringLit | TokenKind::StringLit
         ) {
             let tok = self.advance();
-            let sym = self.intern_span(tok.span);
+            let decoded = crate::exprs::decode_raw_string_lit(self.slice(tok.span), true);
+            let sym = self.arena.intern(&decoded);
             (sym, start.merge(tok.span))
         } else {
             let tok = self.peek();

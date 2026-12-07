@@ -1,4 +1,3 @@
-//! pending: awaiting Lane A brace-style lexing and M1 pipeline
 //! stdout: 42
 #! style: braces
 

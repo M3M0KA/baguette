@@ -548,8 +548,13 @@ impl Parser<'_, '_, '_> {
         let lit = match tok.kind {
             TokenKind::IntLit => Literal::Int(self.intern_span(tok.span)),
             TokenKind::FloatLit => Literal::Float(self.intern_span(tok.span)),
-            TokenKind::StringLit | TokenKind::RawStringLit => {
-                Literal::Str(self.intern_span(tok.span))
+            TokenKind::StringLit => {
+                let decoded = decode_string_lit(self.slice(tok.span));
+                Literal::Str(self.arena.intern(&decoded))
+            }
+            TokenKind::RawStringLit => {
+                let decoded = decode_raw_string_lit(self.slice(tok.span), false);
+                Literal::Str(self.arena.intern(&decoded))
             }
             TokenKind::CharLit => {
                 let raw = self.slice(tok.span);
@@ -564,20 +569,25 @@ impl Parser<'_, '_, '_> {
     }
 
     fn parse_fstring(&mut self) -> ExprId {
-        let start = self.advance().span; // FStringStart
+        let start_tok = self.advance(); // FStringStart
+        let start = start_tok.span;
+        let is_raw = self.slice(start).contains('r');
         let mut segments = Vec::new();
         while !self.at(TokenKind::FStringEnd) && !self.at_eof() {
             match self.peek_kind() {
                 TokenKind::FStringText => {
                     let tok = self.advance();
-                    segments.push(FStringSegment::Literal(self.intern_span(tok.span)));
+                    let decoded = decode_fstring_text(self.slice(tok.span), is_raw);
+                    segments.push(FStringSegment::Literal(self.arena.intern(&decoded)));
                 }
                 TokenKind::FStringExprStart => {
                     self.advance();
                     let expr = self.parse_expr();
                     let format_spec = if self.at(TokenKind::FStringFormatSpec) {
                         let tok = self.advance();
-                        Some(self.intern_span(tok.span))
+                        let raw = self.slice(tok.span);
+                        let spec = raw.strip_prefix(':').unwrap_or(raw);
+                        Some(self.arena.intern(spec))
                     } else {
                         None
                     };
@@ -835,25 +845,188 @@ impl Parser<'_, '_, '_> {
     }
 }
 
+fn strip_matching_quote(raw: &str, quote: char) -> &str {
+    raw.strip_prefix(quote)
+        .map(|rest| rest.strip_suffix(quote).unwrap_or(rest))
+        .unwrap_or(raw)
+}
+
+fn push_unescaped_seq(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut String) {
+    match chars.next() {
+        Some('n') => out.push('\n'),
+        Some('r') => out.push('\r'),
+        Some('t') => out.push('\t'),
+        Some('0') => out.push('\0'),
+        Some('\\') => out.push('\\'),
+        Some('\'') => out.push('\''),
+        Some('"') => out.push('"'),
+        Some('\n') => {}
+        Some('\r') => {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+        }
+        Some('x') => {
+            let mut probe = chars.clone();
+            if let (Some(h1), Some(h2)) = (probe.next(), probe.next()) {
+                if let (Some(d1), Some(d2)) = (h1.to_digit(16), h2.to_digit(16)) {
+                    chars.next();
+                    chars.next();
+                    out.push(char::from((d1 * 16 + d2) as u8));
+                    return;
+                }
+            }
+            out.push('\\');
+            out.push('x');
+        }
+        Some('u') => {
+            if chars.peek() == Some(&'{') {
+                let mut probe = chars.clone();
+                probe.next(); // '{'
+                let mut val = 0u32;
+                let mut count = 0usize;
+                let mut closed = false;
+                for c in probe.by_ref() {
+                    if c == '}' {
+                        closed = true;
+                        break;
+                    } else if c == '_' {
+                        continue;
+                    } else if let Some(d) = c.to_digit(16) {
+                        val = val.saturating_mul(16).saturating_add(d);
+                        count += 1;
+                    } else {
+                        count = 0;
+                        break;
+                    }
+                }
+                if closed && (1..=6).contains(&count) {
+                    if let Some(ch) = char::from_u32(val) {
+                        *chars = probe;
+                        out.push(ch);
+                        return;
+                    }
+                }
+            }
+            out.push('\\');
+            out.push('u');
+        }
+        Some(c) => {
+            out.push('\\');
+            out.push(c);
+        }
+        None => out.push('\\'),
+    }
+}
+
+fn unescape_bag_str(inner: &str) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            push_unescaped_seq(&mut chars, &mut out);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub(crate) fn decode_string_lit(raw: &str) -> String {
+    let inner = if raw.starts_with('"') {
+        strip_matching_quote(raw, '"')
+    } else if raw.starts_with('\'') {
+        strip_matching_quote(raw, '\'')
+    } else {
+        raw
+    };
+    unescape_bag_str(inner)
+}
+
+pub(crate) fn decode_raw_string_lit(raw: &str, force_raw: bool) -> String {
+    if let Some(after_r) = raw.strip_prefix('r') {
+        let hashes = after_r.bytes().take_while(|&b| b == b'#').count();
+        let rest = &after_r[hashes..];
+        if hashes == 0 {
+            if let Some(inner) = rest.strip_prefix("\"\"\"") {
+                return inner.strip_suffix("\"\"\"").unwrap_or(inner).to_owned();
+            }
+            if let Some(inner) = rest.strip_prefix("'''") {
+                return inner.strip_suffix("'''").unwrap_or(inner).to_owned();
+            }
+            if rest.starts_with('"') {
+                return strip_matching_quote(rest, '"').to_owned();
+            }
+            if rest.starts_with('\'') {
+                return strip_matching_quote(rest, '\'').to_owned();
+            }
+        } else if let Some(inner) = rest.strip_prefix('"') {
+            let mut closing = String::with_capacity(1 + hashes);
+            closing.push('"');
+            for _ in 0..hashes {
+                closing.push('#');
+            }
+            return inner.strip_suffix(&closing).unwrap_or(inner).to_owned();
+        }
+    }
+
+    for delim in ["\"\"\"", "'''"] {
+        if let Some(inner) = raw.strip_prefix(delim) {
+            let content = inner.strip_suffix(delim).unwrap_or(inner);
+            return if force_raw {
+                content.to_owned()
+            } else {
+                unescape_bag_str(content)
+            };
+        }
+    }
+
+    if force_raw {
+        if raw.starts_with('"') {
+            strip_matching_quote(raw, '"').to_owned()
+        } else if raw.starts_with('\'') {
+            strip_matching_quote(raw, '\'').to_owned()
+        } else {
+            raw.to_owned()
+        }
+    } else {
+        decode_string_lit(raw)
+    }
+}
+
+fn decode_fstring_text(raw: &str, is_raw: bool) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                out.push('{');
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                out.push('}');
+            }
+            '\\' if !is_raw => push_unescaped_seq(&mut chars, &mut out),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 fn decode_char_lit(raw: &str) -> char {
     let trimmed = raw
         .strip_prefix("c'")
         .or_else(|| raw.strip_prefix('\''))
         .unwrap_or(raw);
     let inner = trimmed.strip_suffix('\'').unwrap_or(trimmed);
-    let mut chars = inner.chars();
+    let mut out = String::new();
+    let mut chars = inner.chars().peekable();
     match chars.next() {
-        Some('\\') => match chars.next() {
-            Some('n') => '\n',
-            Some('r') => '\r',
-            Some('t') => '\t',
-            Some('0') => '\0',
-            Some('\\') => '\\',
-            Some('\'') => '\'',
-            Some('"') => '"',
-            Some(c) => c,
-            None => '\0',
-        },
+        Some('\\') => {
+            push_unescaped_seq(&mut chars, &mut out);
+            out.chars().next().unwrap_or('\0')
+        }
         Some(c) => c,
         None => '\0',
     }
