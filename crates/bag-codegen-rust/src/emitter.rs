@@ -566,7 +566,7 @@ impl<'a> Emitter<'a> {
         for stmt in &func.body {
             self.emit_stmt(stmt, &ctx);
         }
-        // If fallible function returns `()` and does not end with Return/Raise, append `Ok(())`.
+        // If fallible function returns `()` and does not end with Return/Raise, append `Result::Ok(())`.
         if func.err_ty.is_some()
             && func.ret_ty == BirType::Unit
             && !matches!(
@@ -575,7 +575,7 @@ impl<'a> Emitter<'a> {
             )
         {
             self.write_indent();
-            self.writeln("Ok(())");
+            self.writeln("Result::Ok(())");
         }
         self.indent -= 1;
         self.write_indent();
@@ -946,7 +946,7 @@ impl<'a> Emitter<'a> {
                 self.record_span(stmt.span);
                 if ctx.has_err {
                     match expr_opt {
-                        None => self.writeln("return Ok(());"),
+                        None => self.writeln("return Result::Ok(());"),
                         Some(expr) => {
                             let already_result = matches!(
                                 expr.kind,
@@ -957,7 +957,7 @@ impl<'a> Emitter<'a> {
                                 self.emit_expr(expr, ctx, 0);
                                 self.writeln(";");
                             } else {
-                                self.write("return Ok(");
+                                self.write("return Result::Ok(");
                                 self.emit_expr(expr, ctx, 0);
                                 self.writeln(");");
                             }
@@ -977,7 +977,7 @@ impl<'a> Emitter<'a> {
             BirStmtKind::Raise(expr) => {
                 self.write_indent();
                 self.record_span(stmt.span);
-                self.write("return Err(");
+                self.write("return Result::Err(");
                 self.emit_expr(expr, ctx, 0);
                 self.writeln(");");
             }
@@ -1901,12 +1901,12 @@ impl<'a> Emitter<'a> {
                 self.write(")");
             }
             BirExprKind::Ok(inner) => {
-                self.write("Ok(");
+                self.write("Result::Ok(");
                 self.emit_expr(inner, ctx, 0);
                 self.write(")");
             }
             BirExprKind::Err(inner) => {
-                self.write("Err(");
+                self.write("Result::Err(");
                 self.emit_expr(inner, ctx, 0);
                 self.write(")");
             }
@@ -1915,7 +1915,7 @@ impl<'a> Emitter<'a> {
                 self.write("?");
             }
             BirExprKind::Raise(inner) => {
-                self.write("return Err(");
+                self.write("return Result::Err(");
                 self.emit_expr(inner, ctx, 0);
                 self.write(")");
             }
@@ -1957,19 +1957,45 @@ impl<'a> Emitter<'a> {
                 self.write(" }");
             }
             BirExprKind::Block { stmts, tail } => {
-                self.writeln("{");
-                self.indent += 1;
-                for s in stmts {
-                    self.emit_stmt(s, ctx);
-                }
-                if let Some(t) = tail {
+                if matches!(expr.ty, BirType::Result { .. }) {
+                    // Emit Result-typed blocks (e.g. `try:` bodies) as an IIFE closure so
+                    // `?` and `return Result::Err(...)` exit the block and are caught by an
+                    // enclosing `match`, while still borrowing outer locals without `move`.
+                    self.write("(|| -> ");
+                    self.emit_type(&expr.ty);
+                    self.writeln(" {");
+                    let block_ctx = FnCtx {
+                        func: ctx.func,
+                        local_names: ctx.local_names.clone(),
+                        has_err: true,
+                    };
+                    self.indent += 1;
+                    for s in stmts {
+                        self.emit_stmt(s, &block_ctx);
+                    }
+                    if let Some(t) = tail {
+                        self.write_indent();
+                        self.emit_expr(t, &block_ctx, 0);
+                        self.write("\n");
+                    }
+                    self.indent -= 1;
                     self.write_indent();
-                    self.emit_expr(t, ctx, 0);
-                    self.write("\n");
+                    self.write("})()");
+                } else {
+                    self.writeln("{");
+                    self.indent += 1;
+                    for s in stmts {
+                        self.emit_stmt(s, ctx);
+                    }
+                    if let Some(t) = tail {
+                        self.write_indent();
+                        self.emit_expr(t, ctx, 0);
+                        self.write("\n");
+                    }
+                    self.indent -= 1;
+                    self.write_indent();
+                    self.write("}");
                 }
-                self.indent -= 1;
-                self.write_indent();
-                self.write("}");
             }
             BirExprKind::Spawn { body, captured } => {
                 self.emit_spawn_block(body, captured, ctx, false);
@@ -2034,6 +2060,21 @@ impl<'a> Emitter<'a> {
                 self.write(")");
             }
             BirCallee::Method { receiver, name } => {
+                if name == "len" && args.is_empty() && is_len_collection_type(&receiver.ty) {
+                    self.write("bag_len(");
+                    if matches!(receiver.kind, BirExprKind::Borrow(_) | BirExprKind::MutBorrow(_))
+                    {
+                        self.emit_expr(receiver, ctx, 0);
+                    } else if matches!(receiver.kind, BirExprKind::UnwrapPtr { .. }) {
+                        self.write("&*");
+                        self.emit_receiver(receiver, ctx);
+                    } else {
+                        self.write("&");
+                        self.emit_receiver(receiver, ctx);
+                    }
+                    self.write(")");
+                    return;
+                }
                 self.emit_receiver(receiver, ctx);
                 self.write(".");
                 self.write(&sanitize_ident(name));
@@ -2379,6 +2420,20 @@ fn effective_ptr(ctx: &FnCtx<'_>, id: LocalId) -> SmartPtrKind {
         return *kind;
     }
     SmartPtrKind::None
+}
+
+fn peel_type(ty: &BirType) -> &BirType {
+    match ty {
+        BirType::Ref { inner, .. } | BirType::SmartPtr { inner, .. } => peel_type(inner),
+        other => other,
+    }
+}
+
+fn is_len_collection_type(ty: &BirType) -> bool {
+    matches!(
+        peel_type(ty),
+        BirType::Str | BirType::List(_) | BirType::Dict { .. }
+    )
 }
 
 fn is_dict_type(ty: &BirType) -> bool {

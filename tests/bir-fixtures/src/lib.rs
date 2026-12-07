@@ -921,6 +921,227 @@ pub fn kitchen_sink_module() -> BirModule {
     module
 }
 
+/// Builds a fixture exercising `.len()` method calls on `&str` and `Vec<String>` returning `i32`.
+pub fn method_len_i32_module() -> BirModule {
+    let mut mb = ModuleBuilder::new("method_len_i32", FileId(0));
+
+    let str_len_id = mb.next_fn_id();
+    let mut str_len_fn = mb.start_fn("str_len", BirType::I32).set_pub(true);
+    let s = str_len_fn.add_param("s", BirType::Str, BorrowMode::SharedRef);
+    str_len_fn.stmt_return(Some(BirExpr::new(
+        BirExprKind::Call {
+            callee: BirCallee::Method {
+                receiver: Box::new(expr_local(s, BirType::borrowed(BorrowMode::SharedRef, BirType::Str))),
+                name: "len".into(),
+            },
+            type_args: Vec::new(),
+            args: Vec::new(),
+        },
+        BirType::I32,
+        Span::dummy(),
+    )));
+    mb.push_fn(str_len_fn.build());
+
+    let mut main_fn = mb.start_fn("main", BirType::Unit).set_pub(true);
+    let names = main_fn.add_local("names", BirType::list(BirType::Str), false);
+    main_fn.stmt_let(
+        names,
+        BirExpr::new(
+            BirExprKind::List(vec![expr_str("alpha"), expr_str("beta")]),
+            BirType::list(BirType::Str),
+            Span::dummy(),
+        ),
+    );
+    let total = main_fn.add_local("total", BirType::I32, true);
+    main_fn.stmt_let(total, expr_i32(0));
+    let n = main_fn.add_local("n", BirType::Str, false);
+    main_fn.push_stmt(BirStmt::new(
+        BirStmtKind::For {
+            binding: n,
+            iter: expr_local(names, BirType::list(BirType::Str)),
+            by_ref: BorrowMode::SharedRef,
+            body: vec![BirStmt::new(
+                BirStmtKind::AugAssign {
+                    target: BirPlace::Local(total),
+                    op: BirBinOp::Add,
+                    value: BirExpr::new(
+                        BirExprKind::Call {
+                            callee: BirCallee::Method {
+                                receiver: Box::new(expr_local(n, BirType::Str)),
+                                name: "len".into(),
+                            },
+                            type_args: Vec::new(),
+                            args: Vec::new(),
+                        },
+                        BirType::I32,
+                        Span::dummy(),
+                    ),
+                },
+                Span::dummy(),
+            )],
+        },
+        Span::dummy(),
+    ));
+    let count = main_fn.add_local("count", BirType::I32, false);
+    main_fn.stmt_let(
+        count,
+        BirExpr::new(
+            BirExprKind::Call {
+                callee: BirCallee::Method {
+                    receiver: Box::new(expr_local(names, BirType::list(BirType::Str))),
+                    name: "len".into(),
+                },
+                type_args: Vec::new(),
+                args: Vec::new(),
+            },
+            BirType::I32,
+            Span::dummy(),
+        ),
+    );
+    let word = main_fn.add_local("word", BirType::Str, false);
+    main_fn.stmt_let(word, expr_str("baguette"));
+    let word_len = expr_call_fn(
+        str_len_id,
+        "str_len",
+        vec![expr_borrow(expr_local(word, BirType::Str))],
+        BirType::I32,
+    );
+    main_fn.stmt_expr(expr_call_builtin(
+        "print",
+        vec![
+            expr_copy(expr_local(total, BirType::I32)),
+            expr_copy(expr_local(count, BirType::I32)),
+            word_len,
+        ],
+        BirType::Unit,
+    ));
+    mb.push_fn(main_fn.build());
+    mb.build()
+}
+
+/// Builds a `try`/`except` fixture using a `Result`-typed `BirExprKind::Block` IIFE closure
+/// (matching `bag-lower::lower_try_stmt`), including an `enum Err` name-shadowing check and
+/// mutating an outer local inside the `try:` block.
+pub fn try_except_block_module() -> BirModule {
+    let mut mb = ModuleBuilder::new("try_except_block", FileId(0));
+    let err_id = mb.add_enum(
+        "Err",
+        true,
+        vec![("Bad", vec![])],
+        vec![DeriveKind::Debug, DeriveKind::Clone, DeriveKind::PartialEq],
+    );
+    let err_ty = BirType::Enum {
+        id: err_id,
+        name: "Err".into(),
+        type_args: Vec::new(),
+    };
+
+    let bad_id = mb.next_fn_id();
+    let mut bad_fn = mb
+        .start_fn("bad", BirType::I32)
+        .set_pub(true)
+        .set_raises(err_ty.clone());
+    bad_fn.push_stmt(BirStmt::new(
+        BirStmtKind::Raise(BirExpr::new(
+            BirExprKind::EnumInit {
+                enum_id: err_id,
+                enum_name: "Err".into(),
+                variant: "Bad".into(),
+                type_args: Vec::new(),
+                fields: vec![],
+            },
+            err_ty.clone(),
+            Span::dummy(),
+        )),
+        Span::dummy(),
+    ));
+    mb.push_fn(bad_fn.build());
+
+    let mut main_fn = mb.start_fn("main", BirType::Unit).set_pub(true);
+    let flag = main_fn.add_local("flag", BirType::I32, true);
+    main_fn.stmt_let(flag, expr_i32(0));
+    let res_ty = BirType::result(BirType::Unit, err_ty.clone());
+    let try_block = BirExpr::new(
+        BirExprKind::Block {
+            stmts: vec![
+                BirStmt::new(
+                    BirStmtKind::Assign {
+                        target: BirPlace::Local(flag),
+                        value: expr_i32(1),
+                    },
+                    Span::dummy(),
+                ),
+                BirStmt::new(
+                    BirStmtKind::Expr(BirExpr::new(
+                        BirExprKind::TryPropagate(Box::new(expr_call_fn(
+                            bad_id,
+                            "bad",
+                            vec![],
+                            BirType::result(BirType::I32, err_ty),
+                        ))),
+                        BirType::I32,
+                        Span::dummy(),
+                    )),
+                    Span::dummy(),
+                ),
+            ],
+            tail: Some(Box::new(BirExpr::new(
+                BirExprKind::Ok(Box::new(BirExpr::new(
+                    BirExprKind::Lit(BirLit::Unit),
+                    BirType::Unit,
+                    Span::dummy(),
+                ))),
+                res_ty.clone(),
+                Span::dummy(),
+            ))),
+        },
+        res_ty,
+        Span::dummy(),
+    );
+    main_fn.push_stmt(BirStmt::new(
+        BirStmtKind::Match {
+            scrutinee: try_block,
+            arms: vec![
+                BirMatchArm {
+                    pattern: BirPattern::Variant {
+                        enum_name: "Result".into(),
+                        variant: "Ok".into(),
+                        fields: vec![(None, BirPattern::Wildcard)],
+                    },
+                    guard: None,
+                    body: Vec::new(),
+                    span: Span::dummy(),
+                },
+                BirMatchArm {
+                    pattern: BirPattern::Variant {
+                        enum_name: "Result".into(),
+                        variant: "Err".into(),
+                        fields: vec![(None, BirPattern::Wildcard)],
+                    },
+                    guard: None,
+                    body: vec![BirStmt::new(
+                        BirStmtKind::Expr(expr_call_builtin(
+                            "print",
+                            vec![expr_str("caught")],
+                            BirType::Unit,
+                        )),
+                        Span::dummy(),
+                    )],
+                    span: Span::dummy(),
+                },
+            ],
+        },
+        Span::dummy(),
+    ));
+    main_fn.stmt_expr(expr_call_builtin(
+        "print",
+        vec![expr_copy(expr_local(flag, BirType::I32))],
+        BirType::Unit,
+    ));
+    mb.push_fn(main_fn.build());
+    mb.build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
