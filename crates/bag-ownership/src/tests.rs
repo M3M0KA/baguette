@@ -1362,3 +1362,288 @@ fn match_scrutinee_borrowed_when_live_after_and_moved_on_last_use() {
         BirStmtKind::Match { scrutinee, .. } if matches!(scrutinee.kind, BirExprKind::Move(_))
     ));
 }
+
+#[test]
+fn print_non_copy_field_and_last_use_field_move_emit_no_false_l0001() {
+    let mut mb = ModuleBuilder::new("field_own", FileId(0));
+    let msg_id = mb.add_struct(
+        "BoxedMsg",
+        true,
+        vec![("text", BirType::Str, true)],
+        vec![DeriveKind::Debug, DeriveKind::Clone],
+    );
+    let msg_ty = BirType::Struct {
+        id: msg_id,
+        name: "BoxedMsg".into(),
+        type_args: vec![],
+    };
+
+    // def make_msg(s: str) -> BoxedMsg: return BoxedMsg(text=s)
+    let make_id = mb.next_fn_id();
+    let mut make = mb.start_fn("make_msg", msg_ty.clone());
+    let ps = make.add_param("s", BirType::Str, BorrowMode::Owned);
+    make.stmt_return(Some(BirExpr::new(
+        BirExprKind::StructInit {
+            struct_id: msg_id,
+            name: "BoxedMsg".into(),
+            type_args: vec![],
+            fields: vec![("text".into(), expr_local(ps, BirType::Str))],
+        },
+        msg_ty.clone(),
+        Span::dummy(),
+    )));
+    mb.push_fn(make.build());
+
+    // def unwrap_text(m: BoxedMsg) -> str: return m.text  (last use of `m`, MUST move without L0001!)
+    let mut unwrap_f = mb.start_fn("unwrap_text", BirType::Str);
+    let pm = unwrap_f.add_param("m", msg_ty.clone(), BorrowMode::Owned);
+    unwrap_f.stmt_return(Some(BirExpr::new(
+        BirExprKind::Field {
+            base: Box::new(expr_local(pm, msg_ty.clone())),
+            field: "text".into(),
+        },
+        BirType::Str,
+        Span::dummy(),
+    )));
+    mb.push_fn(unwrap_f.build());
+
+    // def main(): let s = "moved"; let m = make_msg(s); print(m.text)
+    let mut main = mb.start_fn("main", BirType::Unit);
+    let s = main.add_local("s", BirType::Str, false);
+    let m = main.add_local("m", msg_ty.clone(), false);
+    main.stmt_let(s, expr_str("moved"));
+    main.stmt_let(
+        m,
+        expr_call_fn(
+            make_id,
+            "make_msg",
+            vec![expr_local(s, BirType::Str)],
+            msg_ty.clone(),
+        ),
+    );
+    main.stmt_expr(expr_call_builtin(
+        "print",
+        vec![BirExpr::new(
+            BirExprKind::Field {
+                base: Box::new(expr_local(m, msg_ty)),
+                field: "text".into(),
+            },
+            BirType::Str,
+            Span::dummy(),
+        )],
+        BirType::Unit,
+    ));
+    mb.push_fn(main.build());
+
+    let mut module = mb.build();
+    let mut diags = DiagnosticBag::new();
+    analyze(&mut module, &OwnershipConfig { strict: true }, &mut diags);
+
+    assert!(!diags.has_errors(), "unexpected diagnostics: {:?}", diags.diagnostics());
+    assert_eq!(diags.lint_count(), 0);
+    let printed = pretty_print(&module);
+    assert!(printed.contains("return move(_0.text);"));
+    assert!(printed.contains("@builtin::print(&(_1.text));"));
+}
+
+#[test]
+fn single_thread_local_aliasing_infers_rc_and_rc_refcell_and_preserves_explicit_shared() {
+    // 1. Read-only local aliasing (`let d = Data(42); let a = d; let b = d; print(a.v + b.v - 42)`) -> Rc + L0002, 0 L0001
+    let build_aliased = |mutate_alias: bool| {
+        let mut mb = ModuleBuilder::new("local_alias", FileId(0));
+        let cell_id = mb.add_struct(
+            "Cell",
+            true,
+            vec![("v", BirType::I32, true)],
+            vec![DeriveKind::Debug, DeriveKind::Clone, DeriveKind::PartialEq, DeriveKind::Eq, DeriveKind::Hash],
+        );
+        let cell_ty = BirType::Struct {
+            id: cell_id,
+            name: "Cell".into(),
+            type_args: vec![],
+        };
+
+        let mut main = mb.start_fn("main", BirType::Unit);
+        let c = main.add_local("c", cell_ty.clone(), false);
+        let a = main.add_local("a", cell_ty.clone(), false);
+        let b = main.add_local("b", cell_ty.clone(), false);
+        main.stmt_let(
+            c,
+            BirExpr::new(
+                BirExprKind::StructInit {
+                    struct_id: cell_id,
+                    name: "Cell".into(),
+                    type_args: vec![],
+                    fields: vec![("v".into(), expr_i32(10))],
+                },
+                cell_ty.clone(),
+                Span::dummy(),
+            ),
+        );
+        main.stmt_let(a, expr_local(c, cell_ty.clone()));
+        main.stmt_let(b, expr_local(c, cell_ty.clone()));
+        if mutate_alias {
+            main.push_stmt(BirStmt::new(
+                BirStmtKind::AugAssign {
+                    target: BirPlace::Field {
+                        base: Box::new(BirPlace::Local(a)),
+                        field: "v".into(),
+                    },
+                    op: BirBinOp::Add,
+                    value: expr_i32(1),
+                },
+                Span::dummy(),
+            ));
+        }
+        main.stmt_expr(expr_call_builtin(
+            "print",
+            vec![BirExpr::new(
+                BirExprKind::Field {
+                    base: Box::new(expr_local(b, cell_ty)),
+                    field: "v".into(),
+                },
+                BirType::I32,
+                Span::dummy(),
+            )],
+            BirType::Unit,
+        ));
+        mb.push_fn(main.build());
+        mb.build()
+    };
+
+    // Read-only local aliasing -> Rc + 1x L0002 (no L0001).
+    let mut m_rc = build_aliased(false);
+    let mut d_rc = DiagnosticBag::new();
+    analyze(&mut m_rc, &OwnershipConfig::default(), &mut d_rc);
+    assert_eq!(d_rc.lint_count(), 1);
+    assert_eq!(d_rc.diagnostics()[0].code, Some(codes::L0002));
+    for idx in 0..3 {
+        assert_eq!(m_rc.functions[0].locals[idx].ptr, SmartPtrKind::Rc);
+    }
+    let p_rc = pretty_print(&m_rc);
+    assert!(p_rc.contains("let _1 = clone(_0);"));
+    assert!(p_rc.contains("let _2 = move(_0);"));
+    assert!(p_rc.contains("unwrap<Rc>(_2).v"));
+
+    // Mutated local aliasing (`a.v += 1`) -> RcRefCell on c, a, b + 1x L0002 (no L0001).
+    let mut m_mut = build_aliased(true);
+    let mut d_mut = DiagnosticBag::new();
+    analyze(&mut m_mut, &OwnershipConfig::default(), &mut d_mut);
+    assert_eq!(d_mut.lint_count(), 1);
+    assert_eq!(d_mut.diagnostics()[0].code, Some(codes::L0002));
+    for idx in 0..3 {
+        assert_eq!(m_mut.functions[0].locals[idx].ptr, SmartPtrKind::RcRefCell);
+        assert!(!m_mut.functions[0].locals[idx].is_mut);
+    }
+    let p_mut = pretty_print(&m_mut);
+    assert!(p_mut.contains("implicit_wrap<Rc<RefCell>>"));
+    assert!(p_mut.contains("*(_1).v += 1;"));
+    assert!(p_mut.contains("unwrap<Rc<RefCell>>(_2).v"));
+
+    // 2. Single move (`let x = c; print(x.v)`) must NOT trigger Rc!
+    let mut mb_single = ModuleBuilder::new("single_move", FileId(0));
+    let item_id = mb_single.add_struct(
+        "Item",
+        true,
+        vec![("v", BirType::I32, true)],
+        vec![DeriveKind::Debug, DeriveKind::Clone],
+    );
+    let item_ty = BirType::Struct { id: item_id, name: "Item".into(), type_args: vec![] };
+    let mut f_single = mb_single.start_fn("main", BirType::Unit);
+    let orig = f_single.add_local("orig", item_ty.clone(), false);
+    let moved = f_single.add_local("moved", item_ty.clone(), false);
+    f_single.stmt_let(
+        orig,
+        BirExpr::new(
+            BirExprKind::StructInit {
+                struct_id: item_id,
+                name: "Item".into(),
+                type_args: vec![],
+                fields: vec![("v".into(), expr_i32(9))],
+            },
+            item_ty.clone(),
+            Span::dummy(),
+        ),
+    );
+    f_single.stmt_let(moved, expr_local(orig, item_ty.clone()));
+    f_single.stmt_expr(expr_call_builtin(
+        "print",
+        vec![BirExpr::new(
+            BirExprKind::Field {
+                base: Box::new(expr_local(moved, item_ty.clone())),
+                field: "v".into(),
+            },
+            BirType::I32,
+            Span::dummy(),
+        )],
+        BirType::Unit,
+    ));
+    mb_single.push_fn(f_single.build());
+    let mut m_single = mb_single.build();
+    let mut d_single = DiagnosticBag::new();
+    analyze(&mut m_single, &OwnershipConfig { strict: true }, &mut d_single);
+    assert!(!d_single.has_errors());
+    assert_eq!(d_single.lint_count(), 0);
+    assert_eq!(m_single.functions[0].local(orig).unwrap().ptr, SmartPtrKind::None);
+    assert_eq!(m_single.functions[0].local(moved).unwrap().ptr, SmartPtrKind::None);
+
+    // 3. Explicit `shared[Item]` aliased (`let item: shared[Item] = Item(9); let alias = item; print(alias.v)`)
+    // must keep `Rc` handle on `alias` without unwrapping `item` and emit ZERO lints under `--strict`!
+    let mut mb_exp = ModuleBuilder::new("explicit_shared_alias", FileId(0));
+    let e_item_id = mb_exp.add_struct(
+        "Item",
+        true,
+        vec![("v", BirType::I32, true)],
+        vec![DeriveKind::Debug, DeriveKind::Clone],
+    );
+    let e_item_ty = BirType::Struct { id: e_item_id, name: "Item".into(), type_args: vec![] };
+    let rc_item_ty = BirType::smart_ptr(SmartPtrKind::Rc, e_item_ty.clone());
+    let mut f_exp = mb_exp.start_fn("main", BirType::Unit);
+    let it = f_exp.add_local("item", rc_item_ty.clone(), false);
+    let al = f_exp.add_local("alias", rc_item_ty.clone(), false);
+    f_exp.stmt_let(
+        it,
+        BirExpr::new(
+            BirExprKind::WrapPtr {
+                kind: SmartPtrKind::Rc,
+                expr: Box::new(BirExpr::new(
+                    BirExprKind::StructInit {
+                        struct_id: e_item_id,
+                        name: "Item".into(),
+                        type_args: vec![],
+                        fields: vec![("v".into(), expr_i32(9))],
+                    },
+                    e_item_ty,
+                    Span::dummy(),
+                )),
+                implicit: false,
+            },
+            rc_item_ty.clone(),
+            Span::dummy(),
+        ),
+    );
+    f_exp.stmt_let(al, expr_local(it, rc_item_ty.clone()));
+    f_exp.stmt_expr(expr_call_builtin(
+        "print",
+        vec![BirExpr::new(
+            BirExprKind::Field {
+                base: Box::new(expr_local(al, rc_item_ty)),
+                field: "v".into(),
+            },
+            BirType::I32,
+            Span::dummy(),
+        )],
+        BirType::Unit,
+    ));
+    mb_exp.push_fn(f_exp.build());
+    let mut m_exp = mb_exp.build();
+    let mut d_exp = DiagnosticBag::new();
+    analyze(&mut m_exp, &OwnershipConfig { strict: true }, &mut d_exp);
+    assert!(!d_exp.has_errors());
+    assert_eq!(d_exp.lint_count(), 0);
+    assert_eq!(m_exp.functions[0].local(it).unwrap().ptr, SmartPtrKind::Rc);
+    assert_eq!(m_exp.functions[0].local(al).unwrap().ptr, SmartPtrKind::Rc);
+    let p_exp = pretty_print(&m_exp);
+    assert!(p_exp.contains("let _1 = move(_0);"));
+    assert!(p_exp.contains("unwrap<Rc>(_1).v"));
+}

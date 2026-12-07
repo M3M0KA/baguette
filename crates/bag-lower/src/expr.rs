@@ -1079,7 +1079,15 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             .iter()
             .enumerate()
             .map(|(idx, fp)| {
-                let name = fp.name.map(|s| self.lowerer.arena.resolve(s).to_owned());
+                let name = fp
+                    .name
+                    .map(|s| self.lowerer.arena.resolve(s).to_owned())
+                    .or_else(|| {
+                        vfields
+                            .get(idx)
+                            .filter(|(vn, _)| is_named_variant_field(vn))
+                            .map(|(vn, _)| vn.clone())
+                    });
                 let fty = if let Some(ref n) = name {
                     vfields
                         .iter()
@@ -2511,7 +2519,15 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             .iter()
             .enumerate()
             .map(|(idx, arg)| {
-                let fname = arg.name.map(|s| self.lowerer.arena.resolve(s).to_owned());
+                let fname = arg
+                    .name
+                    .map(|s| self.lowerer.arena.resolve(s).to_owned())
+                    .or_else(|| {
+                        vfields
+                            .get(idx)
+                            .filter(|(vn, _)| is_named_variant_field(vn))
+                            .map(|(vn, _)| vn.clone())
+                    });
                 let expected = if let Some(ref n) = fname {
                     vfields.iter().find(|(vn, _)| vn == n).map(|(_, t)| t)
                 } else {
@@ -2809,6 +2825,10 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             _ => None,
         }
     }
+}
+
+fn is_named_variant_field(name: &str) -> bool {
+    !name.is_empty() && !name.chars().all(|c| c.is_ascii_digit())
 }
 
 /// Coerces an expression to an expected target type when Baguette permits implicit lifting

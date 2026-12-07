@@ -1479,3 +1479,277 @@ fn lowers_protocols_impls_if_elif_while_with_and_tuple_let() {
     assert!(matches!(run_fn.body[4].kind, BirStmtKind::While { .. }));
     assert!(matches!(run_fn.body[5].kind, BirStmtKind::WithScope { binding: Some(_), .. }));
 }
+
+#[test]
+fn lowers_positional_args_and_patterns_on_named_enum_variants() {
+    let mut arena = AstArena::new();
+    let mut resolved = ResolvedModule::default();
+    let mut typed = TypedModule::default();
+
+    let shape_sym = arena.intern("Shape");
+    let rect_sym = arena.intern("Rect");
+    let pair_sym = arena.intern("Pair");
+    let w_sym = arena.intern("w");
+    let h_sym = arena.intern("h");
+    let a_sym = arena.intern("a");
+    let b_sym = arena.intern("b");
+    let s_sym = arena.intern("s");
+    let i32_sym = arena.intern("i32");
+    let three_sym = arena.intern("3");
+    let four_sym = arena.intern("4");
+    let make_sym = arena.intern("make_and_match");
+
+    let t_i32 = arena.alloc_type(TypeExpr {
+        kind: TypeKind::Named { path: vec![i32_sym], args: vec![] },
+        span: sp(10, 13),
+    });
+
+    let shape_def = resolved.alloc_def("Shape", Some(shape_sym), DefKind::Enum, None, true, sp(0, 60));
+    let rect_def = resolved.alloc_def("Rect", Some(rect_sym), DefKind::Variant, Some(shape_def), true, sp(15, 35));
+    let pair_def = resolved.alloc_def("Pair", Some(pair_sym), DefKind::Variant, Some(shape_def), true, sp(36, 55));
+    resolved.decl_defs.insert(sp(15, 35), rect_def);
+    resolved.decl_defs.insert(sp(36, 55), pair_def);
+
+    let shape_ty = BirType::Enum { id: bag_bir::EnumId(0), name: "Shape".into(), type_args: vec![] };
+    typed.enums.insert(
+        shape_def,
+        EnumTypeInfo {
+            def_id: shape_def,
+            name: "Shape".into(),
+            is_pub: true,
+            generics: vec![],
+            variants: vec![
+                VariantTypeInfo {
+                    def_id: rect_def,
+                    name: "Rect".into(),
+                    fields: vec![("w".into(), BirType::I32), ("h".into(), BirType::I32)],
+                },
+                VariantTypeInfo {
+                    def_id: pair_def,
+                    name: "Pair".into(),
+                    fields: vec![("0".into(), BirType::I32), ("1".into(), BirType::I32)],
+                },
+            ],
+            derives: vec![],
+            methods: vec![],
+        },
+    );
+
+    let enum_item = arena.alloc_item(Item {
+        kind: ItemKind::Enum(EnumDecl {
+            vis: Visibility::Public,
+            name: shape_sym,
+            generics: vec![],
+            variants: vec![
+                VariantDecl {
+                    name: rect_sym,
+                    fields: VariantFields::Tuple(vec![
+                        VariantField { name: Some(w_sym), ty: t_i32, span: sp(20, 26) },
+                        VariantField { name: Some(h_sym), ty: t_i32, span: sp(28, 34) },
+                    ]),
+                    span: sp(15, 35),
+                },
+                VariantDecl {
+                    name: pair_sym,
+                    fields: VariantFields::Tuple(vec![
+                        VariantField { name: None, ty: t_i32, span: sp(41, 44) },
+                        VariantField { name: None, ty: t_i32, span: sp(46, 49) },
+                    ]),
+                    span: sp(36, 55),
+                },
+            ],
+            methods: vec![],
+            span: sp(0, 60),
+        }),
+        span: sp(0, 60),
+    });
+    resolved.item_defs.insert(enum_item, shape_def);
+
+    // Build `let s = Shape.Rect(3, 4); match s { Shape.Rect(w, h) => w, Shape.Pair(a, b) => a }`
+    let fn_def = resolved.alloc_def("make_and_match", Some(make_sym), DefKind::Fn, None, true, sp(70, 200));
+    let s_def = resolved.alloc_def("s", Some(s_sym), DefKind::Local, Some(fn_def), false, sp(80, 81));
+    let w_def = resolved.alloc_def("w", Some(w_sym), DefKind::Local, Some(fn_def), false, sp(115, 116));
+    let h_def = resolved.alloc_def("h", Some(h_sym), DefKind::Local, Some(fn_def), false, sp(118, 119));
+    let a_def = resolved.alloc_def("a", Some(a_sym), DefKind::Local, Some(fn_def), false, sp(145, 146));
+    let b_def = resolved.alloc_def("b", Some(b_sym), DefKind::Local, Some(fn_def), false, sp(148, 149));
+    typed.def_types.insert(s_def, shape_ty.clone());
+
+    let shape_ref = arena.alloc_expr(Expr { kind: ExprKind::Ident(shape_sym), span: sp(84, 89) });
+    resolved.expr_resolutions.insert(shape_ref, shape_def);
+    let rect_field = arena.alloc_expr(Expr { kind: ExprKind::Field { object: shape_ref, field: rect_sym }, span: sp(84, 94) });
+    resolved.expr_resolutions.insert(rect_field, rect_def);
+    let three_e = arena.alloc_expr(Expr { kind: ExprKind::Literal(Literal::Int(three_sym)), span: sp(95, 96) });
+    let four_e = arena.alloc_expr(Expr { kind: ExprKind::Literal(Literal::Int(four_sym)), span: sp(98, 99) });
+    typed.expr_types.insert(three_e, BirType::I32);
+    typed.expr_types.insert(four_e, BirType::I32);
+    let rect_ctor = arena.alloc_expr(Expr {
+        kind: ExprKind::Call {
+            callee: rect_field,
+            type_args: vec![],
+            args: vec![
+                CallArg { name: None, value: three_e, span: sp(95, 96) },
+                CallArg { name: None, value: four_e, span: sp(98, 99) },
+            ],
+        },
+        span: sp(84, 100),
+    });
+    typed.expr_types.insert(rect_ctor, shape_ty.clone());
+    let s_pat = arena.alloc_pattern(Pattern { kind: PatternKind::Ident(s_sym), span: sp(80, 81) });
+    resolved.pattern_resolutions.insert(s_pat, s_def);
+    let let_s = arena.alloc_stmt(Stmt {
+        kind: StmtKind::Let { pattern: s_pat, ty: None, value: rect_ctor },
+        span: sp(76, 100),
+    });
+
+    // Also positional `Shape.Pair(3, 4)` should stay `None` (tuple variant).
+    let pair_field = arena.alloc_expr(Expr { kind: ExprKind::Field { object: shape_ref, field: pair_sym }, span: sp(101, 111) });
+    resolved.expr_resolutions.insert(pair_field, pair_def);
+    let pair_ctor = arena.alloc_expr(Expr {
+        kind: ExprKind::Call {
+            callee: pair_field,
+            type_args: vec![],
+            args: vec![
+                CallArg { name: None, value: three_e, span: sp(105, 106) },
+                CallArg { name: None, value: four_e, span: sp(108, 109) },
+            ],
+        },
+        span: sp(101, 112),
+    });
+    typed.expr_types.insert(pair_ctor, shape_ty.clone());
+    let expr_pair = arena.alloc_stmt(Stmt { kind: StmtKind::Expr(pair_ctor), span: sp(101, 112) });
+
+    let scrut = arena.alloc_expr(Expr { kind: ExprKind::Ident(s_sym), span: sp(112, 113) });
+    resolved.expr_resolutions.insert(scrut, s_def);
+    typed.expr_types.insert(scrut, shape_ty.clone());
+
+    let pw = arena.alloc_pattern(Pattern { kind: PatternKind::Ident(w_sym), span: sp(115, 116) });
+    let ph = arena.alloc_pattern(Pattern { kind: PatternKind::Ident(h_sym), span: sp(118, 119) });
+    resolved.pattern_resolutions.insert(pw, w_def);
+    resolved.pattern_resolutions.insert(ph, h_def);
+    let rect_pat = arena.alloc_pattern(Pattern {
+        kind: PatternKind::Variant {
+            path: vec![shape_sym, rect_sym],
+            fields: vec![
+                FieldPattern { name: None, pattern: pw, span: sp(115, 116) },
+                FieldPattern { name: None, pattern: ph, span: sp(118, 119) },
+            ],
+            has_rest: false,
+        },
+        span: sp(113, 120),
+    });
+    resolved.pattern_resolutions.insert(rect_pat, rect_def);
+
+    let pa = arena.alloc_pattern(Pattern { kind: PatternKind::Ident(a_sym), span: sp(145, 146) });
+    let pb = arena.alloc_pattern(Pattern { kind: PatternKind::Ident(b_sym), span: sp(148, 149) });
+    resolved.pattern_resolutions.insert(pa, a_def);
+    resolved.pattern_resolutions.insert(pb, b_def);
+    let pair_pat = arena.alloc_pattern(Pattern {
+        kind: PatternKind::Variant {
+            path: vec![shape_sym, pair_sym],
+            fields: vec![
+                FieldPattern { name: None, pattern: pa, span: sp(145, 146) },
+                FieldPattern { name: None, pattern: pb, span: sp(148, 149) },
+            ],
+            has_rest: false,
+        },
+        span: sp(140, 150),
+    });
+    resolved.pattern_resolutions.insert(pair_pat, pair_def);
+
+    let w_ref = arena.alloc_expr(Expr { kind: ExprKind::Ident(w_sym), span: sp(128, 129) });
+    resolved.expr_resolutions.insert(w_ref, w_def);
+    let ret_w = arena.alloc_stmt(Stmt { kind: StmtKind::Return(Some(w_ref)), span: sp(121, 129) });
+    let a_ref = arena.alloc_expr(Expr { kind: ExprKind::Ident(a_sym), span: sp(158, 159) });
+    resolved.expr_resolutions.insert(a_ref, a_def);
+    let ret_a = arena.alloc_stmt(Stmt { kind: StmtKind::Return(Some(a_ref)), span: sp(151, 159) });
+
+    let match_s = arena.alloc_stmt(Stmt {
+        kind: StmtKind::Match {
+            scrutinee: scrut,
+            arms: vec![
+                MatchArm {
+                    pattern: rect_pat,
+                    guard: None,
+                    body: Block { stmts: vec![ret_w], tail: None, span: sp(121, 129) },
+                    span: sp(113, 129),
+                },
+                MatchArm {
+                    pattern: pair_pat,
+                    guard: None,
+                    body: Block { stmts: vec![ret_a], tail: None, span: sp(151, 159) },
+                    span: sp(140, 159),
+                },
+            ],
+        },
+        span: sp(110, 165),
+    });
+
+    let fn_item = arena.alloc_item(Item {
+        kind: ItemKind::Fn(FnDecl {
+            vis: Visibility::Public,
+            name: make_sym,
+            generics: vec![],
+            self_param: None,
+            params: vec![],
+            ret_ty: Some(t_i32),
+            raises_ty: None,
+            body: Some(Block { stmts: vec![let_s, expr_pair, match_s], tail: None, span: sp(75, 170) }),
+            span: sp(70, 170),
+        }),
+        span: sp(70, 170),
+    });
+    resolved.item_defs.insert(fn_item, fn_def);
+
+    let module = Module { file: FileId(0), items: vec![enum_item, fn_item], span: sp(0, 170) };
+    let mut diags = DiagnosticBag::new();
+    let bir = lower("enum_pos", &arena, &module, &resolved, &typed, &mut diags);
+
+    assert!(!diags.has_errors());
+    let f = &bir.functions[0];
+    // Named variant `Shape.Rect(3, 4)` populates field names `Some("w")`, `Some("h")`.
+    match &f.body[0].kind {
+        BirStmtKind::Let { value, .. } => match &value.kind {
+            BirExprKind::EnumInit { variant, fields, .. } => {
+                assert_eq!(variant, "Rect");
+                assert_eq!(fields[0].0.as_deref(), Some("w"));
+                assert_eq!(fields[1].0.as_deref(), Some("h"));
+            }
+            other => panic!("expected EnumInit, got {other:?}"),
+        },
+        other => panic!("expected Let, got {other:?}"),
+    }
+    // Tuple variant `Shape.Pair(3, 4)` keeps field names as `None`.
+    match &f.body[1].kind {
+        BirStmtKind::Expr(e) => match &e.kind {
+            BirExprKind::EnumInit { variant, fields, .. } => {
+                assert_eq!(variant, "Pair");
+                assert_eq!(fields[0].0, None);
+                assert_eq!(fields[1].0, None);
+            }
+            other => panic!("expected EnumInit, got {other:?}"),
+        },
+        other => panic!("expected Expr, got {other:?}"),
+    }
+    // Match arm patterns mirror named vs tuple variant fields.
+    match &f.body[2].kind {
+        BirStmtKind::Match { arms, .. } => {
+            match &arms[0].pattern {
+                BirPattern::Variant { variant, fields, .. } => {
+                    assert_eq!(variant, "Rect");
+                    assert_eq!(fields[0].0.as_deref(), Some("w"));
+                    assert_eq!(fields[1].0.as_deref(), Some("h"));
+                }
+                other => panic!("expected Variant pattern, got {other:?}"),
+            }
+            match &arms[1].pattern {
+                BirPattern::Variant { variant, fields, .. } => {
+                    assert_eq!(variant, "Pair");
+                    assert_eq!(fields[0].0, None);
+                    assert_eq!(fields[1].0, None);
+                }
+                other => panic!("expected Variant pattern, got {other:?}"),
+            }
+        }
+        other => panic!("expected Match, got {other:?}"),
+    }
+}

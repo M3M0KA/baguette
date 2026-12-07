@@ -988,6 +988,16 @@ impl<'a> FnRewriter<'a> {
                 let field_ty = expr.ty.clone();
                 let field_copy = self.is_copy(&field_ty);
                 let base_root = root_expr_local(base);
+                // Snapshot whether `base_root` is live AFTER this expression BEFORE recording this
+                // field read into `live`, so last-use field moves don't falsely see `base` as live.
+                let base_live_after = base_root.is_some_and(|lid| live.contains(&lid));
+                let base_behind_shared_ptr = matches!(
+                    base.kind,
+                    BirExprKind::UnwrapPtr {
+                        kind: SmartPtrKind::Rc | SmartPtrKind::Arc,
+                        ..
+                    }
+                );
 
                 // Keep `base` as a place (do not wrap `base` in `Move(Local(p))` inside `p.x`).
                 self.mark_place_expr_reads(base, live, hoisted);
@@ -1002,12 +1012,13 @@ impl<'a> FnRewriter<'a> {
                     }
                     BorrowMode::Owned => {
                         // Moving a non-Copy field out of a struct:
-                        // If base is borrowed, live after, or loop-outer -> implicit clone!
-                        let must_clone = base_root.is_some_and(|lid| {
-                            self.local_borrow_mode(lid) != BorrowMode::Owned
-                                || live.contains(&lid)
-                                || self.loop_outer_locals.contains(&lid)
-                        });
+                        // If base is borrowed, behind `Rc`/`Arc`, live after, or loop-outer -> implicit clone!
+                        let must_clone = base_behind_shared_ptr
+                            || base_root.is_some_and(|lid| {
+                                self.local_borrow_mode(lid) != BorrowMode::Owned
+                                    || base_live_after
+                                    || self.loop_outer_locals.contains(&lid)
+                            });
                         let inner = std::mem::replace(
                             expr,
                             BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
@@ -1448,11 +1459,12 @@ impl<'a> FnRewriter<'a> {
             }
             let am = arg_modes[i];
             // For builtins like `print("literal")` / `print(fib(10))`, avoid unnecessary `&("hi")`
-            // on rvalues/literals while still borrowing non-Copy locals (`print(&word)`).
-            if is_builtin
-                && am == BorrowMode::SharedRef
-                && !matches!(strip_ownership_wrappers(&args[i]).kind, BirExprKind::Local(_))
-            {
+            // on rvalues/literals while still borrowing non-Copy places (`Local`, `Field`, `Index`).
+            let is_place = matches!(
+                strip_ownership_wrappers(&args[i]).kind,
+                BirExprKind::Local(_) | BirExprKind::Field { .. } | BirExprKind::Index { .. }
+            );
+            if is_builtin && am == BorrowMode::SharedRef && !is_place {
                 self.rewrite_expr(&mut args[i], BorrowMode::Owned, live, hoisted);
             } else {
                 self.rewrite_expr(&mut args[i], am, live, hoisted);

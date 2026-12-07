@@ -688,7 +688,7 @@ pub(crate) fn insert_spawn_smart_ptrs(
         }
 
         // Determine which captured locals need `Arc` / `ArcMutex` / `ArcRwLock`.
-        let mut upgrades: HashMap<LocalId, (SmartPtrKind, BirType, bool)> = HashMap::new();
+        let mut upgrades: HashMap<LocalId, LocalWrapInfo> = HashMap::new();
         let func_generics = module.functions[fidx].generics.clone();
 
         for (lid, st) in &stats {
@@ -731,7 +731,15 @@ pub(crate) fn insert_spawn_smart_ptrs(
             };
 
             if let Some(kind) = chosen {
-                upgrades.insert(*lid, (kind, inner_ty, is_explicit_shared));
+                upgrades.insert(
+                    *lid,
+                    LocalWrapInfo {
+                        kind,
+                        inner_ty,
+                        is_explicit: is_explicit_shared,
+                        is_alias: false,
+                    },
+                );
             }
         }
 
@@ -745,22 +753,22 @@ pub(crate) fn insert_spawn_smart_ptrs(
         ordered_lids.sort();
 
         for lid in ordered_lids {
-            let (kind, inner_ty, is_explicit) = upgrades[&lid].clone();
+            let info = upgrades[&lid].clone();
             if let Some(loc) = func.locals.iter_mut().find(|l| l.id == lid) {
-                loc.ty = BirType::smart_ptr(kind, inner_ty);
-                loc.ptr = kind;
-                if !is_explicit {
+                loc.ty = BirType::smart_ptr(info.kind, info.inner_ty);
+                loc.ptr = info.kind;
+                if !info.is_explicit {
                     emit_lint(
                         Diagnostic::lint(
                             LintKind::ImplicitPointer,
                             format!(
-                                "implicit `{kind}` inserted on `{}` for cross-thread sharing in `spawn`",
-                                loc.name
+                                "implicit `{}` inserted on `{}` for cross-thread sharing in `spawn`",
+                                info.kind, loc.name
                             ),
                         )
                         .with_primary_label(
                             loc.span,
-                            format!("shared across `spawn` via `{kind}`"),
+                            format!("shared across `spawn` via `{}`", info.kind),
                         )
                         .with_help(
                             "annotate with `shared[T]` to opt in explicitly without this lint",
@@ -773,10 +781,9 @@ pub(crate) fn insert_spawn_smart_ptrs(
         }
 
         // Rewrite `Let` initializers and all reads/writes of upgraded locals.
-        let upgrade_map: HashMap<LocalId, (SmartPtrKind, BirType, bool)> = upgrades;
         rewrite_stmts_for_wrapped_locals(
             &mut func.body,
-            &upgrade_map,
+            &upgrades,
             &HashSet::new(),
             &user_mut_methods,
         );
@@ -1729,16 +1736,53 @@ enum SharedFieldSlot {
     Enum(EnumId, String, usize),
 }
 
+#[derive(Clone, Debug)]
+struct LocalWrapInfo {
+    kind: SmartPtrKind,
+    inner_ty: BirType,
+    is_explicit: bool,
+    /// `true` for alias locals (`let a = c;`) that receive an already-wrapped smart-pointer
+    /// handle rather than wrapping a fresh value via `WrapPtr`.
+    is_alias: bool,
+}
+
 #[derive(Default, Debug)]
 struct SingleThreadStats {
     store_slots: Vec<SharedFieldSlot>,
+    /// `true` if initialized directly to an aggregate/constructor (`StructInit`/`EnumInit`/`List`/`Dict`).
+    init_aggregate: bool,
+    /// Distinct locals directly bound/assigned from this local (`let a = c;` or `a = c;`).
+    direct_aliases: Vec<LocalId>,
     owning_uses: usize,
     total_uses: usize,
     mutated: bool,
 }
 
-/// Detects single-thread multi-owner graphs (`Rc` / `RcRefCell` + `L0002`) and handles explicit
-/// `shared[T]` locals (upgrading `Rc` -> `RcRefCell` silently when mutated).
+fn collect_alias_descendants(
+    root: LocalId,
+    stats: &HashMap<LocalId, SingleThreadStats>,
+) -> Vec<LocalId> {
+    let mut visited = HashSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    let mut out = Vec::new();
+    visited.insert(root);
+    queue.push_back(root);
+    while let Some(cur) = queue.pop_front() {
+        if let Some(st) = stats.get(&cur) {
+            for &alias in &st.direct_aliases {
+                if visited.insert(alias) {
+                    out.push(alias);
+                    queue.push_back(alias);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Detects single-thread multi-owner graphs (`Rc` / `RcRefCell` + `L0002`), local multi-aliasing
+/// of aggregates (`let a = c; let b = c;`), and explicit `shared[T]` locals (upgrading `Rc` ->
+/// `RcRefCell` silently when mutated).
 pub(crate) fn insert_single_thread_rc(
     module: &mut BirModule,
     config: &OwnershipConfig,
@@ -1757,11 +1801,14 @@ pub(crate) fn insert_single_thread_rc(
         let mut st_stats: HashMap<LocalId, SingleThreadStats> = HashMap::new();
         collect_single_thread_stats(&module.functions[fidx], module, &mut st_stats);
 
-        let mut local_upgrades: HashMap<LocalId, (SmartPtrKind, BirType, bool)> = HashMap::new();
+        let mut local_upgrades: HashMap<LocalId, LocalWrapInfo> = HashMap::new();
         let mut preserve_slots: HashSet<SharedFieldSlot> = HashSet::new();
         let func_generics = module.functions[fidx].generics.clone();
 
         for local in &module.functions[fidx].locals {
+            if local_upgrades.contains_key(&local.id) {
+                continue;
+            }
             // Skip parameters (ownership wrapping is local-allocation driven) and already-Arc locals.
             let is_param = module.functions[fidx]
                 .params
@@ -1787,13 +1834,36 @@ pub(crate) fn insert_single_thread_rc(
                     BirType::SmartPtr { inner, .. } => inner.as_ref().clone(),
                     other => other.clone(),
                 };
-                let is_mut = stats.is_some_and(|s| s.mutated);
+                let aliases = collect_alias_descendants(local.id, &st_stats);
+                let is_mut = stats.is_some_and(|s| s.mutated)
+                    || aliases
+                        .iter()
+                        .any(|a| st_stats.get(a).is_some_and(|s| s.mutated));
                 let kind = if is_mut {
                     SmartPtrKind::RcRefCell
                 } else {
                     SmartPtrKind::Rc
                 };
-                local_upgrades.insert(local.id, (kind, inner_ty, true));
+                local_upgrades.insert(
+                    local.id,
+                    LocalWrapInfo {
+                        kind,
+                        inner_ty: inner_ty.clone(),
+                        is_explicit: true,
+                        is_alias: false,
+                    },
+                );
+                for alias in aliases {
+                    local_upgrades.insert(
+                        alias,
+                        LocalWrapInfo {
+                            kind,
+                            inner_ty: inner_ty.clone(),
+                            is_explicit: true,
+                            is_alias: true,
+                        },
+                    );
+                }
                 continue;
             }
 
@@ -1810,18 +1880,43 @@ pub(crate) fn insert_single_thread_rc(
             };
 
             let is_shared_graph = st.store_slots.len() >= 2;
+            let is_local_aliased = st.init_aggregate && st.direct_aliases.len() >= 2;
             let is_uncloneable_multi =
                 !is_clone_type(&local.ty, module, &func_generics)
                     && st.owning_uses >= 1
                     && st.total_uses >= 2;
 
-            if is_shared_graph || is_uncloneable_multi {
-                let kind = if st.mutated {
+            if is_shared_graph || is_local_aliased || is_uncloneable_multi {
+                let aliases = collect_alias_descendants(local.id, &st_stats);
+                let any_mutated = st.mutated
+                    || aliases
+                        .iter()
+                        .any(|a| st_stats.get(a).is_some_and(|s| s.mutated));
+                let kind = if any_mutated {
                     SmartPtrKind::RcRefCell
                 } else {
                     SmartPtrKind::Rc
                 };
-                local_upgrades.insert(local.id, (kind, local.ty.clone(), false));
+                local_upgrades.insert(
+                    local.id,
+                    LocalWrapInfo {
+                        kind,
+                        inner_ty: local.ty.clone(),
+                        is_explicit: false,
+                        is_alias: false,
+                    },
+                );
+                for alias in aliases {
+                    local_upgrades.insert(
+                        alias,
+                        LocalWrapInfo {
+                            kind,
+                            inner_ty: local.ty.clone(),
+                            is_explicit: false,
+                            is_alias: true,
+                        },
+                    );
+                }
                 if is_shared_graph {
                     for slot in &st.store_slots {
                         preserve_slots.insert(slot.clone());
@@ -1846,20 +1941,23 @@ pub(crate) fn insert_single_thread_rc(
         let mut ordered: Vec<LocalId> = local_upgrades.keys().copied().collect();
         ordered.sort();
         for lid in ordered {
-            let (kind, inner_ty, is_explicit) = local_upgrades[&lid].clone();
+            let info = local_upgrades[&lid].clone();
             if let Some(loc) = func.locals.iter_mut().find(|l| l.id == lid) {
-                loc.ty = BirType::smart_ptr(kind, inner_ty);
-                loc.ptr = kind;
-                if !is_explicit {
+                loc.ty = BirType::smart_ptr(info.kind, info.inner_ty);
+                loc.ptr = info.kind;
+                if !info.is_explicit && !info.is_alias {
                     emit_lint(
                         Diagnostic::lint(
                             LintKind::ImplicitPointer,
                             format!(
-                                "implicit `{kind}` inserted on `{}` for shared single-thread ownership",
-                                loc.name
+                                "implicit `{}` inserted on `{}` for shared single-thread ownership",
+                                info.kind, loc.name
                             ),
                         )
-                        .with_primary_label(loc.span, format!("shared owner wrapped in `{kind}`"))
+                        .with_primary_label(
+                            loc.span,
+                            format!("shared owner wrapped in `{}`", info.kind),
+                        )
                         .with_help(
                             "annotate with `shared[T]` to opt in explicitly without this lint",
                         ),
@@ -1930,12 +2028,27 @@ fn scan_stmts_single_thread(
     for stmt in stmts {
         match &stmt.kind {
             BirStmtKind::Let { local, value } => {
-                if let BirExprKind::StructInit { fields, .. } = &value.kind {
-                    for (fname, fval) in fields {
-                        if let BirExprKind::Local(src) = strip_ownership_wrappers(fval).kind {
-                            holder_to_shared.insert((*local, fname.clone()), src);
+                match &strip_ownership_wrappers(value).kind {
+                    BirExprKind::StructInit { fields, .. } => {
+                        stats.entry(*local).or_default().init_aggregate = true;
+                        for (fname, fval) in fields {
+                            if let BirExprKind::Local(src) = strip_ownership_wrappers(fval).kind {
+                                holder_to_shared.insert((*local, fname.clone()), src);
+                            }
                         }
                     }
+                    BirExprKind::EnumInit { .. }
+                    | BirExprKind::List(_)
+                    | BirExprKind::Dict(_) => {
+                        stats.entry(*local).or_default().init_aggregate = true;
+                    }
+                    BirExprKind::Local(src) if *src != *local => {
+                        let entry = stats.entry(*src).or_default();
+                        if !entry.direct_aliases.contains(local) {
+                            entry.direct_aliases.push(*local);
+                        }
+                    }
+                    _ => {}
                 }
                 scan_expr_single_thread(value, true, module, stats);
             }
@@ -1945,6 +2058,15 @@ fn scan_stmts_single_thread(
                 // `holder.shared_field.x = ...`, also marks the shared local!
                 if !matches!(target, BirPlace::Local(_)) {
                     stats.entry(root).or_default().mutated = true;
+                } else if let BirPlace::Local(dst) = target {
+                    if let BirExprKind::Local(src) = strip_ownership_wrappers(value).kind {
+                        if src != *dst {
+                            let entry = stats.entry(src).or_default();
+                            if !entry.direct_aliases.contains(dst) {
+                                entry.direct_aliases.push(*dst);
+                            }
+                        }
+                    }
                 }
                 mark_holder_field_mutation(target, holder_to_shared, stats);
                 scan_place_indices_st(target, module, stats);
@@ -2086,6 +2208,19 @@ fn scan_expr_single_thread(
         }
         BirExprKind::Call { callee, args, .. } => {
             match callee {
+                BirCallee::Fn(fid, _) => {
+                    if let Some(callee_fn) = module.function(*fid) {
+                        for (i, arg) in args.iter().enumerate() {
+                            if let Some(p) = callee_fn.params.get(i) {
+                                if stmts_mutate_local(&callee_fn.body, p.local) {
+                                    if let Some(root) = root_expr_local(arg) {
+                                        stats.entry(root).or_default().mutated = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 BirCallee::Method { receiver, name } => {
                     let is_mut_method = is_stdlib_mutating_method(name)
                         || resolve_method_fn(module, &receiver.ty, name).is_some_and(|fid| {
@@ -2267,13 +2402,32 @@ fn expr_mutates_local(expr: &BirExpr, target: LocalId) -> bool {
 
 fn rewrite_stmts_for_wrapped_locals(
     stmts: &mut [BirStmt],
-    upgrades: &HashMap<LocalId, (SmartPtrKind, BirType, bool)>,
+    upgrades: &HashMap<LocalId, LocalWrapInfo>,
     preserve_slots: &HashSet<SharedFieldSlot>,
     user_mut_methods: &HashSet<String>,
 ) {
     for stmt in stmts {
         match &mut stmt.kind {
             BirStmtKind::Let { local, value } => {
+                // If `local` is an alias receiving an already-wrapped smart-pointer handle
+                // (`let a = c;`), preserve the handle directly without unwrapping or re-wrapping!
+                if let Some(info) = upgrades.get(local) {
+                    if info.is_alias {
+                        if let BirExprKind::Local(src) = strip_ownership_wrappers(value).kind {
+                            if upgrades.contains_key(&src) {
+                                let wrapped_ty =
+                                    BirType::smart_ptr(info.kind, info.inner_ty.clone());
+                                *value = BirExpr::new(
+                                    BirExprKind::Local(src),
+                                    wrapped_ty,
+                                    value.span,
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                }
+
                 // Rewrite any references to OTHER upgraded locals inside `value` first.
                 rewrite_expr_for_wrapped_locals(
                     value,
@@ -2283,15 +2437,15 @@ fn rewrite_stmts_for_wrapped_locals(
                     false,
                 );
 
-                if let Some((kind, inner_ty, is_explicit)) = upgrades.get(local) {
-                    let wrapped_ty = BirType::smart_ptr(*kind, inner_ty.clone());
+                if let Some(info) = upgrades.get(local) {
+                    let wrapped_ty = BirType::smart_ptr(info.kind, info.inner_ty.clone());
                     let span = value.span;
                     match &mut value.kind {
                         BirExprKind::WrapPtr {
                             kind: existing_kind,
                             ..
                         } => {
-                            *existing_kind = *kind;
+                            *existing_kind = info.kind;
                             value.ty = wrapped_ty;
                         }
                         _ => {
@@ -2301,9 +2455,9 @@ fn rewrite_stmts_for_wrapped_locals(
                             );
                             *value = BirExpr::new(
                                 BirExprKind::WrapPtr {
-                                    kind: *kind,
+                                    kind: info.kind,
                                     expr: Box::new(old),
-                                    implicit: !*is_explicit,
+                                    implicit: !info.is_explicit,
                                 },
                                 wrapped_ty,
                                 span,
@@ -2313,6 +2467,25 @@ fn rewrite_stmts_for_wrapped_locals(
                 }
             }
             BirStmtKind::Assign { target, value } => {
+                // Handle alias handle reassignment (`a = c;`) without dereferencing `a` or unwrapping `c`.
+                if let BirPlace::Local(dst) = target {
+                    if let Some(info) = upgrades.get(dst) {
+                        if info.is_alias {
+                            if let BirExprKind::Local(src) = strip_ownership_wrappers(value).kind {
+                                if upgrades.contains_key(&src) {
+                                    let wrapped_ty =
+                                        BirType::smart_ptr(info.kind, info.inner_ty.clone());
+                                    *value = BirExpr::new(
+                                        BirExprKind::Local(src),
+                                        wrapped_ty,
+                                        value.span,
+                                    );
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
                 rewrite_place_for_wrapped_locals(target, upgrades, preserve_slots, user_mut_methods);
                 rewrite_expr_for_wrapped_locals(
                     value,
@@ -2444,7 +2617,7 @@ fn rewrite_stmts_for_wrapped_locals(
 
 fn rewrite_place_for_wrapped_locals(
     place: &mut BirPlace,
-    upgrades: &HashMap<LocalId, (SmartPtrKind, BirType, bool)>,
+    upgrades: &HashMap<LocalId, LocalWrapInfo>,
     preserve_slots: &HashSet<SharedFieldSlot>,
     user_mut_methods: &HashSet<String>,
 ) {
@@ -2474,23 +2647,23 @@ fn rewrite_place_for_wrapped_locals(
 
 fn rewrite_expr_for_wrapped_locals(
     expr: &mut BirExpr,
-    upgrades: &HashMap<LocalId, (SmartPtrKind, BirType, bool)>,
+    upgrades: &HashMap<LocalId, LocalWrapInfo>,
     preserve_slots: &HashSet<SharedFieldSlot>,
     user_mut_methods: &HashSet<String>,
     mutable_ctx: bool,
 ) {
     match &mut expr.kind {
         BirExprKind::Local(lid) => {
-            if let Some((kind, inner_ty, _)) = upgrades.get(lid) {
+            if let Some(info) = upgrades.get(lid) {
                 let span = expr.span;
-                let wrapped_ty = BirType::smart_ptr(*kind, inner_ty.clone());
+                let wrapped_ty = BirType::smart_ptr(info.kind, info.inner_ty.clone());
                 let raw_local = BirExpr::new(BirExprKind::Local(*lid), wrapped_ty, span);
                 expr.kind = BirExprKind::UnwrapPtr {
-                    kind: *kind,
+                    kind: info.kind,
                     expr: Box::new(raw_local),
                     mutable: mutable_ctx,
                 };
-                expr.ty = inner_ty.clone();
+                expr.ty = info.inner_ty.clone();
             }
         }
         BirExprKind::UnwrapPtr {
@@ -2499,10 +2672,10 @@ fn rewrite_expr_for_wrapped_locals(
             ..
         } => {
             if let BirExprKind::Local(lid) = inner.kind {
-                if let Some((new_kind, inner_ty, _)) = upgrades.get(&lid) {
-                    *existing = *new_kind;
-                    inner.ty = BirType::smart_ptr(*new_kind, inner_ty.clone());
-                    expr.ty = inner_ty.clone();
+                if let Some(info) = upgrades.get(&lid) {
+                    *existing = info.kind;
+                    inner.ty = BirType::smart_ptr(info.kind, info.inner_ty.clone());
+                    expr.ty = info.inner_ty.clone();
                 }
             }
         }
@@ -2513,9 +2686,9 @@ fn rewrite_expr_for_wrapped_locals(
                 let slot = SharedFieldSlot::Struct(*struct_id, fname.clone());
                 if preserve_slots.contains(&slot) {
                     if let BirExprKind::Local(lid) = strip_ownership_wrappers(fval).kind {
-                        if let Some((kind, inner_ty, _)) = upgrades.get(&lid) {
+                        if let Some(info) = upgrades.get(&lid) {
                             fval.kind = BirExprKind::Local(lid);
-                            fval.ty = BirType::smart_ptr(*kind, inner_ty.clone());
+                            fval.ty = BirType::smart_ptr(info.kind, info.inner_ty.clone());
                             continue;
                         }
                     }
@@ -2539,9 +2712,9 @@ fn rewrite_expr_for_wrapped_locals(
                 let slot = SharedFieldSlot::Enum(*enum_id, variant.clone(), idx);
                 if preserve_slots.contains(&slot) {
                     if let BirExprKind::Local(lid) = strip_ownership_wrappers(fval).kind {
-                        if let Some((kind, inner_ty, _)) = upgrades.get(&lid) {
+                        if let Some(info) = upgrades.get(&lid) {
                             fval.kind = BirExprKind::Local(lid);
-                            fval.ty = BirType::smart_ptr(*kind, inner_ty.clone());
+                            fval.ty = BirType::smart_ptr(info.kind, info.inner_ty.clone());
                             continue;
                         }
                     }
