@@ -1,4 +1,3 @@
-//! pending: awaiting M3 unhandled raises check
 //! error: E0304
 
 enum IoErr:

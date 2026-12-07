@@ -690,13 +690,10 @@ impl<'a> FnRewriter<'a> {
         // `Borrow`, `MutBorrow` while still rewriting their inner expressions cleanly.
         match &mut expr.kind {
             BirExprKind::Lit(_) | BirExprKind::InlineRust { .. } => {
-                if expected == BorrowMode::MutRef {
-                    let inner = std::mem::replace(
-                        expr,
-                        BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
-                    );
-                    let ty = BirType::borrowed(BorrowMode::MutRef, inner.ty.clone());
-                    *expr = BirExpr::new(BirExprKind::MutBorrow(Box::new(inner)), ty, span);
+                if expected == BorrowMode::MutRef
+                    || (expected == BorrowMode::SharedRef && !self.is_copy(&expr.ty))
+                {
+                    self.wrap_rvalue_if_borrowed(expr, expected);
                 }
             }
 

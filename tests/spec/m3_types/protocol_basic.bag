@@ -1,4 +1,3 @@
-//! pending: awaiting M3 protocols
 //! stdout: woof
 
 protocol Speak:

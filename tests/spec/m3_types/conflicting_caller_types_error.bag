@@ -1,4 +1,3 @@
-//! pending: awaiting M3 conflict diagnostic
 //! error: E0301
 
 def takes_same(x):

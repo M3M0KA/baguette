@@ -1,4 +1,3 @@
-//! pending: awaiting M3 Option T?
 //! stdout: none
 
 def find_even(n: int) -> int?:

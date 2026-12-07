@@ -644,11 +644,29 @@ impl<'a> Emitter<'a> {
                     if j > 0 {
                         self.write(" + ");
                     }
-                    self.emit_trait_bound(b);
+                    self.emit_generic_trait_bound(b, &g.name);
                 }
             }
         }
         self.write(">");
+    }
+
+    fn emit_generic_trait_bound(&mut self, bound: &TraitBound, param_name: &str) {
+        self.write(&bound.trait_name);
+        if !bound.type_args.is_empty() {
+            self.write("<");
+            for (i, arg) in bound.type_args.iter().enumerate() {
+                if i > 0 {
+                    self.write(", ");
+                }
+                self.emit_type(arg);
+            }
+            self.write(">");
+        } else if is_std_ops_output_trait(&bound.trait_name) {
+            self.write("<Output = ");
+            self.write(param_name);
+            self.write(">");
+        }
     }
 
     fn emit_generic_names(&mut self, generics: &[GenericParam]) {
@@ -2449,6 +2467,36 @@ fn is_dict_place(place: &BirPlace, ctx: &FnCtx<'_>) -> bool {
         BirPlace::Local(id) => ctx.local_ty(*id).is_some_and(is_dict_type),
         _ => false,
     }
+}
+
+fn is_std_ops_output_trait(name: &str) -> bool {
+    matches!(
+        name,
+        "Add"
+            | "Sub"
+            | "Mul"
+            | "Div"
+            | "Rem"
+            | "BitAnd"
+            | "BitOr"
+            | "BitXor"
+            | "Shl"
+            | "Shr"
+            | "Neg"
+            | "Not"
+            | "std::ops::Add"
+            | "std::ops::Sub"
+            | "std::ops::Mul"
+            | "std::ops::Div"
+            | "std::ops::Rem"
+            | "std::ops::BitAnd"
+            | "std::ops::BitOr"
+            | "std::ops::BitXor"
+            | "std::ops::Shl"
+            | "std::ops::Shr"
+            | "std::ops::Neg"
+            | "std::ops::Not"
+    )
 }
 
 fn is_borrowed_str(expr: &BirExpr, ctx: &FnCtx<'_>) -> bool {

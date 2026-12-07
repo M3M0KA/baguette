@@ -1,4 +1,3 @@
-//! pending: awaiting M3 auto-generic inference
 //! stdout: 5
 //! stdout: 5.5
 

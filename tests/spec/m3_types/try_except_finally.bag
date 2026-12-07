@@ -1,4 +1,3 @@
-//! pending: awaiting M3 try/except/finally
 //! stdout: caught
 //! stdout: cleanup
 

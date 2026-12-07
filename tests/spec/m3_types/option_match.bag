@@ -1,4 +1,3 @@
-//! pending: awaiting M3 Option match
 //! stdout: 42
 
 def maybe_val(ok: bool) -> int?:
