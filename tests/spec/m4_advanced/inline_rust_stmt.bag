@@ -1,0 +1,5 @@
+//! pending: awaiting M4 inline rust statement
+//! stdout: from-rust
+
+def main():
+    rust: """println!("from-rust");"""

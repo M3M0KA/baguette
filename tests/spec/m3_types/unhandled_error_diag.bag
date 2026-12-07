@@ -1,0 +1,11 @@
+//! pending: awaiting M3 unhandled raises check
+//! error: E0304
+
+enum IoErr:
+    Missing
+
+def read_cfg() -> str raises IoErr:
+    raise IoErr.Missing
+
+def main():
+    let _ = read_cfg()

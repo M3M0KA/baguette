@@ -1,0 +1,16 @@
+//! pending: awaiting M2 match destructuring
+//! stdout: 12
+
+enum Shape:
+    Circle(r: int)
+    Rect(w: int, h: int)
+
+def area_approx(s: Shape) -> int:
+    match s:
+        Shape.Circle(r):
+            return 3 * r * r
+        Shape.Rect(w, h):
+            return w * h
+
+def main():
+    print(area_approx(Shape.Rect(3, 4)))

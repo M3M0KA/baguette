@@ -1,0 +1,11 @@
+//! pending: awaiting M2 recursive Box inference
+//! lint: L0002
+//! stdout: 1
+
+struct Node:
+    val: int
+    next: Node?
+
+def main():
+    let n = Node(val=1, next=None)
+    print(n.val)

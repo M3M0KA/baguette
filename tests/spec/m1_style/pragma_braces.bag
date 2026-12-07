@@ -1,0 +1,7 @@
+#! style: braces
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: pragma-braces
+
+def main() {
+    print("pragma-braces")
+}

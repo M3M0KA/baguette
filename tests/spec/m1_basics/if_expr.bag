@@ -1,0 +1,10 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: even
+//! stdout: odd
+
+def parity(n: int) -> str:
+    return "even" if n % 2 == 0 else "odd"
+
+def main():
+    print(parity(4))
+    print(parity(5))

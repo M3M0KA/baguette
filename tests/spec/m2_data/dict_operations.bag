@@ -1,0 +1,8 @@
+//! pending: awaiting M2 dicts
+//! stdout: 2
+//! stdout: 99
+
+def main():
+    let scores = {"alice": 95, "bob": 99}
+    print(scores.len())
+    print(scores["bob"])

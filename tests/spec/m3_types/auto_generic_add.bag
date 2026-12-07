@@ -1,0 +1,10 @@
+//! pending: awaiting M3 auto-generic inference
+//! stdout: 5
+//! stdout: 5.5
+
+def add(a, b):
+    return a + b
+
+def main():
+    print(add(2, 3))
+    print(add(2.0, 3.5))

@@ -1,0 +1,8 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: ok-braces
+
+def main() {
+    if true {
+        print("ok-braces")
+    }
+}

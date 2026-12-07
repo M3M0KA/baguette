@@ -1,0 +1,16 @@
+//! pending: awaiting M3 protocols
+//! stdout: woof
+
+protocol Speak:
+    def speak(self) -> str
+
+struct Dog:
+    name: str
+
+impl Speak for Dog:
+    def speak(self) -> str:
+        return "woof"
+
+def main():
+    let d = Dog(name="Rex")
+    print(d.speak())

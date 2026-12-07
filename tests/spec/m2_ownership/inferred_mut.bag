@@ -1,0 +1,8 @@
+//! pending: awaiting M2 ownership inference
+//! strict
+//! stdout: 10
+
+def main():
+    let x = 4
+    x += 6
+    print(x)

@@ -1,0 +1,17 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: negative
+//! stdout: zero
+//! stdout: positive
+
+def classify(n: int) -> str:
+    if n < 0:
+        return "negative"
+    elif n == 0:
+        return "zero"
+    else:
+        return "positive"
+
+def main():
+    print(classify(-5))
+    print(classify(0))
+    print(classify(7))

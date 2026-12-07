@@ -14,8 +14,8 @@ fn conformance_spec_suite() {
 
     let report = run_suite(&spec_root).expect("failed to discover spec tests");
     assert!(
-        report.total() >= 8,
-        "expected at least 8 initial spec tests in {}, found {}",
+        report.total() >= 80,
+        "expected at least 80 spec tests in {}, found {}",
         spec_root.display(),
         report.total()
     );

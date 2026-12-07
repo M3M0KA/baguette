@@ -1,0 +1,10 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 15
+//! stdout: 12
+
+def add_offset(x: int, offset: int = 10) -> int:
+    return x + offset
+
+def main():
+    print(add_offset(5))
+    print(add_offset(5, 7))

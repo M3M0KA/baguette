@@ -1,0 +1,7 @@
+//! pending: awaiting M4 const declarations
+//! stdout: 1024
+
+const BUFFER_SIZE: int = 1024
+
+def main():
+    print(BUFFER_SIZE)

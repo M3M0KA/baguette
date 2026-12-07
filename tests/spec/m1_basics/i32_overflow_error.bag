@@ -1,0 +1,6 @@
+//! pending: awaiting M1 integer literal range check
+//! error: E0004
+
+def main():
+    let x = 99999999999999999999
+    print(x)

@@ -1,0 +1,11 @@
+//! pending: awaiting M2 explicit shared[T]
+//! strict
+//! stdout: 9
+
+struct Item:
+    v: int
+
+def main():
+    let item: shared[Item] = Item(v=9)
+    let alias = item
+    print(alias.v)

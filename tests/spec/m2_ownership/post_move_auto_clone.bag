@@ -1,0 +1,12 @@
+//! pending: awaiting M2 ownership inference
+//! lint: L0001
+//! stdout: baguette
+//! stdout: baguette
+
+def consume(s: str):
+    print(s)
+
+def main():
+    let word = "baguette"
+    consume(word)
+    print(word)

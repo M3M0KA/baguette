@@ -1,0 +1,17 @@
+//! pending: awaiting M3 try/except/finally
+//! stdout: caught
+//! stdout: cleanup
+
+enum Err:
+    Bad
+
+def bad() -> int raises Err:
+    raise Err.Bad
+
+def main():
+    try:
+        let _ = bad()
+    except Err:
+        print("caught")
+    finally:
+        print("cleanup")

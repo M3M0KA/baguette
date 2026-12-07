@@ -1,0 +1,14 @@
+//! pending: awaiting M3 Option match
+//! stdout: 42
+
+def maybe_val(ok: bool) -> int?:
+    if ok:
+        return 42
+    return None
+
+def main():
+    match maybe_val(true):
+        Some(v):
+            print(v)
+        None:
+            print(0)

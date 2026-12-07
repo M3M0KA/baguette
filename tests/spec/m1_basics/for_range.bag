@@ -1,0 +1,13 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 10
+//! stdout: 15
+
+def main():
+    let s1 = 0
+    for i in 0..5:
+        s1 += i
+    let s2 = 0
+    for j in 1..=5:
+        s2 += j
+    print(s1)
+    print(s2)

@@ -1,0 +1,10 @@
+//! pending: awaiting M4 unsafe block
+//! stdout: 99
+
+def main():
+    let x = 99
+    unsafe:
+        rust: """
+        let ptr = &x as *const i32;
+        println!("{}", *ptr);
+        """

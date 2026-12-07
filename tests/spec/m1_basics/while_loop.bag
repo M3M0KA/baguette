@@ -1,0 +1,10 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 15
+
+def main():
+    let i = 1
+    let total = 0
+    while i <= 5:
+        total += i
+        i += 1
+    print(total)

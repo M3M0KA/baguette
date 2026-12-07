@@ -1,0 +1,13 @@
+//! pending: awaiting M2 Rc<RefCell> inference
+//! lint: L0002
+//! stdout: 11
+
+struct Cell:
+    v: int
+
+def main():
+    let c = Cell(v=10)
+    let a = c
+    let b = c
+    a.v += 1
+    print(b.v)

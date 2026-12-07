@@ -1,0 +1,17 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 13
+//! stdout: 7
+//! stdout: 30
+//! stdout: 3
+//! stdout: 1
+//! stdout: 8
+
+def main():
+    let a = 10
+    let b = 3
+    print(a + b)
+    print(a - b)
+    print(a * b)
+    print(a // b)
+    print(a % b)
+    print(2 ** 3)

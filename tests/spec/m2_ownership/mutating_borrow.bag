@@ -1,0 +1,11 @@
+//! pending: awaiting M2 ownership inference
+//! strict
+//! stdout: 3
+
+def append_item(xs: [int], v: int):
+    xs.push(v)
+
+def main():
+    let xs = [1, 2]
+    append_item(xs, 3)
+    print(xs.len())

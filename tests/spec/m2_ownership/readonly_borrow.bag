@@ -1,0 +1,12 @@
+//! pending: awaiting M2 ownership inference
+//! strict
+//! stdout: 8
+//! stdout: 8
+
+def length(s: str) -> int:
+    return s.len()
+
+def main():
+    let s = "baguette"
+    print(length(s))
+    print(length(s))

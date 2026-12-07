@@ -1,0 +1,9 @@
+//! pending: awaiting M2 ownership inference
+//! strict
+//! stdout: 2
+
+def main():
+    let names = ["a", "b"]
+    for n in names:
+        let _ = n.len()
+    print(names.len())

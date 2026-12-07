@@ -1,0 +1,5 @@
+//! pending: awaiting M3 missing-pub-types lint
+//! lint: L0003
+
+pub def mystery(x):
+    return x + 1

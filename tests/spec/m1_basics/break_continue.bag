@@ -1,0 +1,12 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: 9
+
+def main():
+    let acc = 0
+    for i in 0..10:
+        if i % 2 == 0:
+            continue
+        if i > 5:
+            break
+        acc += i
+    print(acc)

@@ -1,0 +1,5 @@
+//! pending: awaiting M1 end-to-end pipeline
+//! stdout: hello, baguette!
+
+def main():
+    print("hello, baguette!")

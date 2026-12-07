@@ -1,0 +1,8 @@
+//! pending: awaiting M3 type inference
+//! stdout: 11
+
+def double_plus_one(x):
+    return x * 2 + 1
+
+def main():
+    print(double_plus_one(5))

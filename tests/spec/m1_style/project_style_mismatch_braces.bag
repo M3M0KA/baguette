@@ -1,0 +1,8 @@
+//! pending: awaiting Lane A/F project style lint
+//! style: indent
+//! lint: L0004
+//! stdout: brace-file
+
+def main() {
+    print("brace-file")
+}
