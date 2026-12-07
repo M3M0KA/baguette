@@ -1,8 +1,12 @@
-/target
+**/target/
 .worktrees/
 Cargo.lock
 **/*.rs.bk
+*.exe
 *.pdb
+*.rlib
+*.rmeta
+*.d
 .bag-cache/
 *.bagi.tmp
 .DS_Store

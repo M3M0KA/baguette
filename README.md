@@ -1,0 +1,363 @@
+# Baguette
+
+**A low-level, GC-free, memory-safe programming language with Python-like (or `{}` brace) syntax, automatic ownership/borrow/pointer inference, optional static typing, and LLVM-optimized Rust codegen — built with zero external compiler dependencies.**
+
+- **Two syntax styles, zero compromise:** Write Python-style indentation or C-style `{}` braces (one style per file; mixed styles trigger `E0001`).
+- **Statically & strongly typed without annotation noise:** Call-graph SCC Hindley-Milner inference resolves concrete types or auto-generalizes functions with trait bounds (`bag explain` reveals everything).
+- **Memory-safe without GC or borrow-checker boilerplate:** Infers `mut`, `&T` / `&mut T` / `T` parameter modes, auto-clones (`L0001`), and minimal smart pointers (`Box`, `Rc`, `Rc<RefCell<T>>`, `Arc`, `Arc<Mutex<T>>`, `L0002`).
+- **Rust-grade native performance:** Compiles through **BIR** (Baguette's typed mid-level IR) to Rust compiled by `rustc` (`opt-level=3`, `lto=fat`, `codegen-units=1`, `panic=abort` in `--release`), matching or beating `rustc -O` on the benchmark suite.
+
+---
+
+## Quick Taste
+
+### Dual Block Styles (`indent` or `braces`)
+
+Choose indentation or curly braces per file (or enforce one across a project via `bag.toml` / `--style`, with `L0004` on mismatch). Mixing styles or mixing tabs and spaces in the same file is a hard lexer error (`E0001`).
+
+<table>
+<tr>
+<th>Indent style</th>
+<th>Brace style</th>
+</tr>
+<tr>
+<td>
+
+```python
+def greet(name: str):
+    if name != "":
+        print(f"Bonjour, {name}!")
+    else:
+        print("Bonjour!")
+
+def main():
+    greet("Baguette")
+```
+
+</td>
+<td>
+
+```rust
+def greet(name: str) {
+    if name != "" {
+        print(f"Bonjour, {name}!")
+    } else {
+        print("Bonjour!")
+    }
+}
+
+def main() {
+    greet("Baguette")
+}
+```
+
+</td>
+</tr>
+</table>
+
+---
+
+### Optional Static Typing & Automatic Generics
+
+Type annotations are optional on locals, parameters, return types, and struct fields. Functions are solved bottom-up in call-graph strongly connected components (SCCs) — inferring either concrete types (e.g. `int` = `i32` default) or bounded generics, inspectable anytime with `bag explain`:
+
+```python
+def add(a, b):
+    return a + b
+
+def main():
+    print(add(2, 3))
+    print(add(2.0, 3.5))
+```
+
+```console
+$ bag explain tests/spec/m3_types/auto_generic_add.bag add
+def add[T: Add](a: T, b: T) -> T
+  generics:
+    T: Add
+  params:
+    a: T [borrow: owned]
+    b: T [borrow: owned]
+  returns: T
+```
+
+If call sites conflict and no valid generalization exists, Baguette emits `E0301` citing the conflicting call sites.
+
+---
+
+### Automatic Ownership, Borrowing & Smart Pointers
+
+`bag-ownership` lowers high-level Baguette code into explicit moves, borrows, clones, and minimal smart pointers while keeping the zero-cost path clean:
+
+```python
+# Automatic mutability + borrow inference (passes under --strict with 0 clones)
+struct Vec3:
+    x: f64
+    y: f64
+    z: f64
+
+def step(p: Vec3, dt: f64) -> Vec3:
+    return Vec3(
+        x=p.x * 0.999999 + p.y * dt,
+        y=p.y * 0.999999 + p.z * dt,
+        z=p.z * 0.999999 - p.x * dt,
+    )
+
+def main():
+    let p = Vec3(x=1.0, y=0.5, z=-0.25)
+    for _ in 0..50000000:
+        p = step(p, 0.0000001)
+    let mag = p.x * p.x + p.y * p.y + p.z * p.z
+    print(f"{mag:.6}")
+```
+
+When values are shared or aliased, Baguette inserts the smallest wrapper needed and reports it via lints (which `--strict` promotes to hard errors):
+
+```python
+# Single-thread shared mutation -> automatically lowered to Rc<RefCell<Cell>> (L0002)
+struct Cell:
+    v: int
+
+def main():
+    let c = Cell(v=10)
+    let a = c
+    let b = c
+    a.v += 1
+    print(b.v)  # prints 11
+```
+
+Explicit `box[T]` and `shared[T]` type annotations are also supported and do **not** emit `L0002`.
+
+---
+
+### Errors (`raises E`), Optionals (`T?`), `struct`/`enum`/`match`, `spawn`, `unsafe` & Inline Rust
+
+<table>
+<tr>
+<th>Error propagation &amp; pattern matching</th>
+<th>Concurrency &amp; low-level escape hatches</th>
+</tr>
+<tr>
+<td>
+
+```python
+enum ParseErr:
+    Empty
+
+def parse_pos(s: str) -> int raises ParseErr:
+    if s == "":
+        raise ParseErr.Empty
+    return 10
+
+def double_parsed(s: str) -> int raises ParseErr:
+    return parse_pos(s)  # auto-propagates (`?`)
+
+def maybe_val(ok: bool) -> int?:
+    if ok:
+        return 42
+    return None
+
+def main():
+    try:
+        let v = double_parsed("10")
+        print(f"ok: {v}")
+    except ParseErr:
+        print("err")
+
+    match maybe_val(true):
+        Some(n):
+            print(n)
+        None:
+            print(0)
+```
+
+</td>
+<td>
+
+```python
+struct Counter:
+    n: int
+
+def main():
+    let c = Counter(n=0)
+    let h = spawn:
+        c.n += 1   # auto Arc<Mutex<Counter>> (L0002)
+    h.join()
+    print(c.n)
+
+    unsafe:
+        let x = 1
+        print(x)
+
+    rust: """println!("from-rust");"""
+```
+
+</td>
+</tr>
+</table>
+
+---
+
+## What Baguette Infers & Enforces
+
+| Feature | Inferred / Lowered Behavior | Diagnostic / Opt-Out |
+|---|---|---|
+| **Block syntax** | `indent` or `braces` normalized to `BlockOpen`/`BlockClose` | `E0001` on mixed styles or tabs+spaces; `L0004` vs `bag.toml` / `--style` |
+| **Static types & generics** | SCC bottom-up Hindley-Milner + inferred `TraitBound`s; `int` = `i32` | `E0301` on conflicting call sites; `L0003` (`missing-pub-types`) |
+| **Local mutability** | `let` inferred `mut` iff reassigned, `AugAssign`, or passed `&mut` | Automatic |
+| **Parameter `BorrowMode`** | Read-only → `&T` (`&str`), mutated → `&mut T`, consumed → `T` | Inspectable via `bag explain <file> <fn>` |
+| **Post-move reuse** | Last use moves; earlier reused non-`Copy` values auto-clone | `L0001` (`implicit-clone`), hard error under `--strict` |
+| **Recursive types** | Cycles (e.g. `next: Node?`) wrapped in `Box<T>` | `L0002` (`implicit-pointer`), or use explicit `box[T]` |
+| **Single-thread sharing** | Multi-owner values wrapped in `Rc<T>` or `Rc<RefCell<T>>` | `L0002` (`implicit-pointer`), or use explicit `shared[T]` |
+| **Cross-`spawn` sharing** | Captured values wrapped in `Arc<T>` / `Arc<Mutex<T>>` / `Arc<RwLock<T>>` | `L0002`; non-`Send`/`Sync` values (e.g. `shared[T]`) fail with `E0403` |
+| **Struct stored refs** | Disallowed in v1 (structs own values or hold smart pointers) | `E0307` |
+| **Fallible calls (`raises E`)** | Auto-`?` inside `raises` functions; `try`/`except` lowers to `match` | `E0304` if unhandled in non-fallible function |
+| **Auto-derives** | `struct`/`enum` derive maximal `Debug, Clone, PartialEq, Eq, Hash, Default` | Automatic |
+
+### Key Diagnostic Codes
+
+- **`E0001`**: Mixed block styles (`indent` vs `braces`) or mixed tabs/spaces in indent mode
+- **`E0004`**: Invalid numeric literal or integer literal overflow
+- **`E0301`**: Cannot infer type / conflicting call sites require an explicit annotation
+- **`E0304`**: Unhandled `raises` error or invalid `raise` outside a fallible function
+- **`E0307`**: Stored reference inside a struct is not supported in v1
+- **`E0403`**: Value captured by `spawn` is not thread-safe (`Send`/`Sync`)
+- **`L0001`**: `implicit-clone` — automatic `.clone()` inserted on post-move reuse (error under `--strict`)
+- **`L0002`**: `implicit-pointer` — automatic `Box`/`Rc`/`Rc<RefCell>`/`Arc`/`Arc<Mutex>`/`Arc<RwLock>` inserted (error under `--strict`)
+- **`L0003`**: `missing-pub-types` — unannotated `pub` declaration (opt-in lint)
+- **`L0004`**: `style-mismatch` — file block style differs from `bag.toml` or `--style` (error under `--strict`)
+
+---
+
+## Compiler Architecture
+
+Baguette compiles source files through a typed mid-level IR (**BIR**) before emitting Rust (and is designed so a direct LLVM/Cranelift backend can plug directly into BIR later):
+
+```mermaid
+flowchart LR
+    SRC[".bag Source<br/>(indent or braces)"] --> LEX["bag-lexer<br/>(SWAR + BlockStyle normalization)"]
+    LEX --> PARSE["bag-parser<br/>(Pratt + AstArena)"]
+    PARSE --> RES["bag-resolve<br/>(Names, Imports, Scopes)"]
+    RES --> TYP["bag-types<br/>(SCC HM Inference + .bagi)"]
+    TYP --> LOW["bag-lower<br/>(AST → BIR)"]
+    LOW --> OWN["bag-ownership<br/>(Liveness, Borrows, SmartPtrs)"]
+    OWN --> BIR["bag-bir<br/>(Typed Mid-Level IR)"]
+    BIR -->|"v1 backend"| CG["bag-codegen-rust<br/>(+ runtime/bag-std)"]
+    CG --> RUSTC["rustc<br/>(LLVM Codegen & Link)"]
+    RUSTC -->|"JSON errors"| DMAP["bag-diagmap<br/>(Span Mapping)"]
+    BIR -.->|"future"| LLVM["Direct LLVM / Cranelift Backend"]
+```
+
+### Workspace Crates
+
+The workspace has **17 member crates** and **0 external dependencies** (pure Rust standard library + `rustc` backend):
+
+| Crate | Path | Role |
+|---|---|---|
+| `bag-span` | [`crates/bag-span`](crates/bag-span) | `FileId`, zero-copy `Span`, `LineCol`, `SourceFile`, `SourceMap` |
+| `bag-diag` | [`crates/bag-diag`](crates/bag-diag) | Diagnostics, `E0001`–`E0502` & `L0001`–`L0004` codes, `--strict` promotion, renderer |
+| `bag-token` | [`crates/bag-token`](crates/bag-token) | `BlockStyle`, compact `Token`, style-agnostic `BlockOpen`/`BlockClose`/`Newline` |
+| `bag-ast` | [`crates/bag-ast`](crates/bag-ast) | String `Interner`, `AstArena`, typed handles (`ExprId`, `StmtId`, `ItemId`, etc.) |
+| `bag-bir` | [`crates/bag-bir`](crates/bag-bir) | Typed mid-level IR (`BirModule`), `SmartPtrKind`, `BorrowMode`, `BagiInterface`, pretty-printer |
+| `bag-lexer` | [`crates/bag-lexer`](crates/bag-lexer) | SWAR-accelerated lexer, f-strings, raw strings, style pragma & block normalization |
+| `bag-parser` | [`crates/bag-parser`](crates/bag-parser) | Recursive-descent + Pratt expression parser populating `AstArena` |
+| `bag-resolve` | [`crates/bag-resolve`](crates/bag-resolve) | Lexical scopes, visibility, module imports, pattern & method resolution |
+| `bag-types` | [`crates/bag-types`](crates/bag-types) | Call-graph SCC Hindley-Milner type & protocol inference, `raises` checking, `.bagi` |
+| `bag-lower` | [`crates/bag-lower`](crates/bag-lower) | Lowers typed AST to BIR, auto-derives, `try`/`except`, comprehensions, f-strings |
+| `bag-ownership` | [`crates/bag-ownership`](crates/bag-ownership) | Liveness analysis, `is_mut`/`BorrowMode` inference, auto-clone & minimal smart-ptr insertion |
+| `bag-codegen-rust` | [`crates/bag-codegen-rust`](crates/bag-codegen-rust) | Emits clean, warning-free Rust 2021 source from post-ownership BIR |
+| `bag-diagmap` | [`crates/bag-diagmap`](crates/bag-diagmap) | Translates `rustc --error-format=json` diagnostics back to Baguette source spans |
+| `bag-driver` | [`crates/bag-driver`](crates/bag-driver) | `bag` CLI binary, `bag.toml` manifest loader, incremental FNV-1a cache, build/run/explain/test |
+| `bag-std` | [`runtime/bag-std`](runtime/bag-std) | Lightweight Baguette runtime prelude (`checked_index`, `bag_len`, `std::math`, etc.) |
+| `bag-spec-runner` | [`crates/bag-spec-runner`](crates/bag-spec-runner) | Conformance test harness executing `tests/spec/**/*.bag` end-to-end |
+| `bag-bir-fixtures` | [`tests/bir-fixtures`](tests/bir-fixtures) | Hand-constructed BIR fixtures and `rustc` end-to-end codegen tests |
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- **Rust toolchain** (`rustc >= 1.80`, `cargo`)
+
+### Build the `bag` Compiler CLI
+
+```bash
+cargo build --release -p bag-driver
+# Binary is at target/release/bag (or target\release\bag.exe on Windows)
+```
+
+### CLI Commands
+
+```bash
+# Run a Baguette program
+bag run hello.bag
+
+# Compile an optimized release binary and emit intermediate artifacts
+bag build --release --emit-rust --emit-bir --emit-bagi program.bag
+
+# Typecheck and run ownership analysis without linking a binary
+bag check program.bag --strict
+
+# Inspect inferred types, generic bounds, borrow modes, and raises clauses
+bag explain program.bag my_function
+
+# Discover and run Baguette tests in a directory
+bag test tests/
+```
+
+### Run the Workspace Test Suite & Benchmarks
+
+```bash
+# Run all unit tests, BIR fixtures, CLI smoke tests, and all 89 spec conformance tests
+cargo test --workspace
+
+# Lint the entire workspace (0 warnings enforced)
+cargo clippy --workspace --all-targets -- -D warnings
+
+# Run lexer and parser throughput benchmarks
+cargo run --release -p bag-lexer --example bench_lexer
+cargo test --release -p bag-parser synthetic_throughput_smoke -- --nocapture
+
+# Run Baguette vs rustc -O runtime parity benchmarks (Windows PowerShell)
+.\bench\run_benchmarks.ps1
+```
+
+---
+
+## Verified Performance & Benchmarks
+
+Measured on `main` (`80b2cf5`) against `rustc 1.98.1 (48a229cea 2026-09-01)` with `--release` (`-C opt-level=3 -C lto=fat -C codegen-units=1 -C panic=abort`):
+
+- **Conformance suite:** **89 / 89** `.bag` specs passing (`0` pending, `0` failures)
+- **External compiler dependencies:** **0**
+- **Lexer throughput (`bench_lexer`, release):** **~0.96–0.99 GB/s** on 64 KB chunked corpora (`0.961 GB/s` indent, `0.986 GB/s` braces; `0.51–0.59 GB/s` on single 8.4 MB buffer)
+- **Parser throughput (`synthetic_throughput_smoke`, release):** **~2.16M lines/s** (20,000-line token stream into `AstArena`)
+
+### Runtime Parity vs `rustc -O` (`.\bench\run_benchmarks.ps1`, 5 iterations, 1 warmup)
+
+| Benchmark | `rustc -O` Median | Baguette `--release` Median | Overhead | Status |
+|---|---|---|---|---|
+| `fib_rec` (`fib(40)`) | `319.85 ms` | `323.896 ms` | `+1.26%` | PASS |
+| `sieve` (primes `< 2,000,000`) | `15.655 ms` | `13.844 ms` | `-11.57%` | PASS |
+| `vec_sum` (10M `i64` comprehension + sum) | `50.527 ms` | `46.358 ms` | `-8.25%` | PASS |
+| `struct_transform` (50M `Vec3` steps)¹ | `484.27 ms` | `150.899 ms` | `-68.84%` | PASS |
+
+> ¹ *Transparency note:* [`bench/programs/struct_transform.rs`](bench/programs/struct_transform.rs) marks `fn step` with `#[inline(never)]`, whereas Baguette's emitted Rust (`fn step(p: &Vec3, dt: f64) -> Vec3`) has no `#[inline(never)]`, allowing LLVM to inline `step` inside the 50M-iteration loop alongside `-C panic=abort`. Both programs execute the exact same 50M steps and output `0.000000`.
+
+---
+
+## Roadmap
+
+- [x] **M0:** Frozen contract crates (`bag-span`, `bag-diag`, `bag-token`, `bag-ast`, `bag-bir`), workspace layout, spec runner, docs
+- [x] **M1:** Dual-style lexer/parser (`indent` & `{}` braces), basics, CLI (`build`/`run`/`check`/`explain`/`test`)
+- [x] **M2:** Structs, enums, pattern matching, f-strings, comprehensions, auto-derives, `BorrowMode`/`mut` inference, auto-clone (`L0001`), minimal `Box`/`Rc`/`Rc<RefCell>` insertion (`L0002`)
+- [x] **M3:** Call-graph SCC type & generic bound inference, protocols, `T?`, `raises E` & `try`/`except`, `.bagi` interfaces
+- [x] **M4:** Modules & imports, `const`, `with` RAII, `spawn` + `Arc`/`Arc<Mutex>` (`E0403`), `unsafe:` & inline `rust: """..."""`, release parity benchmarks
+- [ ] **M5 (Planned):** `bag fmt` (indent ↔ braces formatter), `bag-lsp` language server, PGO support, direct LLVM / Cranelift backend lowering directly from BIR
+
+---
+
+## License
+
+Dual-licensed under [MIT OR Apache-2.0](Cargo.toml).
