@@ -416,4 +416,32 @@ fn main() {
         };
         assert_eq!(run_case(&case), SpecOutcome::Passed);
     }
+
+    #[test]
+    fn strict_lint_promotion_requires_expected_error_code() {
+        let mut diags = bag_diag::DiagnosticBag::with_strict(true);
+        diags.emit(bag_diag::Diagnostic::lint(
+            LintKind::ImplicitClone,
+            "implicit clone inserted",
+        ));
+        assert!(diags.has_errors());
+        let error_codes: Vec<&str> = diags
+            .diagnostics()
+            .iter()
+            .filter(|d| d.severity == bag_diag::Severity::Error)
+            .filter_map(|d| d.code.map(|c| c.as_str()))
+            .collect();
+        assert_eq!(error_codes, vec!["L0001"]);
+
+        // Without `//! error: L0001`, strict mode rejects promoted lints as unexpected errors;
+        // with `//! error: L0001` + `//! lint: L0001`, both checks are satisfied.
+        let header_with_err =
+            parse_header("//! strict\n//! lint: L0001\n//! error: L0001\n").unwrap();
+        assert!(header_with_err.strict);
+        assert_eq!(header_with_err.expected_lints, vec![LintKind::ImplicitClone]);
+        assert_eq!(header_with_err.expected_errors, vec!["L0001"]);
+
+        let header_without_err = parse_header("//! strict\n//! lint: L0001\n").unwrap();
+        assert!(header_without_err.expected_errors.is_empty());
+    }
 }

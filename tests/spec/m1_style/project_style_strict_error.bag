@@ -2,6 +2,7 @@
 //! style: braces
 //! strict
 //! lint: L0004
+//! error: L0004
 
 def main():
     print("strict-mismatch")
