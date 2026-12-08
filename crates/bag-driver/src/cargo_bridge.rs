@@ -737,11 +737,7 @@ pub fn build_with_cargo_bridge(
 
     let built_exe = parsed.executable.unwrap_or_else(|| {
         let profile_subdir = if effective_release { "release" } else { "debug" };
-        let exe_name = if cfg!(windows) {
-            format!("{pkg_name}.exe")
-        } else {
-            pkg_name.clone()
-        };
+        let exe_name = format!("{pkg_name}{}", env::consts::EXE_SUFFIX);
         bridge_dir.join("target").join(profile_subdir).join(exe_name)
     });
 
@@ -811,7 +807,11 @@ fn parse_cargo_json_output(
                 let norm_mp = normalize_path_for_toml(
                     &fs::canonicalize(mp).unwrap_or_else(|_| PathBuf::from(mp)),
                 );
-                norm_mp.eq_ignore_ascii_case(&norm_manifest)
+                if cfg!(windows) {
+                    norm_mp.eq_ignore_ascii_case(&norm_manifest)
+                } else {
+                    norm_mp == norm_manifest
+                }
             })
             || val
                 .get("target")

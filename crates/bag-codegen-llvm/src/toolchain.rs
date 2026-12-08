@@ -1,6 +1,7 @@
 //! Optional native LLVM toolchain discovery (`opt`, `llc`, `clang`) and compilation pipeline.
 
 use std::env;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -85,22 +86,32 @@ impl std::error::Error for NativeCompileError {}
 /// Discovers available native LLVM toolchain binaries (`opt`, `llc`, `clang`) on `PATH`
 /// and common host installation directories.
 pub fn discover_llvm_tools() -> NativeToolPaths {
+    let path_env = env::var_os("PATH");
+    let fallbacks = fallback_llvm_dirs();
+    discover_llvm_tools_with(path_env.as_deref(), &fallbacks)
+}
+
+/// Deterministic LLVM toolchain discovery helper over explicit `PATH` and fallback directories.
+pub fn discover_llvm_tools_with(
+    path_env: Option<&OsStr>,
+    fallback_dirs: &[PathBuf],
+) -> NativeToolPaths {
     NativeToolPaths {
-        opt: find_tool("opt"),
-        llc: find_tool("llc"),
-        clang: find_tool("clang"),
+        opt: find_tool_in("opt", path_env, fallback_dirs),
+        llc: find_tool_in("llc", path_env, fallback_dirs),
+        clang: find_tool_in("clang", path_env, fallback_dirs),
     }
 }
 
-fn find_tool(base_name: &str) -> Option<PathBuf> {
-    let exe_name = if cfg!(windows) {
-        format!("{base_name}.exe")
-    } else {
-        base_name.to_owned()
-    };
+fn find_tool_in(
+    base_name: &str,
+    path_env: Option<&OsStr>,
+    fallback_dirs: &[PathBuf],
+) -> Option<PathBuf> {
+    let exe_name = format!("{base_name}{}", env::consts::EXE_SUFFIX);
 
-    if let Some(path_var) = env::var_os("PATH") {
-        for dir in env::split_paths(&path_var) {
+    if let Some(path_var) = path_env {
+        for dir in env::split_paths(path_var) {
             let candidate = dir.join(&exe_name);
             if candidate.is_file() {
                 return Some(candidate);
@@ -108,7 +119,7 @@ fn find_tool(base_name: &str) -> Option<PathBuf> {
         }
     }
 
-    for fallback_dir in fallback_llvm_dirs() {
+    for fallback_dir in fallback_dirs {
         let candidate = fallback_dir.join(&exe_name);
         if candidate.is_file() {
             return Some(candidate);
@@ -118,7 +129,33 @@ fn find_tool(base_name: &str) -> Option<PathBuf> {
     None
 }
 
-fn fallback_llvm_dirs() -> Vec<PathBuf> {
+/// Scans a Unix-style `usr/lib` root for versioned `llvm-*/bin` directories (newest version first).
+pub fn collect_linux_llvm_dirs(usr_lib: &Path) -> Vec<PathBuf> {
+    let mut versioned: Vec<(u32, PathBuf)> = Vec::new();
+    if let Ok(entries) = fs::read_dir(usr_lib) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if let Some(ver_str) = name.strip_prefix("llvm-") {
+                let ver = ver_str.parse::<u32>().unwrap_or(0);
+                let bin_dir = path.join("bin");
+                if bin_dir.is_dir() {
+                    versioned.push((ver, bin_dir));
+                }
+            }
+        }
+    }
+    versioned.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    versioned.into_iter().map(|(_, dir)| dir).collect()
+}
+
+/// Returns standard host fallback directories for native LLVM tools (`clang`, `opt`, `llc`, `llvm-profdata`).
+pub fn fallback_llvm_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     #[cfg(windows)]
     {
@@ -139,12 +176,24 @@ fn fallback_llvm_dirs() -> Vec<PathBuf> {
     {
         dirs.push(PathBuf::from("/opt/homebrew/opt/llvm/bin"));
         dirs.push(PathBuf::from("/usr/local/opt/llvm/bin"));
+        dirs.push(PathBuf::from("/usr/bin"));
     }
     #[cfg(target_os = "linux")]
     {
-        dirs.push(PathBuf::from("/usr/lib/llvm-19/bin"));
-        dirs.push(PathBuf::from("/usr/lib/llvm-18/bin"));
-        dirs.push(PathBuf::from("/usr/bin"));
+        dirs.extend(collect_linux_llvm_dirs(Path::new("/usr/lib")));
+        for fallback in [
+            "/usr/lib/llvm-21/bin",
+            "/usr/lib/llvm-20/bin",
+            "/usr/lib/llvm-19/bin",
+            "/usr/lib/llvm-18/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+        ] {
+            let p = PathBuf::from(fallback);
+            if !dirs.contains(&p) {
+                dirs.push(p);
+            }
+        }
     }
     dirs
 }

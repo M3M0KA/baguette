@@ -549,9 +549,10 @@ fn native_toolchain_discovery_and_graceful_error_on_missing_or_invalid_ir() {
     let _tools = discover_llvm_tools();
 
     // Invalid IR is always caught before touching native tools.
+    let test_out = format!("target/test_out{}", std::env::consts::EXE_SUFFIX);
     let err = compile_ir_to_native(
         "define void @f() {\nentry:\n}\n",
-        Path::new("target/test_out.exe"),
+        Path::new(&test_out),
         &LlvmCodegenOptions::default(),
     )
     .expect_err("invalid IR should fail");
@@ -560,9 +561,10 @@ fn native_toolchain_discovery_and_graceful_error_on_missing_or_invalid_ir() {
     // Valid IR either compiles (if clang exists) or reports MissingToolchain with instructions.
     let hello = emit_llvm_ir(&bag_bir_fixtures::hello_module(), &LlvmCodegenOptions::default());
     if discover_llvm_tools().clang.is_none() {
+        let hello_out = format!("target/hello{}", std::env::consts::EXE_SUFFIX);
         let res = compile_ir_to_native(
             &hello.ir,
-            Path::new("target/hello.exe"),
+            Path::new(&hello_out),
             &LlvmCodegenOptions {
                 target_triple: None,
                 opt_level: 2,
@@ -703,4 +705,45 @@ def main() {
     assert!(out.ir.contains("%enum.Color = type { i32 }"));
     assert!(out.ir.contains("switch i32 "));
     assert!(out.ir.contains("for.cond."));
+}
+
+#[test]
+fn linux_llvm_fallback_dir_scanning_and_tool_discovery() {
+    use bag_codegen_llvm::{collect_linux_llvm_dirs, discover_llvm_tools_with};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("bag-llvm-linux-disc-{nanos}"));
+    let usr_lib = root.join("usr").join("lib");
+    let llvm18_bin = usr_lib.join("llvm-18").join("bin");
+    let llvm20_bin = usr_lib.join("llvm-20").join("bin");
+    let usr_bin = root.join("usr").join("bin");
+    fs::create_dir_all(&llvm18_bin).unwrap();
+    fs::create_dir_all(&llvm20_bin).unwrap();
+    fs::create_dir_all(&usr_bin).unwrap();
+
+    let dirs = collect_linux_llvm_dirs(&usr_lib);
+    assert_eq!(dirs, vec![llvm20_bin.clone(), llvm18_bin.clone()]);
+
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let clang_20 = llvm20_bin.join(format!("clang{suffix}"));
+    let opt_18 = llvm18_bin.join(format!("opt{suffix}"));
+    let llc_usr = usr_bin.join(format!("llc{suffix}"));
+    fs::write(&clang_20, b"stub").unwrap();
+    fs::write(&opt_18, b"stub").unwrap();
+    fs::write(&llc_usr, b"stub").unwrap();
+
+    let mut fallbacks = dirs;
+    fallbacks.push(usr_bin);
+
+    let found = discover_llvm_tools_with(None, &fallbacks);
+    assert_eq!(found.clang, Some(clang_20));
+    assert_eq!(found.opt, Some(opt_18));
+    assert_eq!(found.llc, Some(llc_usr));
+
+    let _ = fs::remove_dir_all(&root);
 }

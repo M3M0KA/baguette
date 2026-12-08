@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bag_codegen_llvm::{discover_llvm_tools, NativeToolPaths};
+use bag_codegen_llvm::{discover_llvm_tools, fallback_llvm_dirs, NativeToolPaths};
 
 /// Result of probing whether the active `rustc` supports `-Z codegen-backend=cranelift`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,18 +117,21 @@ pub fn detect_cranelift_support() -> CraneliftStatus {
     result
 }
 
-/// Discovers `llvm-profdata` on `PATH`, inside `$(rustc --print sysroot)/lib/rustlib/<host>/bin/`,
-/// or alongside discovered native LLVM tools (`clang`/`opt`/`llc`).
+/// Discovers `llvm-profdata` on `PATH`, inside `$(rustc --print sysroot)/lib/rustlib/<host>/bin/`
+/// or `$(rustc --print sysroot)/bin/`, alongside discovered native LLVM tools, or in platform
+/// LLVM installation fallback directories (e.g. `/usr/lib/llvm-*/bin` and `/usr/bin` on Linux).
 pub fn discover_llvm_profdata() -> Option<PathBuf> {
     let path_env = env::var_os("PATH");
     let sysroot = rustc_sysroot();
     let host = rustc_host_triple();
     let llvm_tools = discover_llvm_tools();
-    discover_llvm_profdata_with(
+    let fallbacks = fallback_llvm_dirs();
+    discover_llvm_profdata_in(
         path_env.as_deref(),
         sysroot.as_deref(),
         host.as_deref(),
         &llvm_tools,
+        &fallbacks,
     )
 }
 
@@ -139,10 +142,21 @@ pub fn discover_llvm_profdata_with(
     host_triple: Option<&str>,
     llvm_tools: &NativeToolPaths,
 ) -> Option<PathBuf> {
-    let candidates: &[&str] = if cfg!(windows) {
-        &["llvm-profdata.exe", "llvm-profdata"]
-    } else {
+    discover_llvm_profdata_in(path_env, sysroot, host_triple, llvm_tools, &[])
+}
+
+/// Deterministic `llvm-profdata` discovery helper with explicit fallback directories.
+pub fn discover_llvm_profdata_in(
+    path_env: Option<&OsStr>,
+    sysroot: Option<&Path>,
+    host_triple: Option<&str>,
+    llvm_tools: &NativeToolPaths,
+    fallback_dirs: &[PathBuf],
+) -> Option<PathBuf> {
+    let candidates: &[&str] = if env::consts::EXE_SUFFIX.is_empty() {
         &["llvm-profdata"]
+    } else {
+        &["llvm-profdata.exe", "llvm-profdata"]
     };
 
     if let Some(paths) = path_env {
@@ -153,9 +167,15 @@ pub fn discover_llvm_profdata_with(
         }
     }
 
-    if let (Some(root), Some(triple)) = (sysroot, host_triple) {
-        let rustlib_bin = root.join("lib").join("rustlib").join(triple).join("bin");
-        if let Some(found) = find_exe_in_dir(&rustlib_bin, candidates) {
+    if let Some(root) = sysroot {
+        if let Some(triple) = host_triple {
+            let rustlib_bin = root.join("lib").join("rustlib").join(triple).join("bin");
+            if let Some(found) = find_exe_in_dir(&rustlib_bin, candidates) {
+                return Some(found);
+            }
+        }
+        let sysroot_bin = root.join("bin");
+        if let Some(found) = find_exe_in_dir(&sysroot_bin, candidates) {
             return Some(found);
         }
     }
@@ -168,6 +188,12 @@ pub fn discover_llvm_profdata_with(
             if let Some(found) = find_exe_in_dir(dir, candidates) {
                 return Some(found);
             }
+        }
+    }
+
+    for dir in fallback_dirs {
+        if let Some(found) = find_exe_in_dir(dir, candidates) {
+            return Some(found);
         }
     }
 
@@ -345,11 +371,7 @@ release: 1.99.0-nightly
         fs::create_dir_all(&path_dir).unwrap();
         fs::create_dir_all(&rustlib_bin).unwrap();
 
-        let exe_name = if cfg!(windows) {
-            "llvm-profdata.exe"
-        } else {
-            "llvm-profdata"
-        };
+        let exe_name = format!("llvm-profdata{}", env::consts::EXE_SUFFIX);
 
         // Empty -> None
         let empty_tools = NativeToolPaths::default();
@@ -359,7 +381,7 @@ release: 1.99.0-nightly
         );
 
         // Found in sysroot/lib/rustlib/<triple>/bin/
-        let sysroot_exe = rustlib_bin.join(exe_name);
+        let sysroot_exe = rustlib_bin.join(&exe_name);
         fs::write(&sysroot_exe, b"stub").unwrap();
         assert_eq!(
             discover_llvm_profdata_with(None, Some(&sysroot), Some(triple), &empty_tools),
@@ -367,7 +389,7 @@ release: 1.99.0-nightly
         );
 
         // PATH takes precedence when present
-        let path_exe = path_dir.join(exe_name);
+        let path_exe = path_dir.join(&exe_name);
         fs::write(&path_exe, b"stub").unwrap();
         let joined_path = env::join_paths([&path_dir]).unwrap();
         assert_eq!(
@@ -378,6 +400,64 @@ release: 1.99.0-nightly
                 &empty_tools,
             ),
             Some(path_exe)
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn discover_llvm_profdata_supports_linux_triples_sysroot_bin_and_fallbacks() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = env::temp_dir().join(format!("bag-profdata-linux-{nanos}"));
+        let exe_name = format!("llvm-profdata{}", env::consts::EXE_SUFFIX);
+        let empty_tools = NativeToolPaths::default();
+
+        for triple in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            let sysroot = root.join(triple);
+            let rustlib_bin = sysroot.join("lib").join("rustlib").join(triple).join("bin");
+            fs::create_dir_all(&rustlib_bin).unwrap();
+            let tool = rustlib_bin.join(&exe_name);
+            fs::write(&tool, b"stub").unwrap();
+            assert_eq!(
+                discover_llvm_profdata_with(None, Some(&sysroot), Some(triple), &empty_tools),
+                Some(tool)
+            );
+        }
+
+        // Also discovers `<sysroot>/bin/llvm-profdata` when rustlib target bin is absent.
+        let sysroot_bin_root = root.join("sysroot_bin");
+        let sysroot_bin = sysroot_bin_root.join("bin");
+        fs::create_dir_all(&sysroot_bin).unwrap();
+        let sysroot_bin_exe = sysroot_bin.join(&exe_name);
+        fs::write(&sysroot_bin_exe, b"stub").unwrap();
+        assert_eq!(
+            discover_llvm_profdata_in(
+                None,
+                Some(&sysroot_bin_root),
+                Some("x86_64-unknown-linux-gnu"),
+                &empty_tools,
+                &[],
+            ),
+            Some(sysroot_bin_exe)
+        );
+
+        // Falls back to `/usr/lib/llvm-*/bin` or `/usr/bin` directories.
+        let llvm_bin = root.join("usr").join("lib").join("llvm-20").join("bin");
+        fs::create_dir_all(&llvm_bin).unwrap();
+        let fallback_exe = llvm_bin.join(&exe_name);
+        fs::write(&fallback_exe, b"stub").unwrap();
+        assert_eq!(
+            discover_llvm_profdata_in(
+                None,
+                None,
+                Some("x86_64-unknown-linux-gnu"),
+                &empty_tools,
+                &[llvm_bin],
+            ),
+            Some(fallback_exe)
         );
 
         let _ = fs::remove_dir_all(&root);

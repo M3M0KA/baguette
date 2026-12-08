@@ -292,8 +292,9 @@ pub fn rustc_flags_for(release: bool, manifest: Option<&BagManifest>) -> Vec<Str
 
 /// Normalizes an executable path for the host platform (adding `.exe` on Windows if absent).
 pub fn normalize_exe_path(path: PathBuf) -> PathBuf {
-    if cfg!(windows) && path.extension().is_none() {
-        path.with_extension("exe")
+    let exe_ext = std::env::consts::EXE_EXTENSION;
+    if !exe_ext.is_empty() && path.extension().is_none() {
+        path.with_extension(exe_ext)
     } else {
         path
     }

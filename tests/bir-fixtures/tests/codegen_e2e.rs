@@ -26,11 +26,7 @@ fn compile_and_run(name: &str, module: &BirModule, config: &CodegenConfig) -> (C
     std::fs::create_dir_all(&dir).expect("create temp test dir");
 
     let rs_path = dir.join(format!("{name}.rs"));
-    let bin_name = if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.to_owned()
-    };
+    let bin_name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let bin_path = dir.join(&bin_name);
 
     std::fs::write(&rs_path, &out.rust_source).expect("write generated .rs file");

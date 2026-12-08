@@ -125,11 +125,7 @@ fn bag_cli_rust_emit_llvm_ir_and_pgo_generate_end_to_end() {
         String::from_utf8_lossy(&build_pgo.stderr)
     );
 
-    let exe = if cfg!(windows) {
-        pgo_bin.with_extension("exe")
-    } else {
-        pgo_bin
-    };
+    let exe = bag_driver::normalize_exe_path(pgo_bin);
     let run_pgo = Command::new(&exe).output().unwrap();
     assert!(run_pgo.status.success());
     let stdout = String::from_utf8_lossy(&run_pgo.stdout).replace("\r\n", "\n");
