@@ -1,11 +1,11 @@
 # Baguette
 
-**A low-level, GC-free, memory-safe programming language with Python-like (or `{}` brace) syntax, automatic ownership/borrow/pointer inference, optional static typing, and LLVM-optimized Rust codegen — built with zero external compiler dependencies.**
+**A low-level, GC-free, memory-safe programming language with Python-like (or `{}` brace) syntax, automatic ownership/borrow/pointer inference, optional static typing, built-in formatter & LSP, and LLVM/Rust native codegen — built with zero external compiler dependencies.**
 
-- **Two syntax styles, zero compromise:** Write Python-style indentation or C-style `{}` braces (one style per file; mixed styles trigger `E0001`).
-- **Statically & strongly typed without annotation noise:** Call-graph SCC Hindley-Milner inference resolves concrete types or auto-generalizes functions with trait bounds (`bag explain` reveals everything).
+- **Two syntax styles, zero compromise:** Write Python-style indentation or C-style `{}` braces (one style per file; mixed styles trigger `E0001`), and convert or format either style losslessly with `bag fmt`.
+- **Statically & strongly typed without annotation noise:** Call-graph SCC Hindley-Milner inference resolves concrete types or auto-generalizes functions with trait bounds (`bag explain` and `bag-lsp` reveal everything).
 - **Memory-safe without GC or borrow-checker boilerplate:** Infers `mut`, `&T` / `&mut T` / `T` parameter modes, auto-clones (`L0001`), and minimal smart pointers (`Box`, `Rc`, `Rc<RefCell<T>>`, `Arc`, `Arc<Mutex<T>>`, `L0002`).
-- **Rust-grade native performance:** Compiles through **BIR** (Baguette's typed mid-level IR) to Rust compiled by `rustc` (`opt-level=3`, `lto=fat`, `codegen-units=1`, `panic=abort` in `--release`), matching or beating `rustc -O` on the benchmark suite.
+- **Rust-grade native performance & direct LLVM IR:** Compiles through **BIR** (Baguette's typed mid-level IR) either to Rust + `rustc` (`--release`, 3-stage LLVM PGO via `bag pgo`, optional `--cranelift` debug backend) or directly to verified SSA LLVM IR (`--backend llvm --emit-llvm-ir`).
 
 ---
 
@@ -231,26 +231,28 @@ def main():
 
 ## Compiler Architecture
 
-Baguette compiles source files through a typed mid-level IR (**BIR**) before emitting Rust (and is designed so a direct LLVM/Cranelift backend can plug directly into BIR later):
+Baguette compiles source files through a typed mid-level IR (**BIR**) supporting both Rust + `rustc` codegen (`--backend rust`, PGO, optional `--cranelift`) and direct SSA LLVM IR lowering (`--backend llvm`), alongside zero-dependency formatter (`bag-fmt`) and language server (`bag-lsp`) tooling:
 
 ```mermaid
 flowchart LR
     SRC[".bag Source<br/>(indent or braces)"] --> LEX["bag-lexer<br/>(SWAR + BlockStyle normalization)"]
     LEX --> PARSE["bag-parser<br/>(Pratt + AstArena)"]
+    PARSE --> FMT["bag-fmt<br/>(indent ↔ braces)"]
     PARSE --> RES["bag-resolve<br/>(Names, Imports, Scopes)"]
     RES --> TYP["bag-types<br/>(SCC HM Inference + .bagi)"]
     TYP --> LOW["bag-lower<br/>(AST → BIR)"]
     LOW --> OWN["bag-ownership<br/>(Liveness, Borrows, SmartPtrs)"]
+    OWN --> LSP["bag-lsp<br/>(Hover, Hints, Diags, Defs)"]
     OWN --> BIR["bag-bir<br/>(Typed Mid-Level IR)"]
-    BIR -->|"v1 backend"| CG["bag-codegen-rust<br/>(+ runtime/bag-std)"]
-    CG --> RUSTC["rustc<br/>(LLVM Codegen & Link)"]
+    BIR -->|"--backend rust (default)"| CG["bag-codegen-rust<br/>(+ runtime/bag-std)"]
+    CG --> RUSTC["rustc<br/>(LLVM / PGO / --cranelift)"]
     RUSTC -->|"JSON errors"| DMAP["bag-diagmap<br/>(Span Mapping)"]
-    BIR -.->|"future"| LLVM["Direct LLVM / Cranelift Backend"]
+    BIR -->|"--backend llvm"| LLVM["bag-codegen-llvm<br/>(Direct SSA .ll + Verifier)"]
 ```
 
 ### Workspace Crates
 
-The workspace has **17 member crates** and **0 external dependencies** (pure Rust standard library + `rustc` backend):
+The workspace has **20 member crates** and **0 external dependencies** (pure Rust standard library):
 
 | Crate | Path | Role |
 |---|---|---|
@@ -266,8 +268,11 @@ The workspace has **17 member crates** and **0 external dependencies** (pure Rus
 | `bag-lower` | [`crates/bag-lower`](crates/bag-lower) | Lowers typed AST to BIR, auto-derives, `try`/`except`, comprehensions, f-strings |
 | `bag-ownership` | [`crates/bag-ownership`](crates/bag-ownership) | Liveness analysis, `is_mut`/`BorrowMode` inference, auto-clone & minimal smart-ptr insertion |
 | `bag-codegen-rust` | [`crates/bag-codegen-rust`](crates/bag-codegen-rust) | Emits clean, warning-free Rust 2021 source from post-ownership BIR |
+| `bag-codegen-llvm` | [`crates/bag-codegen-llvm`](crates/bag-codegen-llvm) | Direct BIR → SSA LLVM 18+ IR (`.ll`) emitter, built-in IR verifier, optional `opt`/`clang` driver |
 | `bag-diagmap` | [`crates/bag-diagmap`](crates/bag-diagmap) | Translates `rustc --error-format=json` diagnostics back to Baguette source spans |
-| `bag-driver` | [`crates/bag-driver`](crates/bag-driver) | `bag` CLI binary, `bag.toml` manifest loader, incremental FNV-1a cache, build/run/explain/test |
+| `bag-fmt` | [`crates/bag-fmt`](crates/bag-fmt) | AST-based formatter & bidirectional `indent` ↔ `braces` converter preserving comments/`//!`/`#! style:` |
+| `bag-lsp` | [`crates/bag-lsp`](crates/bag-lsp) | Zero-dependency LSP 3.17 server (`bag-lsp` / `bag lsp`): diagnostics, hover, inlay hints, goto-def, symbols, formatting |
+| `bag-driver` | [`crates/bag-driver`](crates/bag-driver) | `bag` CLI binary, `bag.toml` manifest loader, incremental FNV-1a cache, PGO & backend orchestration |
 | `bag-std` | [`runtime/bag-std`](runtime/bag-std) | Lightweight Baguette runtime prelude (`checked_index`, `bag_len`, `std::math`, etc.) |
 | `bag-spec-runner` | [`crates/bag-spec-runner`](crates/bag-spec-runner) | Conformance test harness executing `tests/spec/**/*.bag` end-to-end |
 | `bag-bir-fixtures` | [`tests/bir-fixtures`](tests/bir-fixtures) | Hand-constructed BIR fixtures and `rustc` end-to-end codegen tests |
@@ -280,11 +285,11 @@ The workspace has **17 member crates** and **0 external dependencies** (pure Rus
 
 - **Rust toolchain** (`rustc >= 1.80`, `cargo`)
 
-### Build the `bag` Compiler CLI
+### Build the `bag` Compiler CLI & `bag-lsp`
 
 ```bash
-cargo build --release -p bag-driver
-# Binary is at target/release/bag (or target\release\bag.exe on Windows)
+cargo build --release -p bag-driver -p bag-lsp
+# Binaries are at target/release/bag and target/release/bag-lsp (.exe on Windows)
 ```
 
 ### CLI Commands
@@ -296,6 +301,25 @@ bag run hello.bag
 # Compile an optimized release binary and emit intermediate artifacts
 bag build --release --emit-rust --emit-bir --emit-bagi program.bag
 
+# Emit verified SSA LLVM IR directly from BIR (no rustc involved), or via rustc --emit=llvm-ir
+bag build --backend llvm --emit-llvm-ir program.bag
+bag build --backend rust --emit-llvm-ir --release program.bag
+
+# Use Cranelift for fast debug builds (nightly + rustc-codegen-cranelift-preview; falls back cleanly on stable)
+bag build --cranelift program.bag
+
+# Profile-Guided Optimization: manual stages or turnkey 3-stage workflow
+bag build --pgo-generate=pgo-raw program.bag
+bag build --pgo-use=merged.profdata program.bag
+bag pgo program.bag -o program -- --workload-arg
+
+# Format files or convert between indent and brace styles
+bag fmt src/ --style braces --pragma
+bag fmt src/ --check
+
+# Launch the Language Server Protocol server over stdio (or run `bag-lsp` directly)
+bag lsp
+
 # Typecheck and run ownership analysis without linking a binary
 bag check program.bag --strict
 
@@ -306,10 +330,12 @@ bag explain program.bag my_function
 bag test tests/
 ```
 
+`bag.toml` also supports `[profile.dev]` (`codegen-backend = "cranelift"`) and `[profile.release]` (`pgo = true`, `backend = "rust" | "llvm"`).
+
 ### Run the Workspace Test Suite & Benchmarks
 
 ```bash
-# Run all unit tests, BIR fixtures, CLI smoke tests, and all 89 spec conformance tests
+# Run all unit tests, BIR fixtures, M5 tooling/LLVM tests, CLI smoke tests, and all 92 spec conformance tests
 cargo test --workspace
 
 # Lint the entire workspace (0 warnings enforced)
@@ -354,7 +380,7 @@ Measured on `main` (`80b2cf5`) against `rustc 1.98.1 (48a229cea 2026-09-01)` wit
 - [x] **M2:** Structs, enums, pattern matching, f-strings, comprehensions, auto-derives, `BorrowMode`/`mut` inference, auto-clone (`L0001`), minimal `Box`/`Rc`/`Rc<RefCell>` insertion (`L0002`)
 - [x] **M3:** Call-graph SCC type & generic bound inference, protocols, `T?`, `raises E` & `try`/`except`, `.bagi` interfaces
 - [x] **M4:** Modules & imports, `const`, `with` RAII, `spawn` + `Arc`/`Arc<Mutex>` (`E0403`), `unsafe:` & inline `rust: """..."""`, release parity benchmarks
-- [ ] **M5 (Planned):** `bag fmt` (indent ↔ braces formatter), `bag-lsp` language server, PGO support, direct LLVM / Cranelift backend lowering directly from BIR
+- [x] **M5:** `bag fmt` (bidirectional indent ↔ braces formatter), `bag-lsp` / `bag lsp` zero-dependency LSP 3.17 server, 3-stage LLVM PGO (`bag pgo`, `--pgo-generate`, `--pgo-use`), `--cranelift` debug backend integration, and direct BIR → LLVM IR backend (`bag-codegen-llvm` / `--backend llvm --emit-llvm-ir`)
 
 ---
 
