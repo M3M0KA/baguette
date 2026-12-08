@@ -1,0 +1,39 @@
+//! strict
+//! stdout: 2 3 6 21 1 6
+//! stdout: 11 22 33 14 25 36
+//! stdout: 2 4 6 8 10 12
+//! stdout: 2 3 4 9 8 7
+//! stdout: -1 -2 -3
+//! stdout: 1 2 3 4 5 6
+//! stdout: 0 0 1 1
+
+from std.ndarray import IntArray
+
+def main():
+    a = IntArray.arange(1, 7, 1).reshape([2, 3])
+    sh = a.shape()
+    print(sh[0], sh[1], a.len(), a.sum(), a.min(), a.max())
+
+    # 2D broadcasting (2, 3) + (1, 3)
+    b = IntArray.from_list([10, 20, 30]).reshape([1, 3])
+    c = a + b
+    print(c[0], c[1], c[2], c[3], c[4], c[5])
+
+    # Reverse scalar multiplication 2 * a and forward scalar ops
+    scaled = 2 * a
+    print(scaled[0], scaled[1], scaled[2], scaled[3], scaled[4], scaled[5])
+
+    inc = a + 1
+    rev_sub = 10 - a
+    print(inc[0], inc[1], inc[2], rev_sub[0], rev_sub[1], rev_sub[2])
+
+    neg_a = -a
+    print(neg_a[0], neg_a[1], neg_a[2])
+
+    # Conversion to f64 NdArray
+    nd = a.to_ndarray()
+    print(nd[0], nd[1], nd[2], nd[3], nd[4], nd[5])
+
+    z = IntArray.zeros([2])
+    o = IntArray.ones([2])
+    print(z[0], z[1], o[0], o[1])

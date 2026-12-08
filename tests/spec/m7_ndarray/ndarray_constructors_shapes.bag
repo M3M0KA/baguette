@@ -1,0 +1,47 @@
+//! stdout: 2 3 2 6 0
+//! stdout: 4 4
+//! stdout: 2 2 7.5
+//! stdout: 0 0.25 0.5 0.75
+//! stdout: 0 2.5 5 7.5 10
+//! stdout: 1 0 0 1
+//! stdout: 99 42 3 2
+//! stdout: 2 3 4
+//! stdout: 6 99 2 3 4 5 42
+
+import std.ndarray as np
+from std.ndarray import NdArray
+
+def main():
+    z = np.zeros([2, 3])
+    zs = z.shape()
+    print(zs[0], zs[1], z.ndim(), z.len(), z.sum())
+
+    o = NdArray.ones([4])
+    print(o.len(), o.sum())
+
+    f = np.full([2, 2], 7.5)
+    fs = f.shape()
+    print(fs[0], fs[1], f.at2(1, 1))
+
+    ar = np.arange(0.0, 1.0, 0.25)
+    print(ar[0], ar[1], ar[2], ar[3])
+
+    ls = NdArray.linspace(0.0, 10.0, 5)
+    print(ls[0], ls[1], ls[2], ls[3], ls[4])
+
+    id2 = NdArray.eye(2)
+    print(id2.at2(0, 0), id2.at2(0, 1), id2.at2(1, 0), id2.at2(1, 1))
+
+    m = np.from_2d([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    m.set(0, 99.0)
+    m.set2(1, 2, 42.0)
+    reshaped = m.reshape([3, -1])
+    rsh = reshaped.shape()
+    print(m.at(0), m.at2(1, 2), rsh[0], rsh[1])
+
+    flat = m.flatten()
+    sl = flat.slice_1d(1, 4)
+    print(sl[0], sl[1], sl[2])
+
+    xs = flat.to_list()
+    print(xs.len(), xs[0], xs[1], xs[2], xs[3], xs[4], xs[5])
