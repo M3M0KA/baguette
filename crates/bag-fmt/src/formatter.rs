@@ -271,6 +271,24 @@ impl<'a> Formatter<'a> {
         self.w.push_str(self.arena.resolve(s));
     }
 
+    fn is_type_name_expr(&self, expr_id: ExprId) -> bool {
+        match &self.arena.expr(expr_id).kind {
+            ExprKind::Ident(sym) => self
+                .arena
+                .resolve(*sym)
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_uppercase()),
+            ExprKind::Field { field, .. } => self
+                .arena
+                .resolve(*field)
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_uppercase()),
+            _ => false,
+        }
+    }
+
     // =========================================================================
     // Items
     // =========================================================================
@@ -1601,6 +1619,28 @@ impl<'a> Formatter<'a> {
                 type_args,
                 args,
             } => {
+                if !type_args.is_empty() {
+                    if let ExprKind::Field { object, field } = &self.arena.expr(*callee).kind {
+                        if self.is_type_name_expr(*object) {
+                            let object = *object;
+                            let field = *field;
+                            self.format_expr_prec(object, 30);
+                            self.w.push_char('[');
+                            self.format_type_list_inline(type_args);
+                            self.w.push_char(']');
+                            self.w.push_char('.');
+                            self.push_sym(field);
+                            let callee_end = self.arena.expr(*callee).span.end;
+                            let lparen = self.find_token_after(callee_end, TokenKind::LParen);
+                            let args_start = lparen.map_or(callee_end, |t| t.span.start);
+                            self.format_call_args(args, args_start, expr.span.end);
+                            if needs_parens {
+                                self.w.push_char(')');
+                            }
+                            return;
+                        }
+                    }
+                }
                 self.format_expr_prec(*callee, 30);
                 if !type_args.is_empty() {
                     self.w.push_char('[');
@@ -1707,24 +1747,31 @@ impl<'a> Formatter<'a> {
                 if let ExprKind::Block(block) = &self.arena.expr(*body).kind {
                     let stmts = block.stmts.clone();
                     let tail = block.tail;
-                    self.w.push_str(" { ");
-                    let mut first = true;
-                    for sid in stmts {
-                        if !first {
-                            self.w.push_str("; ");
+                    if stmts.is_empty() && tail.is_none() {
+                        self.w.push_str(" {}");
+                    } else {
+                        self.w.push_str(" { ");
+                        let mut first = true;
+                        for sid in stmts {
+                            if !first {
+                                self.w.push_str("; ");
+                            }
+                            first = false;
+                            self.format_inline_stmt(sid);
                         }
-                        first = false;
-                        self.format_inline_stmt(sid);
-                    }
-                    if let Some(t) = tail {
-                        if !first {
-                            self.w.push_str("; ");
+                        if let Some(t) = tail {
+                            if !first {
+                                self.w.push_str("; ");
+                            }
+                            self.format_expr(t);
                         }
-                        self.format_expr(t);
+                        self.w.push_str(" }");
                     }
-                    self.w.push_str(" }");
-                } else {
+                } else if ret_ty.is_some() {
                     self.w.push_str(": ");
+                    self.format_expr(*body);
+                } else {
+                    self.w.push_char(' ');
                     self.format_expr(*body);
                 }
             }
@@ -2019,7 +2066,7 @@ fn push_escaped_char(ch: char, quote: char, out: &mut String) {
 
 fn expr_precedence(kind: &ExprKind) -> u8 {
     match kind {
-        ExprKind::IfExpr { .. } => 1,
+        ExprKind::IfExpr { .. } | ExprKind::Lambda { .. } => 1,
         ExprKind::Binary { op, .. } => match op {
             BinaryOp::Or => 2,
             BinaryOp::And => 4,
@@ -2063,7 +2110,6 @@ fn expr_precedence(kind: &ExprKind) -> u8 {
         | ExprKind::Dict(_)
         | ExprKind::ListComp { .. }
         | ExprKind::DictComp { .. }
-        | ExprKind::Lambda { .. }
         | ExprKind::MatchExpr { .. }
         | ExprKind::Block(_)
         | ExprKind::Spawn(_)
