@@ -1647,3 +1647,85 @@ fn single_thread_local_aliasing_infers_rc_and_rc_refcell_and_preserves_explicit_
     assert!(p_exp.contains("let _1 = move(_0);"));
     assert!(p_exp.contains("unwrap<Rc>(_1).v"));
 }
+
+#[test]
+fn non_clone_vec_pushed_then_moved_does_not_wrap_in_rcrefcell() {
+    // Non-Clone handle type (`TaskHandle` derives only `Debug`, not `Clone`).
+    let mut mb = ModuleBuilder::new("non_clone_vec_push_move", FileId(0));
+    let task_id = mb.add_struct(
+        "TaskHandle",
+        true,
+        vec![("id", BirType::I32, true)],
+        vec![DeriveKind::Debug],
+    );
+    let task_ty = BirType::Struct {
+        id: task_id,
+        name: "TaskHandle".into(),
+        type_args: vec![],
+    };
+    let list_task_ty = BirType::list(task_ty.clone());
+
+    // `consume_tasks(tasks)` returns `tasks`, forcing Phase 3 to infer `BorrowMode::Owned`.
+    let join_all_id = mb.next_fn_id();
+    let mut join_all = mb.start_fn("consume_tasks", list_task_ty.clone());
+    let p_tasks = join_all.add_param("tasks", list_task_ty.clone(), BorrowMode::Owned);
+    join_all.stmt_return(Some(expr_local(p_tasks, list_task_ty.clone())));
+    mb.push_fn(join_all.build());
+
+    let mut main = mb.start_fn("main", list_task_ty.clone());
+    let tasks = main.add_local("tasks", list_task_ty.clone(), false);
+    let item = main.add_local("item", task_ty.clone(), false);
+    main.stmt_let(
+        tasks,
+        BirExpr::new(BirExprKind::List(vec![]), list_task_ty.clone(), Span::dummy()),
+    );
+    main.stmt_let(
+        item,
+        BirExpr::new(
+            BirExprKind::StructInit {
+                struct_id: task_id,
+                name: "TaskHandle".into(),
+                type_args: vec![],
+                fields: vec![("id".into(), expr_i32(1))],
+            },
+            task_ty.clone(),
+            Span::dummy(),
+        ),
+    );
+    main.stmt_expr(expr_method(
+        expr_local(tasks, list_task_ty.clone()),
+        "push",
+        vec![expr_local(item, task_ty)],
+        BirType::Unit,
+    ));
+    main.stmt_return(Some(expr_call_fn(
+        join_all_id,
+        "consume_tasks",
+        vec![expr_local(tasks, list_task_ty.clone())],
+        list_task_ty,
+    )));
+    mb.push_fn(main.build());
+
+    let mut module = mb.build();
+    let mut diags = DiagnosticBag::new();
+    analyze(&mut module, &OwnershipConfig { strict: true }, &mut diags);
+
+    assert!(
+        !diags.has_errors(),
+        "unexpected diagnostics: {:?}",
+        diags.diagnostics()
+    );
+    assert_eq!(diags.lint_count(), 0);
+    let tasks_local = module.functions[1].local(tasks).unwrap();
+    assert_eq!(tasks_local.ptr, SmartPtrKind::None);
+    assert!(tasks_local.is_mut);
+    let printed = pretty_print(&module);
+    assert!(
+        !printed.contains("Rc<RefCell>"),
+        "unexpected RcRefCell:\n{printed}"
+    );
+    assert!(
+        printed.contains("move(_0)"),
+        "expected final move on tasks:\n{printed}"
+    );
+}

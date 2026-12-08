@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use bag_bir::{
     BirCallee, BirExpr, BirExprKind, BirFn, BirFormatPart, BirLit, BirModule, BirPlace, BirStmt,
-    BirStmtKind, BirType, EnumId, LocalId, SmartPtrKind, StructId,
+    BirStmtKind, BirType, BorrowMode, EnumId, LocalId, SmartPtrKind, StructId,
 };
 use bag_diag::{Diagnostic, LintKind};
 
@@ -1915,9 +1915,7 @@ pub(crate) fn insert_single_thread_rc(
             let is_shared_graph = st.store_slots.len() >= 2;
             let is_local_aliased = st.init_aggregate && st.direct_aliases.len() >= 2;
             let is_uncloneable_multi =
-                !is_clone_type(&local.ty, module, &func_generics)
-                    && st.owning_uses >= 1
-                    && st.total_uses >= 2;
+                !is_clone_type(&local.ty, module, &func_generics) && st.owning_uses >= 2;
 
             if is_shared_graph || is_local_aliased || is_uncloneable_multi {
                 let aliases = collect_alias_descendants(local.id, &st_stats);
@@ -2269,9 +2267,28 @@ fn scan_expr_single_thread(
                 BirCallee::Value(v) => scan_expr_single_thread(v, false, module, stats),
                 _ => {}
             }
-            let callee_is_builtin = matches!(callee, BirCallee::Builtin(_));
-            for a in args {
-                scan_expr_single_thread(a, !callee_is_builtin, module, stats);
+            match callee {
+                BirCallee::Builtin(_) => {
+                    for a in args {
+                        scan_expr_single_thread(a, false, module, stats);
+                    }
+                }
+                BirCallee::External(path) => {
+                    let modes = crate::stdlib_external_arg_modes(path, args.len());
+                    for (a, mode) in args.iter().zip(modes) {
+                        scan_expr_single_thread(
+                            a,
+                            matches!(mode, BorrowMode::Owned),
+                            module,
+                            stats,
+                        );
+                    }
+                }
+                _ => {
+                    for a in args {
+                        scan_expr_single_thread(a, true, module, stats);
+                    }
+                }
             }
         }
         BirExprKind::MutBorrow(inner) => {
