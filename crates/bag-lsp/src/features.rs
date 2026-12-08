@@ -2,17 +2,24 @@
 //! and formatting.
 
 use bag_ast::{
-    Block, ExprId, ExprKind, FnDecl, ItemId, ItemKind, PatternId, PatternKind, StmtId, StmtKind,
-    TypeId, TypeKind,
+    BinaryOp, Block, ExprId, ExprKind, FStringSegment, FnDecl, ImportKind, ItemId, ItemKind,
+    PatternId, PatternKind, StmtId, StmtKind, TypeId, TypeKind, UnaryOp,
 };
 use bag_bir::{
     format_generics, format_type, BirFn, BirLocal, BirParam, BirType, BorrowMode, SmartPtrKind,
 };
 use bag_fmt::FormatOptions;
-use bag_resolve::{DefId, DefInfo, DefKind};
+use bag_resolve::modules::{
+    collect_local_import_bindings, resolve_expr_import_chain, resolve_type_import_chain,
+};
+use bag_resolve::{DefId, DefInfo, DefKind, ImportTarget};
 use bag_span::Span;
+use bag_std_registry::{
+    canonical_op_rust_path, StdFnSpec, StdMethodSpec, StdOpKind, StdOpSpec, StdRegistry,
+    StdTypeSpec,
+};
 
-use crate::analysis::AnalyzedDocument;
+use crate::analysis::{AnalyzedDocument, ExternalModuleDoc};
 use crate::json::JsonValue;
 use crate::position::{
     full_document_range, offset_to_position, position_to_offset, span_to_range, LspPosition,
@@ -41,12 +48,25 @@ const INLAY_HINT_TYPE: u32 = 1;
 /// Computes a Markdown hover card at `pos`, or `None` if nothing hoverable is under the cursor.
 pub fn hover(doc: &AnalyzedDocument, pos: LspPosition) -> Option<JsonValue> {
     let offset = position_to_offset(&doc.file, pos);
+
+    // 0. Cross-module hover (local `.bag` module items, structs, functions, methods, fields).
+    if let Some((markdown, span)) = find_cross_module_hover(doc, offset) {
+        return Some(make_hover_json(doc, markdown, span));
+    }
+
+    // 0.5. StdRegistry qualified/member hover (`std.fs.read`, `Path.new`, `p.as_str()`, etc.).
+    if let Some((markdown, span)) = find_std_hover(doc, offset) {
+        return Some(make_hover_json(doc, markdown, span));
+    }
+
     let target = find_hover_target(doc, offset)?;
 
     let (markdown, span) = match target {
         HoverTarget::Def { def_id, span } => (format_def_hover(doc, def_id)?, span),
         HoverTarget::Expr { expr_id, span } => {
-            if let Some(&def_id) = doc.resolved.expr_resolutions.get(&expr_id) {
+            if let Some(md) = format_special_expr_hover(doc, expr_id) {
+                (md, span)
+            } else if let Some(&def_id) = doc.resolved.expr_resolutions.get(&expr_id) {
                 (format_def_hover(doc, def_id)?, span)
             } else if let Some(&method_def) = doc.typed.method_resolutions.get(&expr_id) {
                 (format_def_hover(doc, method_def)?, span)
@@ -77,7 +97,11 @@ pub fn hover(doc: &AnalyzedDocument, pos: LspPosition) -> Option<JsonValue> {
                 (format_def_hover(doc, def_id)?, span)
             } else {
                 let text = doc.file.slice(span)?;
-                (format!("```baguette\ntype {text}\n```"), span)
+                if let Some(spec) = StdRegistry::global().find_type(text.trim()) {
+                    (format_std_type_hover(None, spec), span)
+                } else {
+                    (format!("```baguette\ntype {text}\n```"), span)
+                }
             }
         }
         HoverTarget::Pattern { pat_id, span } => {
@@ -90,7 +114,11 @@ pub fn hover(doc: &AnalyzedDocument, pos: LspPosition) -> Option<JsonValue> {
         }
     };
 
-    Some(JsonValue::object([
+    Some(make_hover_json(doc, markdown, span))
+}
+
+fn make_hover_json(doc: &AnalyzedDocument, markdown: String, span: Span) -> JsonValue {
+    JsonValue::object([
         (
             "contents",
             JsonValue::object([
@@ -99,7 +127,7 @@ pub fn hover(doc: &AnalyzedDocument, pos: LspPosition) -> Option<JsonValue> {
             ]),
         ),
         ("range", span_to_range(&doc.file, span).to_json()),
-    ]))
+    ])
 }
 
 enum HoverTarget {
@@ -239,6 +267,12 @@ fn format_def_hover(doc: &AnalyzedDocument, def_id: DefId) -> Option<String> {
             if let Some(bir_fn) = find_bir_fn_for_def(doc, def) {
                 let sig = format_bir_fn_sig(bir_fn);
                 let mut md = format!("```baguette\n{sig}\n```");
+                if bir_fn.is_async {
+                    md.push_str(&format!(
+                        "\n\nReturns: `{}`",
+                        format_async_future_return(&bir_fn.ret_ty, bir_fn.err_ty.as_ref())
+                    ));
+                }
                 let borrow_notes = format_fn_borrow_notes(bir_fn);
                 if !borrow_notes.is_empty() {
                     md.push_str("\n\n");
@@ -247,7 +281,14 @@ fn format_def_hover(doc: &AnalyzedDocument, def_id: DefId) -> Option<String> {
                 Some(md)
             } else if let Some(fn_sig) = doc.typed.fn_sigs.get(&def_id) {
                 let sig = format_typed_fn_sig(fn_sig);
-                Some(format!("```baguette\n{sig}\n```"))
+                let mut md = format!("```baguette\n{sig}\n```");
+                if fn_sig.is_async {
+                    md.push_str(&format!(
+                        "\n\nReturns: `{}`",
+                        format_async_future_return(&fn_sig.ret_ty, fn_sig.err_ty.as_ref())
+                    ));
+                }
+                Some(md)
             } else {
                 Some(format!("```baguette\ndef {}\n```", def.name))
             }
@@ -437,7 +478,14 @@ fn format_def_hover(doc: &AnalyzedDocument, def_id: DefId) -> Option<String> {
                 Some(format!("```baguette\nconst {}\n```", def.name))
             }
         }
-        DefKind::Import => Some(format!("```baguette\nimport {}\n```", def.name)),
+        DefKind::Import => {
+            if let Some(target) = doc.resolved.import_targets.get(&def_id) {
+                if let Some(md) = format_import_target_hover(target) {
+                    return Some(md);
+                }
+            }
+            Some(format!("```baguette\nimport {}\n```", def.name))
+        }
         DefKind::Builtin => Some(format!("```baguette\n(builtin) {}\n```", def.name)),
     }
 }
@@ -907,7 +955,139 @@ fn collect_expr_inlay_hints(
         ExprKind::MatchExpr { scrutinee, arms } => {
             collect_expr_inlay_hints(doc, *scrutinee, bir_fn, filter, hints);
             for arm in arms {
+                if let Some(g) = arm.guard {
+                    collect_expr_inlay_hints(doc, g, bir_fn, filter, hints);
+                }
                 collect_block_inlay_hints(doc, &arm.body, bir_fn, filter, hints);
+            }
+        }
+        ExprKind::Lambda { params, body, .. } => {
+            let fn_param_tys = match doc.typed.expr_types.get(&expr_id) {
+                Some(BirType::FnPtr { params: ptys, .. }) => Some(ptys.as_slice()),
+                _ => None,
+            };
+            for (idx, param) in params.iter().enumerate() {
+                if param.ty.is_some() {
+                    continue;
+                }
+                let pname = doc.arena.resolve(param.name);
+                let param_ty = doc
+                    .resolved
+                    .decl_defs
+                    .get(&param.span)
+                    .and_then(|d| doc.typed.def_types.get(d))
+                    .or_else(|| fn_param_tys.and_then(|ts| ts.get(idx)));
+                if let Some(ty) = param_ty {
+                    let name_span = find_ident_span(doc.file.source(), param.span, pname);
+                    push_hint(
+                        doc,
+                        name_span.end,
+                        format!(": {}", format_type(ty)),
+                        false,
+                        false,
+                        filter,
+                        hints,
+                    );
+                }
+            }
+            collect_expr_inlay_hints(doc, *body, bir_fn, filter, hints);
+        }
+        ExprKind::Call { callee, args, .. } => {
+            collect_expr_inlay_hints(doc, *callee, bir_fn, filter, hints);
+            for arg in args {
+                collect_expr_inlay_hints(doc, arg.value, bir_fn, filter, hints);
+            }
+        }
+        ExprKind::Binary { lhs, rhs, .. } => {
+            collect_expr_inlay_hints(doc, *lhs, bir_fn, filter, hints);
+            collect_expr_inlay_hints(doc, *rhs, bir_fn, filter, hints);
+        }
+        ExprKind::Unary { operand, .. }
+        | ExprKind::TryPropagate(operand)
+        | ExprKind::Await { expr: operand }
+        | ExprKind::Cast { expr: operand, .. }
+        | ExprKind::Field {
+            object: operand, ..
+        } => {
+            collect_expr_inlay_hints(doc, *operand, bir_fn, filter, hints);
+        }
+        ExprKind::Index { object, index } => {
+            collect_expr_inlay_hints(doc, *object, bir_fn, filter, hints);
+            collect_expr_inlay_hints(doc, *index, bir_fn, filter, hints);
+        }
+        ExprKind::Slice {
+            object,
+            start,
+            end,
+            step,
+        } => {
+            collect_expr_inlay_hints(doc, *object, bir_fn, filter, hints);
+            if let Some(s) = start {
+                collect_expr_inlay_hints(doc, *s, bir_fn, filter, hints);
+            }
+            if let Some(e) = end {
+                collect_expr_inlay_hints(doc, *e, bir_fn, filter, hints);
+            }
+            if let Some(st) = step {
+                collect_expr_inlay_hints(doc, *st, bir_fn, filter, hints);
+            }
+        }
+        ExprKind::Range { start, end, .. } => {
+            if let Some(s) = start {
+                collect_expr_inlay_hints(doc, *s, bir_fn, filter, hints);
+            }
+            if let Some(e) = end {
+                collect_expr_inlay_hints(doc, *e, bir_fn, filter, hints);
+            }
+        }
+        ExprKind::Tuple(elems) | ExprKind::List(elems) => {
+            for &e in elems {
+                collect_expr_inlay_hints(doc, e, bir_fn, filter, hints);
+            }
+        }
+        ExprKind::Dict(entries) => {
+            for &(k, v) in entries {
+                collect_expr_inlay_hints(doc, k, bir_fn, filter, hints);
+                collect_expr_inlay_hints(doc, v, bir_fn, filter, hints);
+            }
+        }
+        ExprKind::FString(segs) => {
+            for seg in segs {
+                if let FStringSegment::Expr { expr, .. } = seg {
+                    collect_expr_inlay_hints(doc, *expr, bir_fn, filter, hints);
+                }
+            }
+        }
+        ExprKind::IfExpr {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            collect_expr_inlay_hints(doc, *cond, bir_fn, filter, hints);
+            collect_expr_inlay_hints(doc, *then_expr, bir_fn, filter, hints);
+            collect_expr_inlay_hints(doc, *else_expr, bir_fn, filter, hints);
+        }
+        ExprKind::ListComp { element, clauses } => {
+            collect_expr_inlay_hints(doc, *element, bir_fn, filter, hints);
+            for c in clauses {
+                collect_expr_inlay_hints(doc, c.iter, bir_fn, filter, hints);
+                if let Some(cond) = c.cond {
+                    collect_expr_inlay_hints(doc, cond, bir_fn, filter, hints);
+                }
+            }
+        }
+        ExprKind::DictComp {
+            key,
+            value,
+            clauses,
+        } => {
+            collect_expr_inlay_hints(doc, *key, bir_fn, filter, hints);
+            collect_expr_inlay_hints(doc, *value, bir_fn, filter, hints);
+            for c in clauses {
+                collect_expr_inlay_hints(doc, c.iter, bir_fn, filter, hints);
+                if let Some(cond) = c.cond {
+                    collect_expr_inlay_hints(doc, cond, bir_fn, filter, hints);
+                }
             }
         }
         _ => {}
@@ -977,6 +1157,15 @@ fn format_local_inlay_label(
 /// Resolves the definition [`Location`] for the reference under `pos`.
 pub fn goto_definition(doc: &AnalyzedDocument, pos: LspPosition) -> Option<JsonValue> {
     let offset = position_to_offset(&doc.file, pos);
+
+    // 0. Cross-module go-to-definition for imported local `.bag` modules & items.
+    if let Some((target_uri, target_range)) = find_cross_module_definition(doc, offset) {
+        return Some(JsonValue::object([
+            ("uri", JsonValue::from(target_uri)),
+            ("range", target_range.to_json()),
+        ]));
+    }
+
     let def_id = find_definition_target(doc, offset)?;
     let def = doc.resolved.def(def_id);
     if def.span.is_dummy() || def.kind == DefKind::Builtin {
@@ -1200,7 +1389,17 @@ fn item_to_document_symbol(doc: &AnalyzedDocument, item_id: ItemId) -> Option<Js
 fn fn_to_document_symbol(doc: &AnalyzedDocument, f: &FnDecl, kind: u32) -> JsonValue {
     let name = doc.arena.resolve(f.name).to_owned();
     let sel = find_ident_span(doc.file.source(), f.span, &name);
-    let detail = find_bir_fn_by_span(doc, f.span).map(format_bir_fn_sig);
+    let detail = find_bir_fn_by_span(doc, f.span)
+        .map(format_bir_fn_sig)
+        .or_else(|| {
+            doc.resolved
+                .defs
+                .iter()
+                .find(|d| d.span == f.span && matches!(d.kind, DefKind::Fn | DefKind::Method))
+                .and_then(|d| doc.typed.fn_sigs.get(&d.id))
+                .map(format_typed_fn_sig)
+        })
+        .or_else(|| f.is_async.then(|| format!("async def {name}")));
     make_document_symbol(doc, &name, detail.as_deref(), kind, f.span, sel, Vec::new())
 }
 
@@ -1580,4 +1779,743 @@ fn find_fn_params_rparen_end(source: &str, decl: &FnDecl) -> Option<u32> {
         }
     }
     None
+}
+
+// ============================================================================
+// Async/Await, StdRegistry, Operator Overload & Cross-Module Helpers (M7)
+// ============================================================================
+
+fn format_async_future_return(ret_ty: &BirType, err_ty: Option<&BirType>) -> String {
+    let output = match err_ty {
+        Some(err) => format!("Result[{}, {}]", format_type(ret_ty), format_type(err)),
+        None => format_type(ret_ty),
+    };
+    format!("Future[{output}]")
+}
+
+fn format_special_expr_hover(doc: &AnalyzedDocument, expr_id: ExprId) -> Option<String> {
+    let expr = doc.arena.expr(expr_id);
+    match &expr.kind {
+        ExprKind::Await { expr: inner } => {
+            let unwrapped = doc.typed.expr_types.get(&expr_id)?;
+            let mut md = format!("```baguette\n(await) {}\n```", format_type(unwrapped));
+            if let Some(fut_ty) = doc.typed.expr_types.get(inner) {
+                md.push_str(&format!("\n\nAwaits: `{}`", format_type(fut_ty)));
+            }
+            Some(md)
+        }
+        ExprKind::Binary { op, lhs, rhs } => {
+            let std_op = match op {
+                BinaryOp::Add => StdOpKind::Add,
+                BinaryOp::Sub => StdOpKind::Sub,
+                BinaryOp::Mul => StdOpKind::Mul,
+                BinaryOp::Div => StdOpKind::Div,
+                _ => return None,
+            };
+            let lhs_ty = doc.typed.expr_types.get(lhs)?;
+            let rhs_ty = doc.typed.expr_types.get(rhs)?;
+            let op_spec = StdRegistry::global().find_binary_op(std_op, lhs_ty, rhs_ty)?;
+            let op_sym = match std_op {
+                StdOpKind::Add => "+",
+                StdOpKind::Sub => "-",
+                StdOpKind::Mul => "*",
+                StdOpKind::Div => "/",
+                _ => unreachable!(),
+            };
+            Some(format_std_op_hover(
+                op_sym,
+                &[lhs_ty, rhs_ty],
+                op_spec,
+                doc.typed.expr_types.get(&expr_id),
+            ))
+        }
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => {
+            let op_ty = doc.typed.expr_types.get(operand)?;
+            let op_spec = StdRegistry::global().find_unary_op(StdOpKind::Neg, op_ty)?;
+            Some(format_std_op_hover(
+                "-",
+                &[op_ty],
+                op_spec,
+                doc.typed.expr_types.get(&expr_id),
+            ))
+        }
+        ExprKind::Index { object, index } => {
+            let base_ty = doc.typed.expr_types.get(object)?;
+            let idx_ty = doc.typed.expr_types.get(index)?;
+            let op_spec = StdRegistry::global().find_index_op(base_ty, idx_ty)?;
+            Some(format_std_op_hover(
+                "[]",
+                &[base_ty, idx_ty],
+                op_spec,
+                doc.typed.expr_types.get(&expr_id),
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn format_std_op_hover(
+    op_sym: &str,
+    operand_tys: &[&BirType],
+    op_spec: &StdOpSpec,
+    resolved_ret: Option<&BirType>,
+) -> String {
+    let args: Vec<String> = operand_tys.iter().map(|t| format_type(t)).collect();
+    let ret = resolved_ret.unwrap_or(&op_spec.ret_ty);
+    let rust_path = canonical_op_rust_path(op_spec.rust_fn);
+    format!(
+        "```baguette\n(operator `{op_sym}`) ({}) -> {}\n```\n\nStdRegistry op: `{rust_path}`",
+        args.join(", "),
+        format_type(ret)
+    )
+}
+
+fn format_import_target_hover(target: &ImportTarget) -> Option<String> {
+    let reg = StdRegistry::global();
+    match target {
+        ImportTarget::StdRoot => Some("```baguette\nmodule std\n```".to_owned()),
+        ImportTarget::StdModule { module } => {
+            if reg.get_module(module).is_some() {
+                Some(format!("```baguette\nmodule std.{module}\n```"))
+            } else {
+                None
+            }
+        }
+        ImportTarget::StdItem { module, item } => {
+            if let Some(f) = reg.find_fn(module, item) {
+                return Some(format_std_fn_hover(module, f));
+            }
+            if let Some(t) = reg.find_type_in_module(module, item).or_else(|| reg.find_type(item)) {
+                return Some(format_std_type_hover(Some(module), t));
+            }
+            if let Some(c) = reg.find_const(module, item) {
+                return Some(format!(
+                    "```baguette\nconst std.{module}.{}: {}\n```",
+                    c.name,
+                    format_type(&c.ty)
+                ));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn format_std_fn_hover(module: &str, f: &StdFnSpec) -> String {
+    let mut out = format!("def std.{module}.{}", f.name);
+    if !f.type_params.is_empty() {
+        out.push('[');
+        out.push_str(&f.type_params.join(", "));
+        out.push(']');
+    }
+    out.push('(');
+    for (i, p) in f.params.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&p.name);
+        out.push_str(": ");
+        out.push_str(&format_param_type(&p.ty, p.mode));
+    }
+    out.push_str(") -> ");
+    out.push_str(&format_type(&f.ret_ty));
+    if let Some(err) = &f.err_ty {
+        out.push_str(" raises ");
+        out.push_str(&format_type(err));
+    }
+    format!("```baguette\n{out}\n```")
+}
+
+fn format_std_method_hover(type_name: &str, m: &StdMethodSpec, is_static: bool) -> String {
+    let mut out = format!("def {type_name}.{}", m.name);
+    if !m.type_params.is_empty() {
+        out.push('[');
+        out.push_str(&m.type_params.join(", "));
+        out.push(']');
+    }
+    out.push('(');
+    let mut first = true;
+    if !is_static {
+        match m.receiver_mode {
+            BorrowMode::Owned => out.push_str("self"),
+            BorrowMode::SharedRef => out.push_str("&self"),
+            BorrowMode::MutRef => out.push_str("&mut self"),
+        }
+        first = false;
+    }
+    for p in &m.params {
+        if !first {
+            out.push_str(", ");
+        }
+        first = false;
+        out.push_str(&p.name);
+        out.push_str(": ");
+        out.push_str(&format_param_type(&p.ty, p.mode));
+    }
+    out.push_str(") -> ");
+    out.push_str(&format_type(&m.ret_ty));
+    if let Some(err) = &m.err_ty {
+        out.push_str(" raises ");
+        out.push_str(&format_type(err));
+    }
+    format!("```baguette\n{out}\n```")
+}
+
+fn format_std_type_hover(module: Option<&str>, t: &StdTypeSpec) -> String {
+    let qualified = match module {
+        Some(m) => format!("std.{m}.{}", t.name),
+        None => t.name.clone(),
+    };
+    let gens = if t.type_params.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", t.type_params.join(", "))
+    };
+    let mut md = format!("```baguette\nstruct {qualified}{gens}\n```");
+    if let Some(out) = &t.future_output {
+        md.push_str(&format!("\n\nAwaitable output: `{}`", format_type(out)));
+    }
+    if !t.ops.is_empty() {
+        let mut ops: Vec<&str> = t
+            .ops
+            .iter()
+            .map(|o| match o.op {
+                StdOpKind::Add => "+",
+                StdOpKind::Sub => "-",
+                StdOpKind::Mul => "*",
+                StdOpKind::Div => "/",
+                StdOpKind::Neg => "unary -",
+                StdOpKind::Index => "[]",
+            })
+            .collect();
+        ops.dedup();
+        md.push_str(&format!("\n\nOperators: `{}`", ops.join("`, `")));
+    }
+    md
+}
+
+/// Resolves hover on `std.*` qualified chains (`std.fs.read`, `fs.read`, `Path.new`,
+/// `Set[int].new`) and instance methods/fields on `StdRegistry` types (`p.as_str()`, `e.message`).
+fn find_std_hover(doc: &AnalyzedDocument, offset: u32) -> Option<(String, Span)> {
+    let reg = StdRegistry::global();
+    let mut best: Option<(bool, u32, (String, Span))> = None;
+
+    for idx in 0..doc.arena.expr_count() {
+        let expr_id = ExprId(idx as u32);
+        let expr = doc.arena.expr(expr_id);
+        let ExprKind::Field { object, field } = &expr.kind else {
+            continue;
+        };
+        let obj_end = doc.arena.expr(*object).span.end;
+        if obj_end > expr.span.end {
+            continue;
+        }
+        let member_span = Span::new(expr.span.file, obj_end, expr.span.end);
+        let member_name = doc.arena.resolve(*field);
+        let ident_span = find_ident_span(doc.file.source(), member_span, member_name);
+        let Some(strict) = span_match(ident_span, offset) else {
+            continue;
+        };
+
+        // 1. Check dotted chain rooted at a `std` import (`std.fs.read`, `fs.read`, `Path.new`).
+        if let Some((target, segs)) = resolve_std_expr_chain(doc, expr_id) {
+            if let Some(md) = format_std_chain_hover(reg, &target, &segs) {
+                consider_candidate(&mut best, strict, ident_span.len(), (md, ident_span));
+                continue;
+            }
+        }
+
+        // 2. Check static method on a bare stdlib type name (`Path.new`, `Duration.from_millis`, `IoError.new`).
+        if let ExprKind::Ident(sym) = &doc.arena.expr(*object).kind {
+            let type_name = doc.arena.resolve(*sym);
+            if let Some(mspec) = reg.find_static_method(type_name, member_name) {
+                let md = format_std_method_hover(type_name, mspec, true);
+                consider_candidate(&mut best, strict, ident_span.len(), (md, ident_span));
+                continue;
+            }
+        }
+
+        // 3. Check instance method or field on a `StdRegistry` type (or builtin extension type).
+        if let Some(obj_ty) = doc.typed.expr_types.get(object) {
+            if let Some(type_name) = std_type_name_for_bir(peel_bir_type(obj_ty)) {
+                if let Some(mspec) = reg.find_method(type_name, member_name) {
+                    let md = format_std_method_hover(type_name, mspec, false);
+                    consider_candidate(&mut best, strict, ident_span.len(), (md, ident_span));
+                } else if let Some(fspec) = reg.find_field(type_name, member_name) {
+                    let md = format!(
+                        "```baguette\n(field) {type_name}.{}: {}\n```",
+                        fspec.name,
+                        format_type(&fspec.ty)
+                    );
+                    consider_candidate(&mut best, strict, ident_span.len(), (md, ident_span));
+                }
+            }
+        }
+    }
+
+    best.map(|(_, _, val)| val)
+}
+
+fn std_type_name_for_bir(ty: &BirType) -> Option<&str> {
+    match ty {
+        BirType::Named { name, .. } => Some(name.as_str()),
+        BirType::Str => Some("str"),
+        BirType::List(_) => Some("List"),
+        BirType::Dict { .. } => Some("Dict"),
+        BirType::Option(_) => Some("Option"),
+        _ => None,
+    }
+}
+
+fn resolve_std_expr_chain(
+    doc: &AnalyzedDocument,
+    expr_id: ExprId,
+) -> Option<(ImportTarget, Vec<String>)> {
+    let mut trailing = Vec::new();
+    let mut cur = expr_id;
+    loop {
+        match &doc.arena.expr(cur).kind {
+            ExprKind::Field { object, field } => {
+                trailing.push(doc.arena.resolve(*field).to_owned());
+                cur = *object;
+            }
+            ExprKind::Ident(_) => {
+                let &def_id = doc.resolved.expr_resolutions.get(&cur)?;
+                let target = doc.resolved.import_targets.get(&def_id)?.clone();
+                if matches!(
+                    target,
+                    ImportTarget::StdRoot
+                        | ImportTarget::StdModule { .. }
+                        | ImportTarget::StdItem { .. }
+                ) {
+                    trailing.reverse();
+                    return Some((target, trailing));
+                }
+                return None;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn format_std_chain_hover(
+    reg: &StdRegistry,
+    target: &ImportTarget,
+    segs: &[String],
+) -> Option<String> {
+    match (target, segs) {
+        (ImportTarget::StdRoot, [module]) => {
+            reg.get_module(module)?;
+            Some(format!("```baguette\nmodule std.{module}\n```"))
+        }
+        (ImportTarget::StdRoot, [module, item]) => format_std_module_member(reg, module, item),
+        (ImportTarget::StdRoot, [module, ty_name, method]) => {
+            let tspec = reg.find_type_in_module(module, ty_name)?;
+            let mspec = tspec.static_methods.iter().find(|m| m.name == *method)?;
+            Some(format_std_method_hover(ty_name, mspec, true))
+        }
+        (ImportTarget::StdModule { module }, [item]) => format_std_module_member(reg, module, item),
+        (ImportTarget::StdModule { module }, [ty_name, method]) => {
+            let tspec = reg.find_type_in_module(module, ty_name)?;
+            let mspec = tspec.static_methods.iter().find(|m| m.name == *method)?;
+            Some(format_std_method_hover(ty_name, mspec, true))
+        }
+        (ImportTarget::StdItem { item, .. }, [method]) => {
+            let mspec = reg.find_static_method(item, method)?;
+            Some(format_std_method_hover(item, mspec, true))
+        }
+        _ => None,
+    }
+}
+
+fn format_std_module_member(reg: &StdRegistry, module: &str, item: &str) -> Option<String> {
+    if let Some(f) = reg.find_fn(module, item) {
+        return Some(format_std_fn_hover(module, f));
+    }
+    if let Some(t) = reg.find_type_in_module(module, item) {
+        return Some(format_std_type_hover(Some(module), t));
+    }
+    if let Some(c) = reg.find_const(module, item) {
+        return Some(format!(
+            "```baguette\nconst std.{module}.{}: {}\n```",
+            c.name,
+            format_type(&c.ty)
+        ));
+    }
+    None
+}
+
+// ============================================================================
+// Cross-Module Go-to-Definition & Hover (M7)
+// ============================================================================
+
+struct ExternalTarget<'a> {
+    ext_doc: &'a ExternalModuleDoc,
+    def: Option<&'a DefInfo>,
+    source_span: Span,
+}
+
+fn find_cross_module_definition(doc: &AnalyzedDocument, offset: u32) -> Option<(String, LspRange)> {
+    let target = resolve_cross_module_target_at(doc, offset)?;
+    let range = match target.def {
+        Some(def) if !def.span.is_dummy() => span_to_range(&target.ext_doc.file, def.span),
+        _ => LspRange::ZERO,
+    };
+    Some((target.ext_doc.uri.clone(), range))
+}
+
+fn find_cross_module_hover(doc: &AnalyzedDocument, offset: u32) -> Option<(String, Span)> {
+    let target = resolve_cross_module_target_at(doc, offset)?;
+    let def = target.def?;
+    let md = format_external_def_hover(target.ext_doc, def)?;
+    Some((md, target.source_span))
+}
+
+fn resolve_cross_module_target_at<'a>(
+    doc: &'a AnalyzedDocument,
+    offset: u32,
+) -> Option<ExternalTarget<'a>> {
+    if doc.external_modules.is_empty() {
+        return None;
+    }
+
+    let bindings = collect_local_import_bindings(&doc.arena, &doc.module, &doc.resolved);
+
+    // 1. Check `import` / `from ... import ...` declarations themselves.
+    for &item_id in &doc.module.items {
+        let ItemKind::Import(decl) = &doc.arena.item(item_id).kind else {
+            continue;
+        };
+        if span_match(decl.span, offset).is_none() {
+            continue;
+        }
+        match &decl.kind {
+            ImportKind::From { path, items, .. } => {
+                let mod_path: Vec<String> = path
+                    .iter()
+                    .map(|&s| doc.arena.resolve(s).to_owned())
+                    .collect();
+                let Some(ext_doc) = doc.external_modules.get(&mod_path) else {
+                    continue;
+                };
+                for imp in items {
+                    if span_match(imp.span, offset).is_some() {
+                        let name = doc.arena.resolve(imp.name);
+                        let def = find_external_top_level_def(ext_doc, name);
+                        return Some(ExternalTarget {
+                            ext_doc,
+                            def,
+                            source_span: imp.span,
+                        });
+                    }
+                }
+                return Some(ExternalTarget {
+                    ext_doc,
+                    def: None,
+                    source_span: decl.span,
+                });
+            }
+            ImportKind::Module { path, .. } => {
+                let mod_path: Vec<String> = path
+                    .iter()
+                    .map(|&s| doc.arena.resolve(s).to_owned())
+                    .collect();
+                if let Some(ext_doc) = doc.external_modules.get(&mod_path) {
+                    return Some(ExternalTarget {
+                        ext_doc,
+                        def: None,
+                        source_span: decl.span,
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. Check expressions rooted at local imports (`utils.greet`, `u.greet`, `models.user.User`, `helper`).
+    if !bindings.is_empty() {
+        let mut best_expr: Option<(bool, u32, ExternalTarget<'a>)> = None;
+        for idx in 0..doc.arena.expr_count() {
+            let expr_id = ExprId(idx as u32);
+            let expr = doc.arena.expr(expr_id);
+            let hit_span = match &expr.kind {
+                ExprKind::Field { object, field } => {
+                    let obj_end = doc.arena.expr(*object).span.end;
+                    if obj_end > expr.span.end {
+                        continue;
+                    }
+                    let member_span = Span::new(expr.span.file, obj_end, expr.span.end);
+                    let fname = doc.arena.resolve(*field);
+                    find_ident_span(doc.file.source(), member_span, fname)
+                }
+                ExprKind::Ident(_) => expr.span,
+                _ => continue,
+            };
+            let Some(strict) = span_match(hit_span, offset) else {
+                continue;
+            };
+            let Some((_, full_path)) =
+                resolve_expr_import_chain(&doc.arena, &doc.resolved, &bindings, expr_id)
+            else {
+                continue;
+            };
+            if let Some((mod_path, rest)) =
+                split_external_module_prefix(&doc.external_modules, &full_path)
+            {
+                let ext_doc = &doc.external_modules[mod_path];
+                let def = resolve_external_member_def(ext_doc, rest);
+                consider_candidate(
+                    &mut best_expr,
+                    strict,
+                    hit_span.len(),
+                    ExternalTarget {
+                        ext_doc,
+                        def,
+                        source_span: hit_span,
+                    },
+                );
+            }
+        }
+        if let Some((_, _, target)) = best_expr {
+            return Some(target);
+        }
+
+        // 3. Check type annotations rooted at local imports (`u: utils.User`, `u: models.user.User`, `u: User`).
+        let mut best_ty: Option<(bool, u32, ExternalTarget<'a>)> = None;
+        for idx in 0..doc.arena.type_count() {
+            let ty_id = TypeId(idx as u32);
+            let ty = doc.arena.ty(ty_id);
+            let Some(strict) = span_match(ty.span, offset) else {
+                continue;
+            };
+            let Some((_, full_path)) =
+                resolve_type_import_chain(&doc.arena, &doc.resolved, &bindings, ty_id)
+            else {
+                continue;
+            };
+            if let Some((mod_path, rest)) =
+                split_external_module_prefix(&doc.external_modules, &full_path)
+            {
+                let ext_doc = &doc.external_modules[mod_path];
+                let def = resolve_external_member_def(ext_doc, rest);
+                consider_candidate(
+                    &mut best_ty,
+                    strict,
+                    ty.span.len(),
+                    ExternalTarget {
+                        ext_doc,
+                        def,
+                        source_span: ty.span,
+                    },
+                );
+            }
+        }
+        if let Some((_, _, target)) = best_ty {
+            return Some(target);
+        }
+    }
+
+    // 4. Check method calls or field accesses on instances of external structs/enums (`crate::mod::Type`).
+    for idx in 0..doc.arena.expr_count() {
+        let expr_id = ExprId(idx as u32);
+        let expr = doc.arena.expr(expr_id);
+        let ExprKind::Field { object, field } = &expr.kind else {
+            continue;
+        };
+        let obj_end = doc.arena.expr(*object).span.end;
+        if obj_end > expr.span.end {
+            continue;
+        }
+        let member_span = Span::new(expr.span.file, obj_end, expr.span.end);
+        let member_name = doc.arena.resolve(*field);
+        let ident_span = find_ident_span(doc.file.source(), member_span, member_name);
+        if span_match(ident_span, offset).is_none() {
+            continue;
+        }
+        let Some(obj_ty) = doc.typed.expr_types.get(object) else {
+            continue;
+        };
+        let canon = match peel_bir_type(obj_ty) {
+            BirType::Struct { name, .. } | BirType::Enum { name, .. } => name.as_str(),
+            _ => continue,
+        };
+        if let Some((mod_path, type_name)) = parse_canonical_external_type_name(canon) {
+            if let Some(ext_doc) = doc.external_modules.get(&mod_path) {
+                if let Some(def) = find_external_type_member_def(ext_doc, &type_name, member_name) {
+                    return Some(ExternalTarget {
+                        ext_doc,
+                        def: Some(def),
+                        source_span: ident_span,
+                    });
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn split_external_module_prefix<'a>(
+    externals: &std::collections::HashMap<Vec<String>, ExternalModuleDoc>,
+    full_path: &'a [String],
+) -> Option<(&'a [String], &'a [String])> {
+    for split in (1..=full_path.len()).rev() {
+        let prefix = &full_path[..split];
+        if externals.contains_key(prefix) {
+            return Some((prefix, &full_path[split..]));
+        }
+    }
+    None
+}
+
+fn parse_canonical_external_type_name(canon: &str) -> Option<(Vec<String>, String)> {
+    let rest = canon.strip_prefix("crate::")?;
+    let mut parts: Vec<String> = rest.split("::").map(str::to_owned).collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let type_name = parts.pop()?;
+    Some((parts, type_name))
+}
+
+fn resolve_external_member_def<'a>(
+    ext_doc: &'a ExternalModuleDoc,
+    rest: &[String],
+) -> Option<&'a DefInfo> {
+    match rest {
+        [item_name] => find_external_top_level_def(ext_doc, item_name),
+        [type_name, member_name] => find_external_type_member_def(ext_doc, type_name, member_name),
+        _ => None,
+    }
+}
+
+fn find_external_top_level_def<'a>(
+    ext_doc: &'a ExternalModuleDoc,
+    name: &str,
+) -> Option<&'a DefInfo> {
+    ext_doc.resolved.defs.iter().find(|d| {
+        d.name == name
+            && d.parent.is_none()
+            && matches!(
+                d.kind,
+                DefKind::Fn
+                    | DefKind::Struct
+                    | DefKind::Enum
+                    | DefKind::Const
+                    | DefKind::TypeAlias
+                    | DefKind::Protocol
+            )
+    })
+}
+
+fn find_external_type_member_def<'a>(
+    ext_doc: &'a ExternalModuleDoc,
+    type_name: &str,
+    member_name: &str,
+) -> Option<&'a DefInfo> {
+    let parent_def = find_external_top_level_def(ext_doc, type_name)?;
+    ext_doc.resolved.defs.iter().find(|d| {
+        d.name == member_name
+            && d.parent == Some(parent_def.id)
+            && matches!(d.kind, DefKind::Method | DefKind::Field | DefKind::Variant)
+    })
+}
+
+fn format_external_def_hover(ext_doc: &ExternalModuleDoc, def: &DefInfo) -> Option<String> {
+    match def.kind {
+        DefKind::Fn | DefKind::Method => {
+            if let Some(sig) = ext_doc.typed.fn_sigs.get(&def.id) {
+                let mut md = format!("```baguette\n{}\n```", format_typed_fn_sig(sig));
+                if sig.is_async {
+                    md.push_str(&format!(
+                        "\n\nReturns: `{}`",
+                        format_async_future_return(&sig.ret_ty, sig.err_ty.as_ref())
+                    ));
+                }
+                Some(md)
+            } else {
+                Some(format!("```baguette\ndef {}\n```", def.name))
+            }
+        }
+        DefKind::Struct => {
+            if let Some(s) = ext_doc.typed.structs.get(&def.id) {
+                let vis = if s.is_pub { "pub " } else { "" };
+                let gens = if s.generics.is_empty() {
+                    String::new()
+                } else {
+                    format!("[{}]", format_generics(&s.generics))
+                };
+                Some(format!("```baguette\n{vis}struct {}{gens}\n```", s.name))
+            } else {
+                Some(format!("```baguette\nstruct {}\n```", def.name))
+            }
+        }
+        DefKind::Enum => {
+            if let Some(e) = ext_doc.typed.enums.get(&def.id) {
+                let vis = if e.is_pub { "pub " } else { "" };
+                let gens = if e.generics.is_empty() {
+                    String::new()
+                } else {
+                    format!("[{}]", format_generics(&e.generics))
+                };
+                Some(format!("```baguette\n{vis}enum {}{gens}\n```", e.name))
+            } else {
+                Some(format!("```baguette\nenum {}\n```", def.name))
+            }
+        }
+        DefKind::Field => {
+            let parent_name = def
+                .parent
+                .map(|p| ext_doc.resolved.def(p).name.as_str())
+                .unwrap_or("");
+            if let Some(ty) = ext_doc.typed.def_types.get(&def.id) {
+                Some(format!(
+                    "```baguette\n(field) {parent_name}.{}: {}\n```",
+                    def.name,
+                    format_type(ty)
+                ))
+            } else {
+                Some(format!(
+                    "```baguette\n(field) {parent_name}.{}\n```",
+                    def.name
+                ))
+            }
+        }
+        DefKind::Variant => {
+            let parent_name = def
+                .parent
+                .map(|p| ext_doc.resolved.def(p).name.as_str())
+                .unwrap_or("");
+            Some(format!(
+                "```baguette\n(variant) {parent_name}::{}\n```",
+                def.name
+            ))
+        }
+        DefKind::Const => {
+            if let Some(ty) = ext_doc.typed.def_types.get(&def.id) {
+                Some(format!(
+                    "```baguette\nconst {}: {}\n```",
+                    def.name,
+                    format_type(ty)
+                ))
+            } else {
+                Some(format!("```baguette\nconst {}\n```", def.name))
+            }
+        }
+        DefKind::TypeAlias => {
+            if let Some(ty) = ext_doc.typed.def_types.get(&def.id) {
+                Some(format!(
+                    "```baguette\ntype {} = {}\n```",
+                    def.name,
+                    format_type(ty)
+                ))
+            } else {
+                Some(format!("```baguette\ntype {}\n```", def.name))
+            }
+        }
+        DefKind::Protocol => Some(format!("```baguette\nprotocol {}\n```", def.name)),
+        _ => None,
+    }
 }

@@ -4,6 +4,8 @@ mod formatter;
 mod trivia;
 mod writer;
 
+use std::borrow::Cow;
+
 use bag_diag::DiagnosticBag;
 use bag_span::FileId;
 use bag_token::BlockStyle;
@@ -51,7 +53,16 @@ pub fn format_source(source: &str, filename: &str, opts: &FormatOptions) -> Form
     let file = FileId(0);
     let mut diags = DiagnosticBag::new();
 
-    let lex_out = bag_lexer::lex(file, source, &mut diags);
+    // Normalize Windows CRLF (`\r\n`) and lone CR (`\r`) to LF (`\n`) before lexing/parsing
+    // so token spans and comment trivia byte offsets are always consistent without spurious diffs.
+    let normalized: Cow<'_, str> = if source.contains('\r') {
+        Cow::Owned(source.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(source)
+    };
+    let src = normalized.as_ref();
+
+    let lex_out = bag_lexer::lex(file, src, &mut diags);
     let detected_style = lex_out.style;
     let output_style = opts.style.unwrap_or(detected_style);
 
@@ -65,7 +76,7 @@ pub fn format_source(source: &str, filename: &str, opts: &FormatOptions) -> Form
         };
     }
 
-    let parse_out = bag_parser::parse(file, source, &lex_out.tokens, &mut diags);
+    let parse_out = bag_parser::parse(file, src, &lex_out.tokens, &mut diags);
     if diags.has_errors() {
         return FormatOutput {
             formatted: source.to_string(),
@@ -76,9 +87,9 @@ pub fn format_source(source: &str, filename: &str, opts: &FormatOptions) -> Form
         };
     }
 
-    let trivia = Trivia::extract(source, &lex_out.tokens);
+    let trivia = Trivia::extract(src, &lex_out.tokens);
     let formatter = Formatter::new(
-        source,
+        src,
         &lex_out.tokens,
         &parse_out.arena,
         &trivia,
@@ -89,7 +100,7 @@ pub fn format_source(source: &str, filename: &str, opts: &FormatOptions) -> Form
         opts.emit_style_pragma,
     );
     let formatted = formatter.format_module(&parse_out.module);
-    let changed = formatted != source;
+    let changed = formatted != src;
 
     FormatOutput {
         formatted,
@@ -254,7 +265,10 @@ mod tests {
                 _ => panic!("import kind mismatch"),
             },
             (ItemKind::InlineRust { code: ca }, ItemKind::InlineRust { code: cb }) => {
-                assert_eq!(a.resolve(*ca), b.resolve(*cb));
+                assert_eq!(
+                    a.resolve(*ca).replace("\r\n", "\n"),
+                    b.resolve(*cb).replace("\r\n", "\n")
+                );
             }
             (ka, kb) => panic!("item kind mismatch: {ka:?} vs {kb:?}"),
         }
@@ -475,7 +489,10 @@ mod tests {
                 assert_block_eq(a, ba, b, bb);
             }
             (StmtKind::InlineRust { code: ca }, StmtKind::InlineRust { code: cb }) => {
-                assert_eq!(a.resolve(*ca), b.resolve(*cb));
+                assert_eq!(
+                    a.resolve(*ca).replace("\r\n", "\n"),
+                    b.resolve(*cb).replace("\r\n", "\n")
+                );
             }
             (StmtKind::Item(ia), StmtKind::Item(ib)) => assert_item_eq(a, *ia, b, *ib),
             (ka, kb) => panic!("stmt mismatch: {ka:?} vs {kb:?}"),
@@ -857,7 +874,10 @@ mod tests {
                 assert_expr_eq(a, *ba, b, *bb);
             }
             (ExprKind::InlineRust(ca), ExprKind::InlineRust(cb)) => {
-                assert_eq!(a.resolve(*ca), b.resolve(*cb));
+                assert_eq!(
+                    a.resolve(*ca).replace("\r\n", "\n"),
+                    b.resolve(*cb).replace("\r\n", "\n")
+                );
             }
             (ka, kb) => panic!("expr mismatch: {ka:?} vs {kb:?}"),
         }
@@ -1311,5 +1331,153 @@ def main(): # header comment
             }
         }
         assert!(tested >= 50, "expected >= 50 valid spec files, got {tested}");
+    }
+
+    #[test]
+    fn formats_m6_m7_async_await_closures_generics_and_imports_roundtrip() {
+        let src = "\
+import std.async
+import rust.serde_json as sj
+from std.collections import Set
+from std.iter import map, fold
+
+struct Worker:
+    id: int
+
+    pub async def fetch(self, n: int) -> int raises IoError:
+        v = await compute(self.id + n)
+        return v
+
+enum Job:
+    Ping
+    Run(n: int)
+
+    async def exec(self) -> int:
+        return await compute(1)
+
+impl Worker:
+    async def run_all(self) -> int:
+        a = await self.fetch(1)
+        b = 1 + await compute(2)
+        c = await (a + b)
+        return c
+
+pub async def compute(x: int) -> int:
+    return x * 2
+
+async def main():
+    s = Set[int].new()
+    let _ = s.insert(1)
+    let f1 = |x| x + 1
+    let f2 = |a: int, b: int| -> int: a + b
+    let f3 = || 42
+    let f4 = |req| { let y = req + 1; y }
+    let f5 = || {}
+    let imm = (|x| x + 1)(5)
+    let mapped = map([1, 2, 3], |x| x * 2)
+    let total = fold(mapped, 0, |acc, x| acc + x)
+    let res = await compute(total + imm)
+    let _ = (f1, f2, f3, f4, f5, res, sj)
+";
+        assert_idempotent_and_roundtrip(src);
+
+        // Verify canonical closure spacing (`|x| x + 1`, not `|x|: x + 1`) and `Set[int].new()`.
+        let indent = format_source(
+            src,
+            "m7.bag",
+            &FormatOptions {
+                style: Some(BlockStyle::Indent),
+                ..FormatOptions::default()
+            },
+        );
+        assert!(indent.formatted.contains("pub async def fetch(self, n: int) -> int raises IoError:"));
+        assert!(indent.formatted.contains("async def exec(self) -> int:"));
+        assert!(indent.formatted.contains("b = 1 + await compute(2)"));
+        assert!(indent.formatted.contains("c = await (a + b)"));
+        assert!(indent.formatted.contains("s = Set[int].new()"));
+        assert!(indent.formatted.contains("let f1 = |x| x + 1"));
+        assert!(indent.formatted.contains("let f2 = |a: int, b: int| -> int: a + b"));
+        assert!(indent.formatted.contains("let f3 = || 42"));
+        assert!(indent.formatted.contains("let f4 = |req| { let y = req + 1; y }"));
+        assert!(indent.formatted.contains("let f5 = || {}"));
+        assert!(indent.formatted.contains("let imm = (|x| x + 1)(5)"));
+        assert!(indent.formatted.contains("import std.async\n"));
+        assert!(indent.formatted.contains("import rust.serde_json as sj\n"));
+    }
+
+    #[test]
+    fn windows_crlf_normalizes_cleanly_without_spurious_diff_or_broken_comments() {
+        // Already canonically formatted except for CRLF endings: `changed` must be false
+        // (no spurious diff on Windows checkouts) and output is clean LF.
+        let clean_crlf = "# Top comment\r\ndef main(): # header\r\n    let x = 1 # inline\r\n    return\r\n";
+        let out_clean = format_source(clean_crlf, "crlf_clean.bag", &FormatOptions::default());
+        assert!(!out_clean.diagnostics.has_errors());
+        assert!(!out_clean.changed, "already-formatted CRLF should not trigger spurious diff");
+        assert!(!out_clean.formatted.contains('\r'));
+        assert_eq!(
+            out_clean.formatted,
+            "# Top comment\ndef main(): # header\n    let x = 1 # inline\n    return\n"
+        );
+
+        // Unformatted CRLF with comments and async/await: `changed` must be true,
+        // comments preserved at right offsets, and second pass idempotent.
+        let messy_crlf = "# header\r\nasync def f(a:int,b:int)->int:\r\n    # inside\r\n    x=1+await g(a,b) # trailing\r\n    return x\r\n";
+        let out1 = format_source(messy_crlf, "crlf_messy.bag", &FormatOptions::default());
+        assert!(!out1.diagnostics.has_errors());
+        assert!(out1.changed);
+        assert!(!out1.formatted.contains('\r'));
+        assert!(out1.formatted.contains("# header\n"));
+        assert!(out1.formatted.contains("# inside\n"));
+        assert!(out1.formatted.contains("x = 1 + await g(a, b) # trailing\n"));
+
+        let out2 = format_source(&out1.formatted, "crlf_messy.bag", &FormatOptions::default());
+        assert!(!out2.diagnostics.has_errors());
+        assert!(!out2.changed);
+        assert_eq!(out1.formatted, out2.formatted);
+    }
+
+    #[test]
+    fn integration_m6_and_m7_bootstrap_specs_idempotent_and_roundtrip() {
+        let spec_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/spec");
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(&spec_root).expect("read spec root") {
+            let entry = entry.expect("dir entry");
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str.starts_with("m6_") || name_str == "m7_bootstrap" {
+                collect_bag_files(&path, &mut files);
+            }
+        }
+        assert!(!files.is_empty(), "expected m6_* and m7_bootstrap specs");
+
+        let mut tested = 0usize;
+        for path in files {
+            let source = std::fs::read_to_string(&path).expect("read .bag file");
+            if source
+                .lines()
+                .any(|line| line.trim_start().starts_with("//! error:"))
+            {
+                continue;
+            }
+            let mut probe_diags = DiagnosticBag::new();
+            let lex_probe = bag_lexer::lex(FileId(0), &source, &mut probe_diags);
+            if probe_diags.has_errors() {
+                continue;
+            }
+            let _ = bag_parser::parse(FileId(0), &source, &lex_probe.tokens, &mut probe_diags);
+            if probe_diags.has_errors() {
+                continue;
+            }
+            tested += 1;
+            assert_idempotent_and_roundtrip(&source);
+        }
+        assert!(
+            tested >= 10,
+            "expected >= 10 valid m6_*/m7_bootstrap specs, got {tested}"
+        );
     }
 }
