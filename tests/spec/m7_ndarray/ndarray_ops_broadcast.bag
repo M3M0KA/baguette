@@ -1,0 +1,50 @@
+//! strict
+//! stdout: 11 22 33
+//! stdout: -8 -16 -24
+//! stdout: 10 40 90
+//! stdout: 0.1 0.1 0.1
+//! stdout: 12 13 14
+//! stdout: 9 8 7
+//! stdout: 5 4 5
+//! stdout: -1 -2 -3
+//! stdout: 3 4 11 14 33 34
+//! stdout: 2 3 11.5 23 34.5
+
+from std.ndarray import NdArray, from_list
+
+def main():
+    # Zero implicit clones across repeated binary, reverse-scalar, unary, and index ops!
+    a = from_list([1.0, 2.0, 3.0])
+    b = from_list([10.0, 20.0, 30.0])
+
+    c = a + b
+    d = 2.0 * a - b
+    e = a * b
+    f = a / b
+    g = a + 11.0
+    h = 10.0 - a
+    q = 10.0 / (a * 2.0)
+    neg_a = -a
+
+    print(c[0], c[1], c[2])
+    print(d[0], d[1], d[2])
+    print(e[0], e[1], e[2])
+    print(f[0], f[1], f[2])
+    print(g[0], g[1], g[2])
+    print(h[0], h[1], h[2])
+    print(q[0], (2.0 + a)[1], (a * 2.0 + 1.0)[1])
+    print(neg_a[0], neg_a[1], neg_a[2])
+
+    # 2D NumPy right-aligned broadcasting: (3, 1) + (1, 4) -> (3, 4)
+    col = NdArray.from_list([10.0, 20.0, 30.0]).reshape([3, 1])
+    row = NdArray.from_list([1.0, 2.0, 3.0, 4.0]).reshape([1, 4])
+    grid = col + row
+    sh = grid.shape()
+    print(sh[0], sh[1], grid.at2(0, 0), grid.at2(0, 3), grid.at2(2, 2), grid.at2(2, 3))
+
+    # 2D + 1D row broadcast: (2, 3) + (3,) -> (2, 3)
+    mat = NdArray.from_2d([[10.0, 20.0, 30.0], [100.0, 200.0, 300.0]])
+    bias = from_list([1.5, 3.0, 4.5])
+    out = mat + bias
+    osh = out.shape()
+    print(osh[0], osh[1], out.at2(0, 0), out.at2(0, 1), out.at2(0, 2))

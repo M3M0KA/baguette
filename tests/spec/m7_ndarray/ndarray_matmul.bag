@@ -1,0 +1,44 @@
+//! stdout: 32
+//! stdout: 2 2 58 64 139 154
+//! stdout: 58 64 139 154
+//! stdout: 3 2 1 4 3 6
+//! stdout: 1 2 3 4 5 6
+//! stdout: true
+
+from std.ndarray import NdArray, eye, from_list, from_2d, arange
+import std.math as m
+
+def main():
+    # 1D dot product
+    u = from_list([1.0, 2.0, 3.0])
+    v = from_list([4.0, 5.0, 6.0])
+    print(u.dot(v))
+
+    # 2D matmul (2, 3) x (3, 2) -> (2, 2)
+    a = from_2d([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    b = from_2d([[7.0, 8.0], [9.0, 10.0], [11.0, 12.0]])
+    c = a.matmul(b)
+    sh = c.shape()
+    print(sh[0], sh[1], c.at2(0, 0), c.at2(0, 1), c.at2(1, 0), c.at2(1, 1))
+
+    # par_matmul matches matmul exactly
+    cp = a.par_matmul(b)
+    print(cp.at2(0, 0), cp.at2(0, 1), cp.at2(1, 0), cp.at2(1, 1))
+
+    # transpose (2, 3) -> (3, 2)
+    at = a.transpose()
+    tsh = at.shape()
+    print(tsh[0], tsh[1], at.at2(0, 0), at.at2(0, 1), at.at2(2, 0), at.at2(2, 1))
+
+    # Identity matrix preserves A: A @ I == A
+    id3 = eye(3)
+    same = a.matmul(id3)
+    print(same[0], same[1], same[2], same[3], same[4], same[5])
+
+    # Larger matrix (40x36) x (36x44) verifies tiled matmul == par_matmul
+    big_a = arange(0.0, 1440.0, 1.0).reshape([40, 36]) * 0.01
+    big_b = arange(0.0, 1584.0, 1.0).reshape([36, 44]) * 0.01
+    r1 = big_a.matmul(big_b)
+    r2 = big_a.par_matmul(big_b)
+    diff = (r1 - r2).abs().max()
+    print(m.abs_f64(diff) < 0.000000001)
