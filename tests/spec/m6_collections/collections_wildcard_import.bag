@@ -1,0 +1,21 @@
+//! stdout: alpha 10 99 k
+//! stdout: ok
+
+from std.collections import *
+
+def greet(s: str) -> str:
+    return s.trim().to_upper()
+
+def main():
+    s = Set[str].new()
+    let _ = s.insert("alpha")
+    dq = Deque[int].new()
+    dq.push_back(10)
+    hp = Heap[int].new()
+    hp.push(99)
+    mp = BTreeMap[str, int].new()
+    let _ = mp.insert("k", 1)
+
+    print(s.to_list()[0], dq.front().unwrap(), hp.peek().unwrap(), mp.keys()[0])
+    if greet(" ok ") == "OK":
+        print("ok")

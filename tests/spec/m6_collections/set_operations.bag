@@ -1,0 +1,56 @@
+//! stdout: true false 2 false
+//! stdout: true false true
+//! stdout: 3 1
+//! stdout: 10
+//! stdout: 2
+//! stdout: false 0 true
+//! stdout: 10 2
+
+from std.collections import Set
+from std.iter import sorted
+
+def main():
+    s = Set[int].new()
+    a1 = s.insert(3)
+    a2 = s.insert(3)
+    let _ = s.insert(7)
+    print(a1, a2, s.len(), s.is_empty())
+
+    has_3 = 3 in s
+    has_9 = 9 in s
+    not_9 = 9 not in s
+    print(has_3, has_9, not_9)
+
+    b = Set[int].new()
+    let _ = b.insert(7)
+    let _ = b.insert(11)
+    u = s.union(b)
+    inter = s.intersection(b)
+    print(u.len(), inter.len())
+
+    // Iterate Set[str] while keeping it live afterwards
+    words = Set[str].new()
+    let _ = words.insert("pear")
+    let _ = words.insert("apple")
+    total_len = 0
+    for w in words:
+        total_len += w.len()
+    bonus = 1 if "apple" in words else 0
+    print(total_len + bonus)
+
+    list_sorted = sorted(s.to_list())
+    print(list_sorted.len())
+
+    removed = s.remove(3)
+    removed_missing = s.remove(99)
+    s.clear()
+    print(removed_missing, s.len(), s.is_empty())
+
+    // Consuming iteration over Set[int]
+    nums = Set[int].new()
+    let _ = nums.insert(4)
+    let _ = nums.insert(6)
+    sum_n = 0
+    for n in nums:
+        sum_n += n
+    print(sum_n, words.len())

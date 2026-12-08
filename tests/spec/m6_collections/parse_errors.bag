@@ -1,0 +1,51 @@
+//! stdout: 42 9000000000 3.5 true false
+//! stdout: 108
+//! stdout: caught-int
+//! stdout: caught-bool
+//! stdout: caught-f64
+
+import std.parse
+from std.parse import parse_int, parse_i64, parse_f64, parse_bool
+
+def sum_parsed(a: str, b: str) -> int raises ParseError:
+    x = parse_int(a)
+    y = parse_int(b)
+    return x + y
+
+def main():
+    try:
+        i = parse_int(" 42 ")
+        big = parse_i64("9000000000")
+        flt = std.parse.parse_f64("3.5")
+        bt = parse_bool("true")
+        bf = parse_bool(" false ")
+        print(i, big, flt, bt, bf)
+    except ParseError as e:
+        print(e.message)
+
+    try:
+        total = sum_parsed("100", "8")
+        print(total)
+    except ParseError as e:
+        print(e.message)
+
+    try:
+        _ = sum_parsed("10", "nope")
+        print("unexpected")
+    except ParseError as e:
+        if e.message.len() > 0:
+            print("caught-int")
+
+    try:
+        _ = parse_bool("maybe")
+        print("unexpected")
+    except ParseError as e:
+        if len(e.message) > 0:
+            print("caught-bool")
+
+    try:
+        _ = parse_f64("xyz")
+        print("unexpected")
+    except ParseError as e:
+        if e.message.len() > 0:
+            print("caught-f64")

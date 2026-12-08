@@ -1,0 +1,66 @@
+//! stdout: 0:a 1:b 2:c
+//! stdout: 1:x 2:y
+//! stdout: 1 1 3 4 5
+//! stdout: 5 4 3
+//! stdout: 15 6.5
+//! stdout: 12 14 16
+//! stdout: 2 4
+//! stdout: true false true false
+//! stdout: 2,2,1
+//! stdout: 25
+//! stdout: 2 3 2 apple x-y-z
+
+import std.iter
+from std.iter import map, filter, fold, sorted, reversed, chunks
+
+def main():
+    words = ["a", "b", "c"]
+    enum_res = std.iter.enumerate(words)
+    enum_out = ""
+    for (idx, w) in enum_res:
+        if enum_out.len() > 0:
+            enum_out = enum_out + " "
+        enum_out = enum_out + f"{idx}:{w}"
+    print(enum_out)
+
+    zipped = std.iter.zip([1, 2, 3], ["x", "y"])
+    zip_out = ""
+    for (num, tag) in zipped:
+        if zip_out.len() > 0:
+            zip_out = zip_out + " "
+        zip_out = zip_out + f"{num}:{tag}"
+    print(zip_out)
+
+    raw = [3, 1, 4, 1, 5]
+    s = sorted(raw)
+    print(s[0], s[1], s[2], s[3], s[4])
+
+    r = reversed([3, 4, 5])
+    print(r[0], r[1], r[2])
+
+    print(std.iter.sum_int([1, 2, 3, 4, 5]), std.iter.sum_f64([1.5, 2.0, 3.0]))
+
+    offset = 10
+    mapped = map([2, 4, 6], |x| x + offset)
+    print(mapped[0], mapped[1], mapped[2])
+
+    evens = filter([1, 2, 3, 4, 5], |x| x % 2 == 0)
+    print(evens[0], evens[1])
+
+    a1 = std.iter.any([1, 2, 3], |x| x == 2)
+    a2 = std.iter.any([1, 2, 3], |x| x > 9)
+    l1 = std.iter.all([2, 4, 6], |x| x % 2 == 0)
+    l2 = std.iter.all([2, 3, 6], |x| x % 2 == 0)
+    print(a1, a2, l1, l2)
+
+    ch = chunks([10, 20, 30, 40, 50], 2)
+    print(f"{ch[0].len()},{ch[1].len()},{ch[2].len()}")
+
+    bonus = 5
+    folded = fold([5, 10, 5], bonus, |acc, x| acc + x)
+    print(folded)
+
+    lens = map(["hi", "bag"], |item| item.len())
+    a_words = filter(["apple", "pear", "ant"], |item| item.starts_with("a"))
+    joined = fold(["x", "y", "z"], "", |acc, item| item if acc.len() == 0 else f"{acc}-{item}")
+    print(lens[0], lens[1], a_words.len(), a_words[0], joined)
