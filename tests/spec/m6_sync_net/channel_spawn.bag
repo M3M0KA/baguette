@@ -1,0 +1,27 @@
+//! stdout: 30
+//! stdout: true
+
+from std.sync import channel
+from std.errors import IoError
+
+def run() -> int raises IoError:
+    let (tx, rx) = channel[int]()
+    let tx2 = tx.clone_sender()
+    let h = spawn:
+        try:
+            tx2.send(10)
+            tx2.send(20)
+        except IoError as e:
+            print(e.to_string())
+    h.join()
+    let a = rx.recv()
+    let b = rx.recv()
+    return a + b
+
+def main():
+    try:
+        let total = run()
+        print(total)
+        print(true)
+    except IoError as e:
+        print(e.to_string())

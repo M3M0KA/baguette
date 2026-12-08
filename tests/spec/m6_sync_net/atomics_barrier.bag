@@ -1,0 +1,26 @@
+//! stdout: 25
+//! stdout: true
+//! stdout: 1
+
+from std.sync import AtomicInt, AtomicBool, Barrier
+
+def main():
+    let counter = AtomicInt.new(0)
+    let flag = AtomicBool.new(false)
+    let barrier = Barrier.new(2)
+    let leaders = AtomicInt.new(0)
+
+    let h = spawn:
+        counter.fetch_add(15)
+        flag.store(true)
+        if barrier.wait():
+            leaders.fetch_add(1)
+
+    counter.fetch_add(10)
+    if barrier.wait():
+        leaders.fetch_add(1)
+
+    h.join()
+    print(counter.load())
+    print(flag.load())
+    print(leaders.load())

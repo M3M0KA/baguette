@@ -1,0 +1,24 @@
+//! stdout: ping-udp
+//! stdout: pong-udp
+
+from std.net import UdpSocket
+from std.errors import NetError
+
+def run() raises NetError:
+    let server = UdpSocket.bind("127.0.0.1:0")
+    let server_addr = server.local_addr()
+    let client = UdpSocket.bind("127.0.0.1:0")
+
+    let _ = client.send_to("ping-udp", server_addr)
+    let (msg, peer) = server.recv_from_str()
+    print(msg)
+
+    let _ = server.send_to("pong-udp", peer)
+    let (reply, _) = client.recv_from_str()
+    print(reply)
+
+def main():
+    try:
+        run()
+    except NetError as e:
+        print(e.to_string())

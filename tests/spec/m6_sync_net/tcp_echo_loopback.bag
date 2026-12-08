@@ -1,0 +1,31 @@
+//! stdout: echo:hello-baguette
+
+from std.net import TcpListener, TcpStream
+from std.errors import NetError
+
+def run() -> str raises NetError:
+    let listener = TcpListener.bind("127.0.0.1:0")
+    let addr = listener.local_addr()
+
+    let client_h = spawn:
+        try:
+            let s = TcpStream.connect(addr)
+            let _ = s.write_str("hello-baguette")
+            s.shutdown_write()
+            let reply = s.read_to_string()
+            print(reply)
+        except NetError as e:
+            print(e.to_string())
+
+    let server_stream = listener.accept()
+    let msg = server_stream.read_to_string()
+    let _ = server_stream.write_str("echo:" + msg)
+    server_stream.shutdown_write()
+    client_h.join()
+    return msg
+
+def main():
+    try:
+        let _ = run()
+    except NetError as e:
+        print(e.to_string())
