@@ -1,0 +1,16 @@
+//! stdout: log-ok
+
+import std.log
+
+def main():
+    std.log.set_level("debug")
+    std.log.debug("debug active")
+    std.log.info("info active")
+    std.log.warn("warn active")
+    std.log.error("error active")
+    std.log.set_level("error")
+    std.log.debug("debug suppressed")
+    std.log.info("info suppressed")
+    std.log.warn("warn suppressed")
+    std.log.set_level("info")
+    print("log-ok")
