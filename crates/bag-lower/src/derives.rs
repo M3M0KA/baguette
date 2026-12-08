@@ -254,12 +254,16 @@ fn type_supports(
             TraitQuery::Debug | TraitQuery::Clone | TraitQuery::PartialEq
         ),
 
-        BirType::Named { name, .. } => match query {
-            TraitQuery::Debug | TraitQuery::Clone => true,
-            _ => bag_std_registry::StdRegistry::global()
-                .find_type(name)
-                .is_some_and(|t| t.is_copy),
-        },
+        BirType::Named { name, .. } => {
+            let Some(spec) = bag_std_registry::StdRegistry::global().find_type(name) else {
+                return false;
+            };
+            match query {
+                TraitQuery::Debug => spec.is_debug,
+                TraitQuery::Clone => spec.is_clone,
+                _ => spec.is_copy,
+            }
+        }
 
         BirType::Opaque(_) => false,
 

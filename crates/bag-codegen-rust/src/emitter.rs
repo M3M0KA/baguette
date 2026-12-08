@@ -2344,11 +2344,38 @@ impl<'a> Emitter<'a> {
             }
             BirCallee::Builtin(name) => self.emit_builtin_call(name, args, ctx),
             BirCallee::External(path) => {
-                let mapped = self.map_bag_std_path(path);
-                self.write(&mapped);
-                self.emit_turbofish(type_args);
-                self.write("(");
                 let reg = StdRegistry::global();
+                let mapped = self.map_bag_std_path(path);
+                // If this is a static method on a generic stdlib type (`Set[int].new()` /
+                // `Set.new[int]()`), place type-level generic arguments BEFORE `::method`
+                // (`bag_std::collections::BagSet::<i32>::new()`) instead of after `::new`.
+                if !type_args.is_empty() {
+                    if let Some((tspec, mspec)) = reg.find_static_method_owner_by_rust_path(path) {
+                        let n_type = tspec.type_params.len();
+                        if n_type > 0 && !mspec.rust_name.contains("::") {
+                            if let Some((prefix, method)) = mapped.rsplit_once("::") {
+                                let split = n_type.min(type_args.len());
+                                self.write(prefix);
+                                self.emit_turbofish(&type_args[..split]);
+                                self.write("::");
+                                self.write(method);
+                                self.emit_turbofish(&type_args[split..]);
+                            } else {
+                                self.write(&mapped);
+                                self.emit_turbofish(type_args);
+                            }
+                        } else {
+                            self.write(&mapped);
+                            self.emit_turbofish(type_args);
+                        }
+                    } else {
+                        self.write(&mapped);
+                        self.emit_turbofish(type_args);
+                    }
+                } else {
+                    self.write(&mapped);
+                }
+                self.write("(");
                 let std_params = reg
                     .find_fn_by_rust_path(path)
                     .map(|f| f.params.as_slice())

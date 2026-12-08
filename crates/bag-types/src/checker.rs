@@ -1145,6 +1145,12 @@ impl<'a> TypeChecker<'a> {
             ImportTarget::StdRoot if segs.len() == 3 => reg.find_type_in_module(segs[1], segs[2]),
             _ => None,
         }?;
+        if matches!(
+            spec.name.as_str(),
+            "str" | "List" | "list" | "Dict" | "dict" | "Option" | "Result"
+        ) {
+            return None;
+        }
         let expected = spec.type_params.len();
         let final_args = if lowered_args.len() == expected {
             lowered_args.to_vec()
@@ -2622,6 +2628,28 @@ impl<'a> TypeChecker<'a> {
                     Ty::Dict { key, .. } => self.unify_or_error(lhs, &key, span),
                     Ty::Str => self.unify_or_error(lhs, &Ty::Str, span),
                     Ty::Range(elem) => self.unify_or_error(lhs, &elem, span),
+                    Ty::Named { name, args } => {
+                        if let Some(spec) = StdRegistry::global().find_type(&name) {
+                            if let Some(elem_bir) =
+                                spec.contains_elem.as_ref().or(spec.iter_elem.as_ref())
+                            {
+                                let mut tp_map = HashMap::new();
+                                for (tp, arg) in spec.type_params.iter().zip(args.iter()) {
+                                    tp_map.insert(tp.clone(), arg.clone());
+                                }
+                                let elem_ty = self.bir_type_to_ty(elem_bir, &tp_map);
+                                self.unify_or_error(lhs, &elem_ty, span);
+                                return Ty::Bool;
+                            }
+                        }
+                        self.diags.emit(
+                            Diagnostic::error(
+                                codes::E0300,
+                                format!("cannot use `in` operator on type `{name}`"),
+                            )
+                            .with_primary_label(span, "not a searchable container"),
+                        );
+                    }
                     Ty::Var(_) | Ty::Error | Ty::Never => {}
                     other => {
                         self.diags.emit(
@@ -4240,6 +4268,25 @@ impl<'a> TypeChecker<'a> {
                 }
             }
             Ty::Str => Ty::Char,
+            Ty::Named { name, args } => {
+                if let Some(spec) = StdRegistry::global().find_type(&name) {
+                    if let Some(elem_bir) = &spec.iter_elem {
+                        let mut tp_map = HashMap::new();
+                        for (tp, arg) in spec.type_params.iter().zip(args.iter()) {
+                            tp_map.insert(tp.clone(), arg.clone());
+                        }
+                        return self.bir_type_to_ty(elem_bir, &tp_map);
+                    }
+                }
+                self.diags.emit(
+                    Diagnostic::error(
+                        codes::E0300,
+                        format!("type `{name}` is not iterable"),
+                    )
+                    .with_primary_label(span, "expected an iterable"),
+                );
+                Ty::Error
+            }
             Ty::Var(_) => {
                 self.unifier
                     .add_constraint(iter_ty, Constraint::Trait("IntoIterator".to_owned()));
@@ -5815,13 +5862,17 @@ fn bir_type_supports_derive(
             _ => bir_type_supports_derive(inner, dk, struct_flags, enum_flags),
         },
         BirType::TypeParam { .. } => matches!(dk, DeriveKind::Debug | DeriveKind::Clone),
-        BirType::Named { name, .. } => match dk {
-            DeriveKind::Copy => StdRegistry::global()
-                .find_type(name)
-                .is_some_and(|t| t.is_copy),
-            DeriveKind::Debug | DeriveKind::Clone => true,
-            _ => false,
-        },
+        BirType::Named { name, .. } => {
+            let Some(spec) = StdRegistry::global().find_type(name) else {
+                return false;
+            };
+            match dk {
+                DeriveKind::Copy => spec.is_copy,
+                DeriveKind::Clone => spec.is_clone,
+                DeriveKind::Debug => spec.is_debug,
+                _ => false,
+            }
+        }
         BirType::FnPtr { .. } | BirType::Ref { .. } | BirType::Opaque(_) => false,
     }
 }

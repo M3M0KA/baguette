@@ -23,6 +23,10 @@ pub struct StdParamSpec {
     pub name: String,
     pub ty: BirType,
     pub mode: BorrowMode,
+    /// When `true` on a closure parameter (e.g. `http.Server` route handlers requiring `'static`),
+    /// `bag-lower` emits a `move` closure and `bag-ownership` auto-clones any captured outer
+    /// locals that remain live after the call.
+    pub is_static_closure: bool,
 }
 
 impl StdParamSpec {
@@ -31,6 +35,7 @@ impl StdParamSpec {
             name: name.into(),
             ty,
             mode: BorrowMode::Owned,
+            is_static_closure: false,
         }
     }
 
@@ -39,6 +44,7 @@ impl StdParamSpec {
             name: name.into(),
             ty,
             mode: BorrowMode::SharedRef,
+            is_static_closure: false,
         }
     }
 
@@ -47,6 +53,17 @@ impl StdParamSpec {
             name: name.into(),
             ty,
             mode: BorrowMode::MutRef,
+            is_static_closure: false,
+        }
+    }
+
+    /// Declares an owned `'static` closure parameter (sets `is_static_closure = true`).
+    pub fn static_fn(name: impl Into<String>, ty: BirType) -> Self {
+        Self {
+            name: name.into(),
+            ty,
+            mode: BorrowMode::Owned,
+            is_static_closure: true,
         }
     }
 }
@@ -112,10 +129,37 @@ pub struct StdTypeSpec {
     pub rust_path: String,
     pub type_params: Vec<String>,
     pub is_copy: bool,
+    pub is_clone: bool,
+    pub is_debug: bool,
     pub is_send: bool,
+    /// Element type yielded when iterating with `for x in value:` (may reference `type_params`).
+    pub iter_elem: Option<BirType>,
+    /// Element type accepted by `x in value` / `x not in value` (defaults to `iter_elem` if `None`).
+    pub contains_elem: Option<BirType>,
     pub methods: Vec<StdMethodSpec>,
     pub static_methods: Vec<StdMethodSpec>,
     pub fields: Vec<StdFieldSpec>,
+}
+
+impl StdTypeSpec {
+    /// Creates a `StdTypeSpec` with standard defaults (`is_copy: false`, `is_clone: true`,
+    /// `is_debug: true`, `is_send: true`, non-iterable).
+    pub fn new(name: impl Into<String>, rust_path: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            rust_path: rust_path.into(),
+            type_params: Vec::new(),
+            is_copy: false,
+            is_clone: true,
+            is_debug: true,
+            is_send: true,
+            iter_elem: None,
+            contains_elem: None,
+            methods: Vec::new(),
+            static_methods: Vec::new(),
+            fields: Vec::new(),
+        }
+    }
 }
 
 /// Specification of a standard-library module (`std.<name>`).
@@ -154,7 +198,11 @@ pub fn error_type_spec(name: &str) -> StdTypeSpec {
         rust_path: format!("bag_std::errors::{name}"),
         type_params: Vec::new(),
         is_copy: false,
+        is_clone: true,
+        is_debug: true,
         is_send: true,
+        iter_elem: None,
+        contains_elem: None,
         fields: vec![StdFieldSpec::new("message", BirType::Str)],
         static_methods: vec![StdMethodSpec {
             name: "new".to_owned(),
@@ -387,6 +435,18 @@ impl StdRegistry {
         self.find_static_method(ty_name, method_name)
     }
 
+    /// Looks up both the owning [`StdTypeSpec`] and [`StdMethodSpec`] for a static method path
+    /// (used by codegen to place type-level turbofish `Type::<T>::method()` cleanly).
+    pub fn find_static_method_owner_by_rust_path(
+        &self,
+        path: &str,
+    ) -> Option<(&StdTypeSpec, &StdMethodSpec)> {
+        let (ty_name, method_name) = self.static_by_rust_path.get(path)?;
+        let ty = self.find_type(ty_name)?;
+        let method = self.find_static_method(ty_name, method_name)?;
+        Some((ty, method))
+    }
+
     /// Returns the list of all standard error type names registered in `std.errors`.
     pub fn standard_error_names(&self) -> Vec<&str> {
         self.get_module("errors")
@@ -401,6 +461,12 @@ fn merge_type_spec(existing: &mut StdTypeSpec, incoming: StdTypeSpec) {
     }
     if existing.type_params.is_empty() && !incoming.type_params.is_empty() {
         existing.type_params = incoming.type_params;
+    }
+    if existing.iter_elem.is_none() && incoming.iter_elem.is_some() {
+        existing.iter_elem = incoming.iter_elem;
+    }
+    if existing.contains_elem.is_none() && incoming.contains_elem.is_some() {
+        existing.contains_elem = incoming.contains_elem;
     }
     for m in incoming.methods {
         if let Some(em) = existing.methods.iter_mut().find(|x| x.name == m.name) {
@@ -477,7 +543,11 @@ mod tests {
                 rust_path: "bag_std::os_fs::BagPath".into(),
                 type_params: vec![],
                 is_copy: false,
+                is_clone: true,
+                is_debug: true,
                 is_send: true,
+                iter_elem: None,
+                contains_elem: None,
                 methods: vec![StdMethodSpec {
                     name: "as_str".into(),
                     rust_name: "as_str".into(),
@@ -508,7 +578,11 @@ mod tests {
                 rust_path: "bag_std::os_fs::BagPath".into(),
                 type_params: vec![],
                 is_copy: false,
+                is_clone: true,
+                is_debug: true,
                 is_send: true,
+                iter_elem: None,
+                contains_elem: None,
                 methods: vec![StdMethodSpec {
                     name: "exists".into(),
                     rust_name: "exists".into(),
@@ -537,5 +611,45 @@ mod tests {
         assert!(reg.find_fn("fs", "mkdir").is_some());
         assert!(reg.find_method("Path", "as_str").is_some());
         assert!(reg.find_method("Path", "exists").is_some());
+    }
+
+    #[test]
+    fn supports_iterable_non_clone_and_static_closure_metadata() {
+        let t = ty_param(0, "T");
+        let mut set_spec = StdTypeSpec::new("Set", "bag_std::collections::BagSet");
+        set_spec.type_params = vec!["T".into()];
+        set_spec.iter_elem = Some(t.clone());
+        set_spec.static_methods.push(StdMethodSpec {
+            name: "new".into(),
+            rust_name: "new".into(),
+            receiver_mode: BorrowMode::Owned,
+            type_params: vec![],
+            params: vec![],
+            ret_ty: ty_named("Set", vec![t]),
+            err_ty: None,
+        });
+
+        let mut rx_spec = StdTypeSpec::new("Receiver", "bag_std::sync_net::BagReceiver");
+        rx_spec.is_clone = false;
+        rx_spec.is_debug = false;
+
+        let p = StdParamSpec::static_fn("handler", ty_fn(vec![BirType::Str], BirType::Str));
+        assert!(p.is_static_closure);
+
+        let reg = StdRegistry::from_modules(vec![StdModuleSpec {
+            name: "collections".into(),
+            rust_module: "bag_std::collections".into(),
+            types: vec![set_spec, rx_spec],
+            functions: vec![],
+            consts: vec![],
+        }]);
+        let (owner, sm) = reg
+            .find_static_method_owner_by_rust_path("bag_std::collections::BagSet::new")
+            .expect("static method owner");
+        assert_eq!(owner.type_params, vec!["T"]);
+        assert_eq!(sm.name, "new");
+        assert!(owner.iter_elem.is_some());
+        assert!(!reg.find_type("Receiver").unwrap().is_clone);
+        assert!(!reg.find_type("Receiver").unwrap().is_debug);
     }
 }

@@ -920,4 +920,78 @@ mod tests {
             lps, lines, elapsed
         );
     }
+
+    #[test]
+    fn parses_generic_static_method_without_breaking_value_indexing() {
+        // `Set[int].new()` -> Call { callee: Field(Set, "new"), type_args: [int], args: [] }
+        // `arr[i].len()`   -> Call { callee: Field(Index(arr, i), "len"), type_args: [], args: [] }
+        let mut b = TokenBuilder::new();
+        b.push(TokenKind::KwDef, "def")
+            .ident("f")
+            .push(TokenKind::LParen, "(")
+            .push(TokenKind::RParen, ")")
+            .open()
+            .ident("s")
+            .push(TokenKind::Eq, "=")
+            .ident("Set")
+            .push(TokenKind::LBracket, "[")
+            .ident("int")
+            .push(TokenKind::RBracket, "]")
+            .push(TokenKind::Dot, ".")
+            .ident("new")
+            .push(TokenKind::LParen, "(")
+            .push(TokenKind::RParen, ")")
+            .nl()
+            .ident("n")
+            .push(TokenKind::Eq, "=")
+            .ident("arr")
+            .push(TokenKind::LBracket, "[")
+            .ident("i")
+            .push(TokenKind::RBracket, "]")
+            .push(TokenKind::Dot, ".")
+            .ident("len")
+            .push(TokenKind::LParen, "(")
+            .push(TokenKind::RParen, ")")
+            .nl()
+            .close();
+
+        let (src, toks) = b.finish();
+        let mut diags = DiagnosticBag::new();
+        let out = parse(FileId(0), &src, &toks, &mut diags);
+        assert!(!diags.has_errors(), "unexpected parse errors: {diags:?}");
+        let ItemKind::Fn(f) = &out.arena.item(out.module.items[0]).kind else {
+            panic!("expected fn");
+        };
+        let stmts = &f.body.as_ref().unwrap().stmts;
+        let StmtKind::Assign { value: v0, .. } = out.arena.stmt(stmts[0]).kind else {
+            panic!("expected assign 0");
+        };
+        match &out.arena.expr(v0).kind {
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => {
+                assert_eq!(type_args.len(), 1);
+                assert!(args.is_empty());
+                assert!(matches!(out.arena.expr(*callee).kind, ExprKind::Field { .. }));
+            }
+            other => panic!("expected generic static call, got {other:?}"),
+        }
+        let StmtKind::Assign { value: v1, .. } = out.arena.stmt(stmts[1]).kind else {
+            panic!("expected assign 1");
+        };
+        match &out.arena.expr(v1).kind {
+            ExprKind::Call {
+                callee, type_args, ..
+            } => {
+                assert!(type_args.is_empty());
+                let ExprKind::Field { object, .. } = out.arena.expr(*callee).kind else {
+                    panic!("expected field callee");
+                };
+                assert!(matches!(out.arena.expr(object).kind, ExprKind::Index { .. }));
+            }
+            other => panic!("expected indexed method call, got {other:?}"),
+        }
+    }
 }

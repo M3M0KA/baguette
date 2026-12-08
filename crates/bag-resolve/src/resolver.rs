@@ -639,7 +639,13 @@ impl<'a> Resolver<'a> {
                                 names.push(c.name.clone());
                             }
                             for t in &spec.types {
-                                names.push(t.name.clone());
+                                // Never let wildcard imports shadow builtin primitive/container types
+                                // (e.g. `str`, `List`, `Dict`, `Option`) registered as extension specs.
+                                if !DUAL_BUILTINS.contains(&t.name.as_str())
+                                    && !TYPE_BUILTINS.contains(&t.name.as_str())
+                                {
+                                    names.push(t.name.clone());
+                                }
                             }
                             for item_name in names {
                                 if let Some(sym) = self.arena.interner.get(&item_name) {

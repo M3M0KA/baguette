@@ -94,7 +94,9 @@ If a lane discovers a missing token, AST node, BIR variant, or diagnostic code:
 
 ### `bag-std-registry` v0.1.0 (New Contract Crate)
 - Table-driven standard library specification crate (`StdRegistry::global()`, `StdModuleSpec`,
-  `StdTypeSpec`, `StdFieldSpec`, `StdFnSpec`, `StdMethodSpec`, `StdParamSpec`, `StdConstSpec`).
+  `StdTypeSpec` with `is_copy`/`is_clone`/`is_debug`/`is_send`/`iter_elem`/`contains_elem`,
+  `StdFieldSpec`, `StdFnSpec`, `StdMethodSpec`, `StdParamSpec` with `is_static_closure`,
+  `StdConstSpec`).
 - Pre-split domain registry modules (`core.rs`, `os_fs.rs`, `collections.rs`, `sync_net.rs`,
   `data.rs`, `text_util.rs`, `http.rs`) with automatic module & type merging by name.
 

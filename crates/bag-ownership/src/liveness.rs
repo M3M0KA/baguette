@@ -699,7 +699,12 @@ impl<'a> FnRewriter<'a> {
                     self.wrap_rvalue_if_borrowed(expr, expected);
                 }
             }
-            BirExprKind::Closure { params, body, .. } => {
+            BirExprKind::Closure {
+                params,
+                body,
+                is_move,
+                ..
+            } => {
                 // Keep outer captured locals live inside the closure body so closures remain `Fn`
                 // (never moving an outer non-Copy local on a single invocation).
                 let param_ids: HashSet<LocalId> = params.iter().map(|(id, _, _)| *id).collect();
@@ -707,8 +712,54 @@ impl<'a> FnRewriter<'a> {
                 collect_expr_reads(body, &mut captured);
                 captured.retain(|id| !param_ids.contains(id));
 
+                // For `move` closures (returned closures or `'static` stdlib callbacks), hoist
+                // `let __cap_k = implicit_clone(x);` for any non-Copy captured local that is still
+                // live after this closure, then remap the capture inside `body` to `__cap_k`.
+                let mut cap_remap: HashMap<LocalId, LocalId> = HashMap::new();
+                if *is_move {
+                    let mut sorted_caps: Vec<LocalId> = captured.iter().copied().collect();
+                    sorted_caps.sort();
+                    for cap_id in sorted_caps {
+                        if !live.contains(&cap_id) {
+                            continue;
+                        }
+                        let Some((_, cap_ty, _)) = self.local_info.get(&cap_id).cloned() else {
+                            continue;
+                        };
+                        if self.is_copy(&cap_ty) {
+                            continue;
+                        }
+                        let clone_lid = self.alloc_clone_temp(cap_ty.clone(), false, span);
+                        let clone_expr = BirExpr::new(
+                            BirExprKind::Clone {
+                                expr: Box::new(BirExpr::new(
+                                    BirExprKind::Local(cap_id),
+                                    cap_ty.clone(),
+                                    span,
+                                )),
+                                implicit: true,
+                            },
+                            cap_ty,
+                            span,
+                        );
+                        hoisted.push(BirStmt::new(
+                            BirStmtKind::Let {
+                                local: clone_lid,
+                                value: clone_expr,
+                            },
+                            span,
+                        ));
+                        cap_remap.insert(cap_id, clone_lid);
+                    }
+                    if !cap_remap.is_empty() {
+                        remap_expr_locals(body, &cap_remap);
+                    }
+                }
+
                 let mut body_live = live.clone();
-                body_live.extend(captured.iter().copied());
+                for &cid in &captured {
+                    body_live.insert(*cap_remap.get(&cid).unwrap_or(&cid));
+                }
                 let mut body_hoisted = Vec::new();
                 self.rewrite_expr(body, BorrowMode::Owned, &mut body_live, &mut body_hoisted);
                 if !body_hoisted.is_empty() {
@@ -1874,6 +1925,187 @@ fn collect_expr_reads(expr: &BirExpr, out: &mut HashSet<LocalId>) {
             collect_stmts_reads(body, out);
         }
         BirExprKind::Closure { body, .. } => collect_expr_reads(body, out),
+        BirExprKind::Lit(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
+    }
+}
+
+fn remap_place_locals(place: &mut BirPlace, map: &HashMap<LocalId, LocalId>) {
+    match place {
+        BirPlace::Local(id) => {
+            if let Some(&new_id) = map.get(id) {
+                *id = new_id;
+            }
+        }
+        BirPlace::Field { base, .. } | BirPlace::Deref(base) => remap_place_locals(base, map),
+        BirPlace::Index { base, index } => {
+            remap_place_locals(base, map);
+            remap_expr_locals(index, map);
+        }
+    }
+}
+
+fn remap_stmts_locals(stmts: &mut [BirStmt], map: &HashMap<LocalId, LocalId>) {
+    for stmt in stmts {
+        match &mut stmt.kind {
+            BirStmtKind::Let { value, .. } | BirStmtKind::Expr(value) | BirStmtKind::Raise(value) => {
+                remap_expr_locals(value, map);
+            }
+            BirStmtKind::Assign { target, value }
+            | BirStmtKind::AugAssign { target, value, .. } => {
+                remap_place_locals(target, map);
+                remap_expr_locals(value, map);
+            }
+            BirStmtKind::Return(Some(e)) => remap_expr_locals(e, map),
+            BirStmtKind::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                remap_expr_locals(cond, map);
+                remap_stmts_locals(then_body, map);
+                remap_stmts_locals(else_body, map);
+            }
+            BirStmtKind::While { cond, body } => {
+                remap_expr_locals(cond, map);
+                remap_stmts_locals(body, map);
+            }
+            BirStmtKind::For { iter, body, .. } => {
+                remap_expr_locals(iter, map);
+                remap_stmts_locals(body, map);
+            }
+            BirStmtKind::Match { scrutinee, arms } => {
+                remap_expr_locals(scrutinee, map);
+                for arm in arms {
+                    if let Some(g) = &mut arm.guard {
+                        remap_expr_locals(g, map);
+                    }
+                    remap_stmts_locals(&mut arm.body, map);
+                }
+            }
+            BirStmtKind::WithScope { resource, body, .. } => {
+                remap_expr_locals(resource, map);
+                remap_stmts_locals(body, map);
+            }
+            BirStmtKind::Spawn { body, captured } => {
+                for c in captured.iter_mut() {
+                    if let Some(&new_id) = map.get(c) {
+                        *c = new_id;
+                    }
+                }
+                remap_stmts_locals(body, map);
+            }
+            BirStmtKind::UnsafeBlock { body } => remap_stmts_locals(body, map),
+            BirStmtKind::Return(None)
+            | BirStmtKind::Break
+            | BirStmtKind::Continue
+            | BirStmtKind::InlineRust { .. } => {}
+        }
+    }
+}
+
+fn remap_expr_locals(expr: &mut BirExpr, map: &HashMap<LocalId, LocalId>) {
+    match &mut expr.kind {
+        BirExprKind::Local(id) => {
+            if let Some(&new_id) = map.get(id) {
+                *id = new_id;
+            }
+        }
+        BirExprKind::Move(e)
+        | BirExprKind::Copy(e)
+        | BirExprKind::Borrow(e)
+        | BirExprKind::MutBorrow(e)
+        | BirExprKind::Clone { expr: e, .. }
+        | BirExprKind::WrapPtr { expr: e, .. }
+        | BirExprKind::UnwrapPtr { expr: e, .. }
+        | BirExprKind::Unary { operand: e, .. }
+        | BirExprKind::Cast { expr: e, .. }
+        | BirExprKind::Field { base: e, .. }
+        | BirExprKind::Some(e)
+        | BirExprKind::Ok(e)
+        | BirExprKind::Err(e)
+        | BirExprKind::TryPropagate(e)
+        | BirExprKind::Raise(e) => remap_expr_locals(e, map),
+        BirExprKind::Binary { lhs, rhs, .. }
+        | BirExprKind::Index {
+            base: lhs,
+            index: rhs,
+        } => {
+            remap_expr_locals(lhs, map);
+            remap_expr_locals(rhs, map);
+        }
+        BirExprKind::Call { callee, args, .. } => {
+            match callee {
+                BirCallee::Method { receiver, .. } | BirCallee::Value(receiver) => {
+                    remap_expr_locals(receiver, map);
+                }
+                _ => {}
+            }
+            for a in args {
+                remap_expr_locals(a, map);
+            }
+        }
+        BirExprKind::StructInit { fields, .. } => {
+            for (_, e) in fields {
+                remap_expr_locals(e, map);
+            }
+        }
+        BirExprKind::EnumInit { fields, .. } => {
+            for (_, e) in fields {
+                remap_expr_locals(e, map);
+            }
+        }
+        BirExprKind::Tuple(es) | BirExprKind::List(es) => {
+            for e in es {
+                remap_expr_locals(e, map);
+            }
+        }
+        BirExprKind::Dict(entries) => {
+            for (k, v) in entries {
+                remap_expr_locals(k, map);
+                remap_expr_locals(v, map);
+            }
+        }
+        BirExprKind::Format { parts } => {
+            for p in parts {
+                if let BirFormatPart::Expr { expr: e, .. } = p {
+                    remap_expr_locals(e, map);
+                }
+            }
+        }
+        BirExprKind::Range { start, end, .. } => {
+            if let Some(s) = start {
+                remap_expr_locals(s, map);
+            }
+            if let Some(e) = end {
+                remap_expr_locals(e, map);
+            }
+        }
+        BirExprKind::IfExpr {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            remap_expr_locals(cond, map);
+            remap_expr_locals(then_expr, map);
+            remap_expr_locals(else_expr, map);
+        }
+        BirExprKind::Block { stmts, tail } | BirExprKind::UnsafeBlock { body: stmts, tail } => {
+            remap_stmts_locals(stmts, map);
+            if let Some(t) = tail {
+                remap_expr_locals(t, map);
+            }
+        }
+        BirExprKind::Spawn { body, captured } => {
+            for c in captured.iter_mut() {
+                if let Some(&new_id) = map.get(c) {
+                    *c = new_id;
+                }
+            }
+            remap_stmts_locals(body, map);
+        }
+        BirExprKind::Closure { body, .. } => remap_expr_locals(body, map),
         BirExprKind::Lit(_)
         | BirExprKind::ExternalPath(_)
         | BirExprKind::InlineRust { .. } => {}

@@ -6,6 +6,8 @@
 //! stdout: 15
 //! stdout: 10
 //! stdout: 123
+//! stdout: hello world
+//! stdout: hello
 
 def apply(x: int, f: (int) -> int) -> int:
     return f(x)
@@ -15,6 +17,11 @@ def combine(a: int, b: int, f: (int, int) -> int) -> int:
 
 def make_adder(n: int) -> (int) -> int:
     return |x: int| -> int: x + n
+
+def make_greeter(prefix: str) -> (str) -> str:
+    tag = f"{prefix}"
+    f = |name: str| -> str: f"{tag} {name}"
+    return f
 
 def main():
     print(apply(5, |x| x * 2))
@@ -28,3 +35,7 @@ def main():
     print(offset)
     add100 = make_adder(100)
     print(add100(23))
+    prefix = "hello"
+    g = make_greeter(prefix)
+    print(g("world"))
+    print(prefix)

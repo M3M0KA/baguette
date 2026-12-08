@@ -263,7 +263,8 @@ impl Parser<'_, '_, '_> {
                         span,
                     });
                 }
-                // Generic call `callee[T, U](args...)` OR index/slice `obj[idx]` / `obj[a:b:c]`
+                // Generic call `callee[T, U](args...)` OR generic static method `Type[T].method(args...)`
+                // OR index/slice `obj[idx]` / `obj[a:b:c]`
                 TokenKind::LBracket => {
                     if self.is_generic_call_ahead() {
                         self.advance(); // consume `[`
@@ -279,6 +280,31 @@ impl Parser<'_, '_, '_> {
                             },
                             span,
                         });
+                    } else if self.is_type_name_expr(expr) && self.is_generic_static_method_ahead() {
+                        self.advance(); // consume `[`
+                        let type_args = self.parse_type_list(TokenKind::RBracket);
+                        self.expect(TokenKind::RBracket);
+                        self.expect(TokenKind::Dot);
+                        if let Some((method, msp)) = self.expect_ident() {
+                            let field_span = self.arena.expr(expr).span.merge(msp);
+                            let callee = self.arena.alloc_expr(Expr {
+                                kind: ExprKind::Field {
+                                    object: expr,
+                                    field: method,
+                                },
+                                span: field_span,
+                            });
+                            let (args, end) = self.parse_call_args();
+                            let span = self.arena.expr(expr).span.merge(end);
+                            expr = self.arena.alloc_expr(Expr {
+                                kind: ExprKind::Call {
+                                    callee,
+                                    type_args,
+                                    args,
+                                },
+                                span,
+                            });
+                        }
                     } else {
                         expr = self.parse_index_or_slice(expr);
                     }
@@ -287,6 +313,75 @@ impl Parser<'_, '_, '_> {
             }
         }
         expr
+    }
+
+    /// Returns `true` if `expr` ends with a PascalCase identifier (`Set`, `std.collections.Set`),
+    /// distinguishing `Set[int].new()` from value indexing `arr[i].len()`.
+    fn is_type_name_expr(&self, expr: ExprId) -> bool {
+        let sym = match &self.arena.expr(expr).kind {
+            ExprKind::Ident(s) => Some(*s),
+            ExprKind::Field { field, .. } => Some(*field),
+            ExprKind::Path(segs) => segs.last().copied(),
+            _ => None,
+        };
+        sym.is_some_and(|s| {
+            self.arena
+                .resolve(s)
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_uppercase())
+        })
+    }
+
+    /// Lookahead for `Type[T, U].method(args)` generic static constructor syntax.
+    fn is_generic_static_method_ahead(&self) -> bool {
+        if !self.at(TokenKind::LBracket) || self.peek_nth_kind(1) == TokenKind::RBracket {
+            return false;
+        }
+        let mut depth_bracket = 0usize;
+        let mut depth_paren = 0usize;
+        let mut depth_brace = 0usize;
+        let mut i = 0usize;
+        loop {
+            match self.peek_nth_kind(i) {
+                TokenKind::Eof => return false,
+                TokenKind::LBracket => depth_bracket += 1,
+                TokenKind::RBracket => {
+                    depth_bracket -= 1;
+                    if depth_bracket == 0 {
+                        return self.peek_nth_kind(i + 1) == TokenKind::Dot
+                            && self.peek_nth_kind(i + 2) == TokenKind::Ident
+                            && self.peek_nth_kind(i + 3) == TokenKind::LParen;
+                    }
+                }
+                TokenKind::LParen => depth_paren += 1,
+                TokenKind::RParen => depth_paren = depth_paren.saturating_sub(1),
+                TokenKind::LBrace => depth_brace += 1,
+                TokenKind::RBrace => depth_brace = depth_brace.saturating_sub(1),
+                TokenKind::IntLit
+                | TokenKind::FloatLit
+                | TokenKind::StringLit
+                | TokenKind::RawStringLit
+                | TokenKind::CharLit
+                | TokenKind::KwTrue
+                | TokenKind::KwFalse
+                | TokenKind::KwNone
+                | TokenKind::Plus
+                | TokenKind::Minus
+                | TokenKind::Star
+                | TokenKind::Slash
+                | TokenKind::Eq
+                | TokenKind::EqEq
+                | TokenKind::BangEq
+                | TokenKind::Colon
+                    if depth_bracket == 1 && depth_paren == 0 && depth_brace == 0 =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
     }
 
     /// Lookahead to distinguish `foo[T, U](args)` from `arr[i]` or `arr[0](args)`.

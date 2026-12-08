@@ -1205,6 +1205,14 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                 BirType::Tuple(vec![key.as_ref().clone(), value.as_ref().clone()])
             }
             BirType::Str => BirType::Char,
+            BirType::Named { name, type_args } => {
+                if let Some(spec) = StdRegistry::global().find_type(name) {
+                    if let Some(elem_bir) = &spec.iter_elem {
+                        return substitute_std_type_params(elem_bir, &spec.type_params, type_args);
+                    }
+                }
+                BirType::Unit
+            }
             _ => match &iter_expr.kind {
                 BirExprKind::Range { start, end, .. } => start
                     .as_ref()
@@ -2088,12 +2096,13 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     params: param_tys,
                     ret: Box::new(lambda_ret.clone()),
                 });
+                let default_move = matches!(self.ret_ty, BirType::FnPtr { .. });
                 BirExpr::new(
                     BirExprKind::Closure {
                         params: bir_params,
                         ret_ty: lambda_ret,
                         body: Box::new(body_expr),
-                        is_move: false,
+                        is_move: default_move,
                     },
                     fn_ty,
                     span,
@@ -2193,7 +2202,33 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
         // 1.75. Table-driven `StdRegistry` and `import rust.<crate>` external calls
         // (`std.math.min`, `m.min`, `min`, `Path.new`, `IoError.new`, `rust.serde_json.from_str`, ...).
         if let Some(ext_callee) = self.resolve_external_call_path(callee_id) {
-            let lowered_args = args.iter().map(|a| self.lower_expr(a.value)).collect();
+            let reg = StdRegistry::global();
+            let std_params = reg
+                .find_fn_by_rust_path(&ext_callee)
+                .map(|f| f.params.as_slice())
+                .or_else(|| {
+                    reg.find_static_method_by_rust_path(&ext_callee)
+                        .map(|m| m.params.as_slice())
+                });
+            let lowered_args: Vec<BirExpr> = args
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    let mut expr = self.lower_expr(a.value);
+                    if std_params
+                        .and_then(|ps| ps.get(i))
+                        .is_some_and(|p| p.is_static_closure)
+                    {
+                        if let BirExprKind::Closure {
+                            ref mut is_move, ..
+                        } = expr.kind
+                        {
+                            *is_move = true;
+                        }
+                    }
+                    expr
+                })
+                .collect();
             return BirExpr::new(
                 BirExprKind::Call {
                     callee: BirCallee::External(ext_callee),
@@ -2308,7 +2343,43 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             }
 
             let receiver = self.lower_expr(object);
-            let lowered_args = args.iter().map(|a| self.lower_expr(a.value)).collect();
+            let std_method_params = match &receiver.ty {
+                BirType::Named { name, .. } => StdRegistry::global()
+                    .find_method(name, &field_name)
+                    .map(|m| m.params.as_slice()),
+                BirType::Str => StdRegistry::global()
+                    .find_method("str", &field_name)
+                    .map(|m| m.params.as_slice()),
+                BirType::List(_) => StdRegistry::global()
+                    .find_method("List", &field_name)
+                    .map(|m| m.params.as_slice()),
+                BirType::Dict { .. } => StdRegistry::global()
+                    .find_method("Dict", &field_name)
+                    .map(|m| m.params.as_slice()),
+                BirType::Option(_) => StdRegistry::global()
+                    .find_method("Option", &field_name)
+                    .map(|m| m.params.as_slice()),
+                _ => None,
+            };
+            let lowered_args: Vec<BirExpr> = args
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    let mut expr = self.lower_expr(a.value);
+                    if std_method_params
+                        .and_then(|ps| ps.get(i))
+                        .is_some_and(|p| p.is_static_closure)
+                    {
+                        if let BirExprKind::Closure {
+                            ref mut is_move, ..
+                        } = expr.kind
+                        {
+                            *is_move = true;
+                        }
+                    }
+                    expr
+                })
+                .collect();
             return BirExpr::new(
                 BirExprKind::Call {
                     callee: BirCallee::Method {
@@ -3354,6 +3425,49 @@ fn collect_place_locals(place: &BirPlace, limit: u32, out: &mut BTreeSet<LocalId
             collect_place_locals(base, limit, out);
             collect_expr_locals(index, limit, out);
         }
+    }
+}
+
+fn substitute_std_type_params(
+    ty: &BirType,
+    param_names: &[String],
+    type_args: &[BirType],
+) -> BirType {
+    match ty {
+        BirType::TypeParam { name, .. } => param_names
+            .iter()
+            .position(|p| p == name)
+            .and_then(|idx| type_args.get(idx))
+            .cloned()
+            .unwrap_or_else(|| ty.clone()),
+        BirType::Option(inner) => {
+            BirType::option(substitute_std_type_params(inner, param_names, type_args))
+        }
+        BirType::List(inner) => {
+            BirType::list(substitute_std_type_params(inner, param_names, type_args))
+        }
+        BirType::Result { ok, err } => BirType::result(
+            substitute_std_type_params(ok, param_names, type_args),
+            substitute_std_type_params(err, param_names, type_args),
+        ),
+        BirType::Dict { key, value } => BirType::dict(
+            substitute_std_type_params(key, param_names, type_args),
+            substitute_std_type_params(value, param_names, type_args),
+        ),
+        BirType::Tuple(elems) => BirType::Tuple(
+            elems
+                .iter()
+                .map(|e| substitute_std_type_params(e, param_names, type_args))
+                .collect(),
+        ),
+        BirType::Named { name, type_args: a } => BirType::Named {
+            name: name.clone(),
+            type_args: a
+                .iter()
+                .map(|x| substitute_std_type_params(x, param_names, type_args))
+                .collect(),
+        },
+        _ => ty.clone(),
     }
 }
 

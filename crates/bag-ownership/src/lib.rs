@@ -201,7 +201,9 @@ pub(crate) fn is_clone_type(ty: &BirType, module: &BirModule, generics: &[Generi
                     .iter()
                     .any(|b| b.trait_name == "Clone" || b.trait_name == "Copy")
             }),
-        BirType::Named { .. } => true,
+        BirType::Named { name, .. } => bag_std_registry::StdRegistry::global()
+            .find_type(name)
+            .is_some_and(|t| t.is_clone),
         BirType::Opaque(_) => false,
         _ => false,
     }
@@ -653,13 +655,17 @@ fn ty_supports_derive(
         BirType::F32 | BirType::F64 => {
             !matches!(derive, DeriveKind::Eq | DeriveKind::Hash)
         }
-        BirType::Named { name, .. } => match derive {
-            DeriveKind::Copy => bag_std_registry::StdRegistry::global()
-                .find_type(name)
-                .is_some_and(|t| t.is_copy),
-            DeriveKind::Debug | DeriveKind::Clone => true,
-            _ => false,
-        },
+        BirType::Named { name, .. } => {
+            let Some(spec) = bag_std_registry::StdRegistry::global().find_type(name) else {
+                return false;
+            };
+            match derive {
+                DeriveKind::Copy => spec.is_copy,
+                DeriveKind::Clone => spec.is_clone,
+                DeriveKind::Debug => spec.is_debug,
+                _ => false,
+            }
+        }
         BirType::Opaque(_) => false,
         _ => true,
     }

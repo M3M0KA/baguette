@@ -512,15 +512,14 @@ pub fn check_file_with_backend(
     opts: &CompileOptions,
     backend: Option<BackendKind>,
 ) -> Result<CompileResult, String> {
-    let (entry, manifest, _root) = resolve_target(target)?;
+    let (entry, manifest, root) = resolve_target(target)?;
     let source = fs::read_to_string(&entry)
         .map_err(|e| format!("failed to read `{}`: {e}", entry.display()))?;
     let mut effective_opts = opts.clone();
     if effective_opts.project_style.is_none() {
         effective_opts.project_style = manifest.as_ref().and_then(|m| m.package.style);
     }
-    let display_name = entry.to_string_lossy().replace('\\', "/");
-    let mut result = compile_source(&display_name, &source, &effective_opts);
+    let mut result = project::compile_project(&entry, &source, &root, &effective_opts)?;
 
     if result.ok() && backend == Some(BackendKind::Llvm) {
         let llvm_out = emit_llvm_ir(&result.bir, &LlvmCodegenOptions::default());
