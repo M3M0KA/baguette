@@ -1,0 +1,28 @@
+//! stdout: 3
+//! stdout: Alice:50 Alice:25 Cara:99
+//! stdout: 4
+//! stdout: Alice:50 Alice:25 Bob:0 Cara:99
+
+from std.dataframe import DataFrame
+
+def run_joins() raises CsvError:
+    users = DataFrame.from_csv("id,name\n1,Alice\n2,Bob\n3,Cara\n")
+    orders = DataFrame.from_csv("id,amount\n1,50.0\n1,25.0\n3,99.0\n")
+
+    inner = users.inner_join(orders, "id")
+    print(inner.nrows())
+    in_names = inner.column("name").to_str_list()
+    in_amts = inner.column("amount").to_f64_list()
+    print(f"{in_names[0]}:{in_amts[0]} {in_names[1]}:{in_amts[1]} {in_names[2]}:{in_amts[2]}")
+
+    left = users.left_join(orders, "id")
+    print(left.nrows())
+    l_names = left.column("name").to_str_list()
+    l_amts = left.column("amount").to_f64_list()
+    print(f"{l_names[0]}:{l_amts[0]} {l_names[1]}:{l_amts[1]} {l_names[2]}:{l_amts[2]} {l_names[3]}:{l_amts[3]}")
+
+def main():
+    try:
+        run_joins()
+    except CsvError as e:
+        print(e.message)

@@ -1,0 +1,32 @@
+//! stdout: 4 3
+//! stdout: str str f64
+//! stdout: 2 Cara Alice
+//! stdout: 3 2
+//! stdout: name,salary
+//! stdout: Cara,150
+//! stdout: Alice,120
+
+from std.dataframe import DataFrame
+
+def run_pipeline(raw: str) -> DataFrame raises CsvError:
+    df = DataFrame.from_csv(raw)
+    print(df.nrows(), df.ncols())
+    print(df.column("dept").dtype(), df.column("name").dtype(), df.column("salary").dtype())
+
+    high = df.filter(|row| row.f64_or("salary", 0.0) >= 100.0).sort_by("salary", false)
+    names = high.column("name").to_str_list()
+    print(high.nrows(), names[0], names[1])
+
+    fast_gt = df.filter_gt_f64("salary", 90.0)
+    fast_eq = df.filter_eq_str("dept", "eng")
+    print(fast_gt.nrows(), fast_eq.nrows())
+
+    return high.select(["name", "salary"]).head(2)
+
+def main():
+    raw = "dept,name,salary\neng,Alice,120.0\nsales,Bob,80.0\neng,Cara,150.0\nsales,Dan,95.0\n"
+    try:
+        out_df = run_pipeline(raw)
+        print(out_df.to_csv())
+    except CsvError as e:
+        print(e.message)

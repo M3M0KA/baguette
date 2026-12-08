@@ -1,0 +1,39 @@
+//! stdout: eng:3 sales:2
+//! stdout: eng:450 sales:120
+//! stdout: eng:150 sales:60
+//! stdout: eng:100 sales:50
+//! stdout: eng:200 sales:70
+
+from std.dataframe import DataFrame
+
+def run_agg(raw: str) raises CsvError:
+    df = DataFrame.from_csv(raw)
+    gb = df.group_by("dept")
+
+    counts = gb.count()
+    c_dept = counts.column("dept").to_str_list()
+    c_vals = counts.column("count").to_i32_list()
+    print(f"{c_dept[0]}:{c_vals[0]} {c_dept[1]}:{c_vals[1]}")
+
+    sums = gb.sum("salary")
+    s_vals = sums.column("salary").to_f64_list()
+    print(f"{c_dept[0]}:{s_vals[0]} {c_dept[1]}:{s_vals[1]}")
+
+    means = gb.mean("salary")
+    m_vals = means.column("salary").to_f64_list()
+    print(f"{c_dept[0]}:{m_vals[0]} {c_dept[1]}:{m_vals[1]}")
+
+    mins = gb.min("salary")
+    lo_vals = mins.column("salary").to_f64_list()
+    print(f"{c_dept[0]}:{lo_vals[0]} {c_dept[1]}:{lo_vals[1]}")
+
+    maxs = gb.max("salary")
+    hi_vals = maxs.column("salary").to_f64_list()
+    print(f"{c_dept[0]}:{hi_vals[0]} {c_dept[1]}:{hi_vals[1]}")
+
+def main():
+    raw = "dept,salary\neng,100.0\nsales,50.0\neng,200.0\nsales,70.0\neng,150.0\n"
+    try:
+        run_agg(raw)
+    except CsvError as e:
+        print(e.message)
