@@ -1,0 +1,61 @@
+//! stdout: baguette
+//! stdout: 20
+//! stdout: true
+//! stdout: true
+//! stdout: 3
+//! stdout: active,items,name
+//! stdout: {"count":7,"ok":true,"tag":"m6"}
+//! stdout: pretty-ok
+
+import std.json
+from std.json import JsonValue
+
+def load_doc() -> JsonValue raises JsonError:
+    return std.json.parse("{\"name\":\"baguette\",\"active\":true,\"items\":[10,20,null]}")
+
+def main():
+    try:
+        doc = load_doc()
+        match doc.get("name"):
+            Some(v):
+                match v.as_str():
+                    Some(s): print(s)
+                    None: print("bad-str")
+            None: print("missing-name")
+
+        match doc.get("items"):
+            Some(arr):
+                match arr.get_index(1):
+                    Some(n):
+                        match n.as_int():
+                            Some(x): print(x)
+                            None: print("bad-int")
+                    None: print("missing-idx")
+                match arr.get_index(2):
+                    Some(z): print(z.is_null())
+                    None: print("missing-null")
+            None: print("missing-items")
+
+        match doc.get("active"):
+            Some(b):
+                match b.as_bool():
+                    Some(flag): print(flag)
+                    None: print("bad-bool")
+            None: print("missing-active")
+
+        print(doc.len())
+        ks = doc.keys()
+        print(f"{ks[0]},{ks[1]},{ks[2]}")
+
+        built = JsonValue.object({
+            "tag": JsonValue.str("m6"),
+            "count": JsonValue.int(7),
+            "ok": JsonValue.bool(true),
+        })
+        print(std.json.stringify(built))
+
+        pretty = std.json.stringify_pretty(built)
+        if len(pretty) > len(built.to_string()):
+            print("pretty-ok")
+    except JsonError as e:
+        print(e.message)

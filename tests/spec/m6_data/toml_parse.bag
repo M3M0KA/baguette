@@ -1,0 +1,79 @@
+//! stdout: baguette
+//! stdout: localhost
+//! stdout: 16
+//! stdout: prod
+//! stdout: true
+//! stdout: 2
+//! stdout: 8001 8002
+//! stdout: toml-error-caught
+
+import std.toml
+from std.toml import TomlValue
+
+def parse_cfg(text: str) -> TomlValue raises TomlError:
+    return std.toml.parse(text)
+
+def main():
+    doc = "# app config\nname = \"baguette\"\nenabled = true\n\n[database]\nhost = \"localhost\"\nports = [8001, 8002]\nmeta = { env = \"prod\", retries = 3 }\n\n[database.pool]\nmax_size = 16\n"
+    try:
+        cfg = parse_cfg(doc)
+        match cfg.get("name"):
+            Some(v):
+                match v.as_str():
+                    Some(s): print(s)
+                    None: print("bad-name")
+            None: print("missing-name")
+
+        match cfg.get_path("database.host"):
+            Some(v):
+                match v.as_str():
+                    Some(s): print(s)
+                    None: print("bad-host")
+            None: print("missing-host")
+
+        match cfg.get_path("database.pool.max_size"):
+            Some(v):
+                match v.as_int():
+                    Some(n): print(n)
+                    None: print("bad-pool")
+            None: print("missing-pool")
+
+        match cfg.get_path("database.meta.env"):
+            Some(v):
+                match v.as_str():
+                    Some(s): print(s)
+                    None: print("bad-env")
+            None: print("missing-env")
+
+        match cfg.get("enabled"):
+            Some(v):
+                match v.as_bool():
+                    Some(b): print(b)
+                    None: print("bad-bool")
+            None: print("missing-bool")
+
+        match cfg.get_path("database.ports"):
+            Some(v):
+                match v.as_array():
+                    Some(arr):
+                        print(len(arr))
+                        p0 = 0
+                        p1 = 0
+                        match arr[0].as_int():
+                            Some(x): p0 = x
+                            None: p0 = -1
+                        match arr[1].as_int():
+                            Some(x): p1 = x
+                            None: p1 = -1
+                        print(f"{p0} {p1}")
+                    None: print("bad-arr")
+            None: print("missing-ports")
+    except TomlError as e:
+        print(e.message)
+
+    try:
+        _ = parse_cfg("[unclosed\n")
+        print("unexpected")
+    except TomlError as e:
+        if len(e.message) > 0:
+            print("toml-error-caught")

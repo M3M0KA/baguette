@@ -1,0 +1,48 @@
+//! stdout: cafe-A
+//! stdout: sci-ok
+//! stdout: trailing-comma-err
+//! stdout: leading-zero-err
+//! stdout: surrogate-err
+
+import std.json
+from std.json import JsonValue
+
+def try_parse(s: str) -> JsonValue raises JsonError:
+    return std.json.parse(s)
+
+def main():
+    try:
+        v = try_parse("\"cafe-\\u0041\"")
+        match v.as_str():
+            Some(s): print(s)
+            None: print("bad-str")
+
+        n = try_parse("1.25e2")
+        match n.as_f64():
+            Some(f):
+                if f > 124.9 and f < 125.1:
+                    print("sci-ok")
+            None: print("bad-sci")
+    except JsonError as e:
+        print(e.message)
+
+    try:
+        _ = try_parse("[1, 2,]")
+        print("unexpected")
+    except JsonError as e:
+        if len(e.message) > 0:
+            print("trailing-comma-err")
+
+    try:
+        _ = try_parse("01")
+        print("unexpected")
+    except JsonError as e:
+        if len(e.message) > 0:
+            print("leading-zero-err")
+
+    try:
+        _ = try_parse("\"\\uD83D\"")
+        print("unexpected")
+    except JsonError as e:
+        if len(e.message) > 0:
+            print("surrogate-err")

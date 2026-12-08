@@ -1,0 +1,41 @@
+//! stdout: 3
+//! stdout: hello, "world"
+//! stdout: 2
+//! stdout: Alice
+//! stdout: hello, "world"
+//! stdout: roundtrip-ok
+//! stdout: csv-error-caught
+
+import std.csv
+
+def parse_rows(text: str) -> [[str]] raises CsvError:
+    return std.csv.parse(text)
+
+def parse_headers(text: str) -> [{str: str}] raises CsvError:
+    return std.csv.parse_with_header(text)
+
+def main():
+    raw = "name,note,score\r\nAlice,\"hello, \"\"world\"\"\",95\r\nBob,plain,88\r\n"
+    try:
+        rows = parse_rows(raw)
+        print(len(rows))
+        print(rows[1][1])
+
+        records = parse_headers(raw)
+        print(len(records))
+        print(records[0]["name"])
+        print(records[0]["note"])
+
+        out = std.csv.stringify(rows)
+        rows2 = parse_rows(out)
+        if len(rows2) == 3 and rows2[1][1] == "hello, \"world\"" and rows2[2][2] == "88":
+            print("roundtrip-ok")
+    except CsvError as e:
+        print(e.message)
+
+    try:
+        _ = parse_rows("a,\"unterminated")
+        print("unexpected")
+    except CsvError as e:
+        if len(e.message) > 0:
+            print("csv-error-caught")
