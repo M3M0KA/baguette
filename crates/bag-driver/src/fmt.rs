@@ -136,7 +136,7 @@ pub fn format_paths(paths: &[PathBuf], opts: &FmtCliOptions) -> Result<FmtReport
             continue;
         }
 
-        if out.changed || out.formatted != source {
+        if out.changed {
             if opts.check {
                 report.unformatted_files.push(path);
             } else {
@@ -238,6 +238,31 @@ mod tests {
         .unwrap();
         assert_eq!(report.total_files, 1);
         assert!(report.is_ok());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn format_paths_check_passes_on_crlf_formatted_file() {
+        let root = unique_temp_dir("crlf-check");
+        fs::create_dir_all(&root).unwrap();
+        let main_bag = root.join("crlf.bag");
+        fs::write(&main_bag, "def main():\r\n    pass\r\n").unwrap();
+
+        let report = format_paths(
+            std::slice::from_ref(&main_bag),
+            &FmtCliOptions {
+                check: true,
+                ..FmtCliOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(report.total_files, 1);
+        assert!(
+            report.is_ok(),
+            "CRLF-only differences must pass `bag fmt --check`: unformatted={:?}",
+            report.unformatted_files
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

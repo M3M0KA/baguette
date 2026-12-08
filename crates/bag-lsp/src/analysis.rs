@@ -319,21 +319,26 @@ fn normalize_path_key(path: &Path) -> String {
 
 /// Converts a `file://` URI into a local filesystem [`PathBuf`].
 pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    let raw = uri
+    let rest = uri
         .strip_prefix("file:///")
-        .map(|rest| {
-            let decoded = percent_decode(rest);
+        .or_else(|| uri.strip_prefix("file://localhost/"));
+    let raw = match rest {
+        Some(path_part) => {
+            let decoded = percent_decode(path_part);
             // Windows drive letter path: `file:///C:/foo/bar.bag` -> `C:/foo/bar.bag`
-            if decoded.len() >= 2
-                && decoded.as_bytes()[0].is_ascii_alphabetic()
-                && decoded.as_bytes()[1] == b':'
-            {
+            let bytes = decoded.as_bytes();
+            let is_win_drive = bytes.len() >= 2
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && (bytes.len() == 2 || matches!(bytes[2], b'/' | b'\\'));
+            if is_win_drive {
                 decoded
             } else {
                 format!("/{decoded}")
             }
-        })
-        .or_else(|| uri.strip_prefix("file://").map(percent_decode))?;
+        }
+        None => uri.strip_prefix("file://").map(percent_decode)?,
+    };
 
     if raw.is_empty() {
         None
@@ -481,5 +486,61 @@ fn module_name_from_filename(filename: &str) -> String {
         "main".to_owned()
     } else {
         cleaned
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uri_to_path_and_path_to_uri_support_linux_and_windows() {
+        // Linux paths
+        assert_eq!(
+            uri_to_path("file:///home/user/proj/main.bag"),
+            Some(PathBuf::from("/home/user/proj/main.bag"))
+        );
+        assert_eq!(
+            uri_to_path("file:///home/user/my%20proj/main.bag"),
+            Some(PathBuf::from("/home/user/my proj/main.bag"))
+        );
+        assert_eq!(
+            uri_to_path("file://localhost/home/user/proj/main.bag"),
+            Some(PathBuf::from("/home/user/proj/main.bag"))
+        );
+        assert_eq!(
+            path_to_uri(Path::new("/home/user/proj/main.bag")),
+            "file:///home/user/proj/main.bag"
+        );
+        assert_eq!(
+            path_to_uri(Path::new("/home/user/my proj/main.bag")),
+            "file:///home/user/my%20proj/main.bag"
+        );
+
+        // Windows paths
+        assert_eq!(
+            uri_to_path("file:///C:/dev/proj/main.bag"),
+            Some(PathBuf::from("C:/dev/proj/main.bag"))
+        );
+        assert_eq!(
+            uri_to_path("file:///c%3A/dev/my%20proj/main.bag"),
+            Some(PathBuf::from("c:/dev/my proj/main.bag"))
+        );
+        assert_eq!(
+            uri_to_path("file://localhost/C:/dev/proj/main.bag"),
+            Some(PathBuf::from("C:/dev/proj/main.bag"))
+        );
+        assert_eq!(
+            path_to_uri(Path::new("C:/dev/proj/main.bag")),
+            "file:///C:/dev/proj/main.bag"
+        );
+        assert_eq!(
+            path_to_uri(Path::new(r"C:\dev\proj\main.bag")),
+            "file:///C:/dev/proj/main.bag"
+        );
+
+        // Non-file / empty URIs
+        assert_eq!(uri_to_path("file://"), None);
+        assert_eq!(uri_to_path("untitled:Untitled-1"), None);
     }
 }

@@ -15,13 +15,21 @@ pub fn default_target_triple() -> &'static str {
     {
         "aarch64-pc-windows-msvc"
     }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", not(target_env = "musl")))]
     {
         "x86_64-unknown-linux-gnu"
     }
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "musl"))]
+    {
+        "x86_64-unknown-linux-musl"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64", not(target_env = "musl")))]
     {
         "aarch64-unknown-linux-gnu"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "musl"))]
+    {
+        "aarch64-unknown-linux-musl"
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
@@ -608,4 +616,25 @@ pub fn format_llvm_cstring(s: &str) -> (String, usize) {
     }
     out.push_str("\\00");
     (out, bytes.len() + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_triples_and_datalayouts_cover_linux_windows_and_macos() {
+        let host = default_target_triple();
+        assert!(!host.is_empty());
+        assert!(!datalayout_for_triple(host).is_empty());
+
+        assert!(datalayout_for_triple("x86_64-unknown-linux-gnu").starts_with("e-m:e-p270:32:32"));
+        assert!(datalayout_for_triple("aarch64-unknown-linux-gnu").starts_with("e-m:e-i8:8:32"));
+        assert!(datalayout_for_triple("x86_64-unknown-linux-musl").starts_with("e-m:e-p270:32:32"));
+        assert!(datalayout_for_triple("aarch64-unknown-linux-musl").starts_with("e-m:e-i8:8:32"));
+        assert!(datalayout_for_triple("x86_64-pc-windows-msvc").starts_with("e-m:w-p270:32:32"));
+        assert!(datalayout_for_triple("aarch64-pc-windows-msvc").starts_with("e-m:w-p:64:64"));
+        assert!(datalayout_for_triple("aarch64-apple-darwin").starts_with("e-m:o-i64:64"));
+        assert!(datalayout_for_triple("x86_64-apple-darwin").starts_with("e-m:o-p270:32:32"));
+    }
 }

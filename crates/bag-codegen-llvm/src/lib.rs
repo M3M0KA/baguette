@@ -15,7 +15,8 @@ use bag_bir::BirModule;
 use bag_diag::DiagnosticBag;
 
 pub use toolchain::{
-    compile_ir_to_native, discover_llvm_tools, NativeCompileError, NativeCompileOutput,
+    collect_linux_llvm_dirs, compile_ir_to_native, discover_llvm_tools, discover_llvm_tools_with,
+    fallback_llvm_dirs, NativeCompileError, NativeCompileOutput,
 };
 pub use types::{datalayout_for_triple, default_target_triple};
 pub use verifier::verify_llvm_ir;

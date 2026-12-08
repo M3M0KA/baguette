@@ -212,7 +212,7 @@ pub fn compile_and_run_rust_with_externs(
 ) -> Result<Vec<String>, String> {
     let temp = TempDirGuard::new("bag_spec_run")?;
     let rs_path = temp.path.join("main.rs");
-    let exe_name = if cfg!(windows) { "main.exe" } else { "main" };
+    let exe_name = format!("main{}", std::env::consts::EXE_SUFFIX);
     let exe_path = temp.path.join(exe_name);
 
     fs::write(&rs_path, rust_source)
