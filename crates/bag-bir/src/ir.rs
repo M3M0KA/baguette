@@ -559,6 +559,15 @@ pub enum BirExprKind {
         body: Vec<BirStmt>,
         tail: Option<Box<BirExpr>>,
     },
+    /// Closure / lambda expression (`|x: i32| -> i32 { ... }` or `move |...| { ... }`).
+    Closure {
+        params: Vec<(LocalId, String, BirType)>,
+        ret_ty: BirType,
+        body: Box<BirExpr>,
+        is_move: bool,
+    },
+    /// External module constant or path reference (e.g. `std::math::PI`).
+    ExternalPath(String),
     InlineRust {
         code: String,
     },

@@ -1,0 +1,19 @@
+//! stdout: 3
+//! stdout: 9
+//! stdout: 7
+//! stdout: 4
+//! stdout: true
+//! stdout: false
+
+import std.math
+import std.fs
+import std.math as m
+from std.math import max, PI
+
+def main():
+    print(std.math.min(3, 8))
+    print(max(4, 9))
+    print(m.abs(-7))
+    print(std.math.sqrt(16.0) as int)
+    print(PI > 3.14 and m.PI > 3.14)
+    print(std.fs.exists("__definitely_missing_bag_m6_bootstrap_file__.txt"))

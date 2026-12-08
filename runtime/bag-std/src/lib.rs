@@ -6,46 +6,38 @@
 //! Also exposes [`EMBEDDED_PRELUDE`] so standalone `rustc` invocations can compile generated
 //! `.rs` files directly without needing a Cargo manifest.
 
-use std::fmt;
+pub mod collections;
+pub mod data;
+pub mod errors;
+pub mod http;
+pub mod json_traits;
+pub mod os_fs;
+pub mod sync_net;
+pub mod text_util;
 
-/// Runtime I/O error type exposed to Baguette programs.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IoError {
-    pub message: String,
-}
-
-impl IoError {
-    #[inline]
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-        }
-    }
-}
-
-impl fmt::Display for IoError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for IoError {}
-
-impl From<std::io::Error> for IoError {
-    fn from(err: std::io::Error) -> Self {
-        Self {
-            message: err.to_string(),
-        }
-    }
-}
+pub use errors::{
+    CsvError, HttpError, IoError, JsonError, NetError, ParseError, ProcessError, RegexError,
+    TomlError,
+};
+pub use json_traits::{BagFromJson, BagToJson};
 
 pub mod prelude {
-    use std::collections::HashMap;
-    use std::fmt::Display;
-    use std::hash::Hash;
-    use std::ops::{Range, RangeInclusive};
+    pub use std::cell::RefCell;
+    pub use std::collections::HashMap;
+    pub use std::fmt::{self, Display};
+    pub use std::hash::Hash;
+    pub use std::ops::{
+        Add, BitAnd, BitOr, BitXor, Div, Mul, Neg, Not, Range, RangeInclusive, Rem, Shl, Shr, Sub,
+    };
+    pub use std::rc::Rc;
+    pub use std::sync::{Arc, Mutex, RwLock};
 
-    pub use super::IoError;
+    pub use super::errors::{
+        CsvError, HttpError, IoError, JsonError, NetError, ParseError, ProcessError, RegexError,
+        TomlError,
+    };
+    pub use super::fs;
+    pub use super::json_traits::{BagFromJson, BagToJson};
 
     /// Prints a single displayable value followed by a newline (`print(x)` in Baguette).
     #[inline]
@@ -611,5 +603,30 @@ mod tests {
         assert!(res.is_err());
         assert!(!res.unwrap_err().to_string().is_empty());
         assert!(EMBEDDED_PRELUDE.contains("pub fn bag_print"));
+    }
+
+    #[test]
+    fn standard_errors_and_json_traits_roundtrip() {
+        let e = JsonError::new("bad token");
+        assert_eq!(e.to_string(), "bad token");
+        let pe = ParseError::new("nan");
+        assert_eq!(pe.message, "nan");
+
+        assert_eq!(42i32.to_json(), "42");
+        assert_eq!(i32::from_json(" 42 ").unwrap(), 42);
+        assert_eq!(true.to_json(), "true");
+        assert!(!bool::from_json("false").unwrap());
+        assert_eq!("hi \"world\"\n".to_json(), "\"hi \\\"world\\\"\\n\"");
+        assert_eq!(
+            String::from_json("\"hi \\\"world\\\"\\n\"").unwrap(),
+            "hi \"world\"\n"
+        );
+        let xs = vec![1i32, 2, 3];
+        let j = xs.to_json();
+        assert_eq!(j, "[1,2,3]");
+        assert_eq!(Vec::<i32>::from_json(&j).unwrap(), xs);
+        assert_eq!(Option::<i32>::None.to_json(), "null");
+        assert_eq!(Option::<i32>::from_json("null").unwrap(), None);
+        assert_eq!(Option::<i32>::from_json("7").unwrap(), Some(7));
     }
 }

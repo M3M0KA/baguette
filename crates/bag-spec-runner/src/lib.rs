@@ -6,7 +6,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bag_diag::LintKind;
-use bag_driver::{compile_source, CompileOptions};
+use bag_driver::{
+    compile_source, default_std_cache_dir, ensure_bag_std_rlib, find_bag_std_src_dir,
+    CodegenConfig, CompileOptions,
+};
 use bag_token::BlockStyle;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -198,6 +201,15 @@ impl Drop for TempDirGuard {
 /// Compiles `rust_source` with `rustc` in a temporary directory, executes the binary,
 /// and returns its stdout lines (with `\r\n` normalized to `\n`).
 pub fn compile_and_run_rust(rust_source: &str) -> Result<Vec<String>, String> {
+    compile_and_run_rust_with_externs(rust_source, &[])
+}
+
+/// Compiles `rust_source` with optional `--extern <name>=<rlib>` arguments, executes the binary,
+/// and returns its stdout lines (with `\r\n` normalized to `\n`).
+pub fn compile_and_run_rust_with_externs(
+    rust_source: &str,
+    externs: &[(String, PathBuf)],
+) -> Result<Vec<String>, String> {
     let temp = TempDirGuard::new("bag_spec_run")?;
     let rs_path = temp.path.join("main.rs");
     let exe_name = if cfg!(windows) { "main.exe" } else { "main" };
@@ -206,12 +218,17 @@ pub fn compile_and_run_rust(rust_source: &str) -> Result<Vec<String>, String> {
     fs::write(&rs_path, rust_source)
         .map_err(|e| format!("failed to write {}: {e}", rs_path.display()))?;
 
-    let rustc_out = Command::new("rustc")
-        .arg("--edition")
+    let mut cmd = Command::new("rustc");
+    cmd.arg("--edition")
         .arg("2021")
         .arg(&rs_path)
         .arg("-o")
-        .arg(&exe_path)
+        .arg(&exe_path);
+    for (crate_name, rlib_path) in externs {
+        cmd.arg("--extern")
+            .arg(format!("{crate_name}={}", rlib_path.display()));
+    }
+    let rustc_out = cmd
         .output()
         .map_err(|e| format!("failed to invoke `rustc`: {e}"))?;
 
@@ -243,6 +260,16 @@ pub fn run_case(case: &SpecCase) -> SpecOutcome {
         return SpecOutcome::Pending(reason.clone());
     }
 
+    let use_extern_bag_std = find_bag_std_src_dir().is_some();
+    let externs: Vec<(String, PathBuf)> = if use_extern_bag_std {
+        match ensure_bag_std_rlib(&default_std_cache_dir(), false) {
+            Ok(rlib) => vec![("bag_std".to_owned(), rlib)],
+            Err(err) => return SpecOutcome::Failed(err),
+        }
+    } else {
+        Vec::new()
+    };
+
     let name = case.path.to_string_lossy().replace('\\', "/");
     let mut result = compile_source(
         &name,
@@ -250,7 +277,10 @@ pub fn run_case(case: &SpecCase) -> SpecOutcome {
         &CompileOptions {
             strict: case.header.strict,
             project_style: case.header.project_style,
-            ..CompileOptions::default()
+            codegen: CodegenConfig {
+                link_extern_bag_std: use_extern_bag_std,
+                ..CodegenConfig::default()
+            },
         },
     );
 
@@ -269,7 +299,7 @@ pub fn run_case(case: &SpecCase) -> SpecOutcome {
                 &result.span_table,
                 &mut result.diagnostics,
                 Some(&temp.path),
-                &[],
+                &externs,
             );
         }
     }
@@ -332,7 +362,7 @@ pub fn run_case(case: &SpecCase) -> SpecOutcome {
                 "expected stdout, but codegen emitted empty Rust source".to_owned(),
             );
         }
-        match compile_and_run_rust(&result.codegen.rust_source) {
+        match compile_and_run_rust_with_externs(&result.codegen.rust_source, &externs) {
             Ok(actual_lines) => {
                 if actual_lines != case.header.expected_stdout {
                     return SpecOutcome::Failed(format!(

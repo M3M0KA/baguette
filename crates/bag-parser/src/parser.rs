@@ -189,7 +189,11 @@ impl<'src, 'tok, 'diag> Parser<'src, 'tok, 'diag> {
     pub fn at_stmt_end(&self) -> bool {
         matches!(
             self.peek_kind(),
-            TokenKind::Newline | TokenKind::Semicolon | TokenKind::BlockClose | TokenKind::Eof
+            TokenKind::Newline
+                | TokenKind::Semicolon
+                | TokenKind::BlockClose
+                | TokenKind::RBrace
+                | TokenKind::Eof
         )
     }
 

@@ -1,5 +1,6 @@
 //! Zero-dependency `bag.toml` manifest parser and project discovery.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fmt;
 use std::fs;
@@ -45,11 +46,22 @@ impl FromStr for BackendKind {
     }
 }
 
+/// External Rust crate dependency declared under `[dependencies]` in `bag.toml` (Lane 8 hook).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DependencySpec {
+    pub version: Option<String>,
+    pub path: Option<String>,
+    pub features: Vec<String>,
+    pub default_features: Option<bool>,
+    pub bagi_shim: Option<String>,
+}
+
 /// Parsed `bag.toml` project manifest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BagManifest {
     pub package: PackageConfig,
     pub profile: ProfileConfig,
+    pub dependencies: BTreeMap<String, DependencySpec>,
 }
 
 impl BagManifest {
@@ -349,6 +361,18 @@ pub fn parse_manifest(input: &str) -> Result<BagManifest, String> {
                 }
                 _ => {}
             },
+            "dependencies" => {
+                // Phase M6-0 basic string version hook; Lane 8 (`crate-interop`) extends with inline tables.
+                if let TomlValue::Str(ver) = val {
+                    manifest.dependencies.insert(
+                        key,
+                        DependencySpec {
+                            version: Some(ver),
+                            ..DependencySpec::default()
+                        },
+                    );
+                }
+            }
             "" => {
                 return Err(format!(
                     "line {line_num}: key `{key}` must appear inside a `[section]`"

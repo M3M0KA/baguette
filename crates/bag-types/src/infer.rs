@@ -135,6 +135,10 @@ pub(crate) enum Ty {
         kind: SmartPtrKind,
         inner: Box<Ty>,
     },
+    Named {
+        name: String,
+        args: Vec<Ty>,
+    },
     Opaque(String),
     Error,
 }
@@ -257,6 +261,14 @@ impl Ty {
                 }
             }
             Ty::SmartPtr { kind, inner } => format!("{}<{}>", kind.as_str(), inner.display_name()),
+            Ty::Named { name, args } => {
+                if args.is_empty() {
+                    name.clone()
+                } else {
+                    let s: Vec<_> = args.iter().map(Ty::display_name).collect();
+                    format!("{name}[{}]", s.join(", "))
+                }
+            }
             Ty::Opaque(name) => name.clone(),
             Ty::Error => "<error>".to_owned(),
         }
@@ -384,6 +396,10 @@ impl Unifier {
                 err: err.map(|e| Box::new(self.resolve_deep(&e))),
             },
             Ty::SmartPtr { kind, inner } => Ty::smart_ptr(kind, self.resolve_deep(&inner)),
+            Ty::Named { name, args } => Ty::Named {
+                name,
+                args: args.iter().map(|a| self.resolve_deep(a)).collect(),
+            },
             other => other,
         }
     }
@@ -409,7 +425,10 @@ impl Unifier {
                 self.collect_free_vars(&key, out);
                 self.collect_free_vars(&value, out);
             }
-            Ty::Tuple(elems) | Ty::Struct { args: elems, .. } | Ty::Enum { args: elems, .. } => {
+            Ty::Tuple(elems)
+            | Ty::Struct { args: elems, .. }
+            | Ty::Enum { args: elems, .. }
+            | Ty::Named { args: elems, .. } => {
                 for e in &elems {
                     self.collect_free_vars(e, out);
                 }
@@ -490,6 +509,13 @@ impl Unifier {
             Ty::SmartPtr { kind, inner } => {
                 Ty::smart_ptr(kind, self.substitute_vars(&inner, subst))
             }
+            Ty::Named { name, args } => Ty::Named {
+                name,
+                args: args
+                    .iter()
+                    .map(|a| self.substitute_vars(a, subst))
+                    .collect(),
+            },
             other => other,
         }
     }
@@ -556,6 +582,13 @@ impl Unifier {
             Ty::SmartPtr { kind, inner } => {
                 Ty::smart_ptr(kind, self.substitute_type_params(&inner, subst))
             }
+            Ty::Named { name, args } => Ty::Named {
+                name,
+                args: args
+                    .iter()
+                    .map(|a| self.substitute_type_params(a, subst))
+                    .collect(),
+            },
             other => other,
         }
     }
@@ -571,9 +604,10 @@ impl Unifier {
             Ty::Dict { key, value } => {
                 self.occurs_in(needle, &key) || self.occurs_in(needle, &value)
             }
-            Ty::Tuple(elems) | Ty::Struct { args: elems, .. } | Ty::Enum { args: elems, .. } => {
-                elems.iter().any(|e| self.occurs_in(needle, e))
-            }
+            Ty::Tuple(elems)
+            | Ty::Struct { args: elems, .. }
+            | Ty::Enum { args: elems, .. }
+            | Ty::Named { args: elems, .. } => elems.iter().any(|e| self.occurs_in(needle, e)),
             Ty::FnPtr { params, ret, err } => {
                 params.iter().any(|p| self.occurs_in(needle, p))
                     || self.occurs_in(needle, &ret)
@@ -685,6 +719,21 @@ impl Unifier {
                         y.map(|t| *t).unwrap_or(Ty::Unit),
                     ))),
                 }
+            }
+            (
+                Ty::Named {
+                    name: n1,
+                    args: a1,
+                },
+                Ty::Named {
+                    name: n2,
+                    args: a2,
+                },
+            ) if n1 == n2 && a1.len() == a2.len() => {
+                for (x, y) in a1.iter().zip(a2.iter()) {
+                    self.unify(x, y)?;
+                }
+                Ok(())
             }
             (lhs, rhs) => Err(Box::new((lhs, rhs))),
         }
@@ -825,6 +874,10 @@ impl Unifier {
                 }
             }
             Ty::SmartPtr { kind, inner } => BirType::smart_ptr(kind, self.lower_to_bir(&inner)),
+            Ty::Named { name, args } => BirType::Named {
+                name,
+                type_args: args.iter().map(|a| self.lower_to_bir(a)).collect(),
+            },
             Ty::Opaque(name) => BirType::Opaque(name),
         }
     }

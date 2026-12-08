@@ -10,7 +10,8 @@ use bag_bir::{
 
 use crate::{
     build_fn_param_modes, builtin_arg_mode, is_copy_type, is_interior_mut_ptr, resolve_method_fn,
-    root_expr_local, root_place_local, stdlib_method_modes, strip_ownership_wrappers,
+    root_expr_local, root_place_local, stdlib_external_arg_modes, stdlib_method_arg_modes,
+    strip_ownership_wrappers,
 };
 
 fn join_mode(a: BorrowMode, b: BorrowMode) -> BorrowMode {
@@ -564,14 +565,13 @@ fn analyze_expr_for_borrows(
                         analyze_expr_for_borrows(arg, am, func, module, modes, param_idx, observed);
                     }
                 } else {
-                    let (recv_m, arg_m) = stdlib_method_modes(&receiver.ty, name);
+                    let (recv_m, arg_ms) = stdlib_method_arg_modes(&receiver.ty, name, args.len());
                     analyze_expr_for_borrows(
                         receiver, recv_m, func, module, modes, param_idx, observed,
                     );
-                    for arg in args {
-                        analyze_expr_for_borrows(
-                            arg, arg_m, func, module, modes, param_idx, observed,
-                        );
+                    for (i, arg) in args.iter().enumerate() {
+                        let am = arg_ms.get(i).copied().unwrap_or(BorrowMode::Owned);
+                        analyze_expr_for_borrows(arg, am, func, module, modes, param_idx, observed);
                     }
                 }
             }
@@ -583,15 +583,10 @@ fn analyze_expr_for_borrows(
                 }
             }
             BirCallee::External(name) => {
-                let default_m = if name == "fs::read" {
-                    BorrowMode::SharedRef
-                } else {
-                    BorrowMode::Owned
-                };
-                for arg in args {
-                    analyze_expr_for_borrows(
-                        arg, default_m, func, module, modes, param_idx, observed,
-                    );
+                let arg_ms = stdlib_external_arg_modes(name, args.len());
+                for (i, arg) in args.iter().enumerate() {
+                    let m = arg_ms.get(i).copied().unwrap_or(BorrowMode::Owned);
+                    analyze_expr_for_borrows(arg, m, func, module, modes, param_idx, observed);
                 }
             }
             BirCallee::Value(callee_val) => {
@@ -777,6 +772,18 @@ fn analyze_expr_for_borrows(
             }
             analyze_stmts_for_borrows(body, func, module, modes, param_idx, observed);
         }
+        BirExprKind::Closure { body, .. } => {
+            analyze_expr_for_borrows(
+                body,
+                BorrowMode::Owned,
+                func,
+                module,
+                modes,
+                param_idx,
+                observed,
+            );
+        }
+        BirExprKind::ExternalPath(_) => {}
         BirExprKind::InlineRust { code } => {
             for (i, p) in func.params.iter().enumerate() {
                 if !p.name.is_empty() && code.contains(&p.name) {
@@ -902,14 +909,21 @@ fn expr_consumes_local(
                             && expr_consumes_local(a, target, true, module, modes)
                     })
                 } else {
-                    let (rm, am) = stdlib_method_modes(&receiver.ty, name);
+                    let (rm, ams) = stdlib_method_arg_modes(&receiver.ty, name, args.len());
                     (rm == BorrowMode::Owned
                         && expr_consumes_local(receiver, target, true, module, modes))
-                        || (am == BorrowMode::Owned
-                            && args
-                                .iter()
-                                .any(|a| expr_consumes_local(a, target, true, module, modes)))
+                        || args.iter().enumerate().any(|(i, a)| {
+                            ams.get(i).copied().unwrap_or(BorrowMode::Owned) == BorrowMode::Owned
+                                && expr_consumes_local(a, target, true, module, modes)
+                        })
                 }
+            }
+            BirCallee::External(name) => {
+                let ams = stdlib_external_arg_modes(name, args.len());
+                args.iter().enumerate().any(|(i, a)| {
+                    ams.get(i).copied().unwrap_or(BorrowMode::Owned) == BorrowMode::Owned
+                        && expr_consumes_local(a, target, true, module, modes)
+                })
             }
             BirCallee::Builtin(_) => false,
             _ => args
@@ -1129,8 +1143,7 @@ fn collect_expr_mutated_locals(
                             let am = ms.map(|v| v[1.min(v.len())..].to_vec()).unwrap_or_default();
                             (rm, am)
                         } else {
-                            let (rm, am) = stdlib_method_modes(&receiver.ty, name);
-                            (rm, vec![am; args.len()])
+                            stdlib_method_arg_modes(&receiver.ty, name, args.len())
                         };
 
                     if recv_mode == BorrowMode::MutRef
@@ -1242,6 +1255,12 @@ fn collect_expr_mutated_locals(
         BirExprKind::Spawn { body, .. } => {
             collect_mutated_locals(body, func, module, fn_modes, mutated);
         }
-        BirExprKind::Lit(_) | BirExprKind::Local(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Closure { body, .. } => {
+            collect_expr_mutated_locals(body, func, module, fn_modes, mutated);
+        }
+        BirExprKind::Lit(_)
+        | BirExprKind::Local(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }

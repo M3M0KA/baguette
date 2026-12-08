@@ -1017,6 +1017,60 @@ impl<'a> Formatter<'a> {
         }
     }
 
+    fn format_inline_stmt(&mut self, stmt_id: StmtId) {
+        let stmt = self.arena.stmt(stmt_id).clone();
+        match &stmt.kind {
+            StmtKind::Let { pattern, ty, value } => {
+                self.w.push_str("let ");
+                self.format_pattern(*pattern);
+                if let Some(t) = ty {
+                    self.w.push_str(": ");
+                    self.format_type(*t);
+                }
+                self.w.push_str(" = ");
+                self.format_expr(*value);
+            }
+            StmtKind::Assign { target, ty, value } => {
+                self.format_expr(*target);
+                if let Some(t) = ty {
+                    self.w.push_str(": ");
+                    self.format_type(*t);
+                }
+                self.w.push_str(" = ");
+                self.format_expr(*value);
+            }
+            StmtKind::AugAssign { target, op, value } => {
+                self.format_expr(*target);
+                self.w.push_char(' ');
+                self.w.push_str(aug_assign_op_str(*op));
+                self.w.push_char(' ');
+                self.format_expr(*value);
+            }
+            StmtKind::Expr(expr) => self.format_expr(*expr),
+            StmtKind::Return(opt_expr) => {
+                self.w.push_str("return");
+                if let Some(e) = opt_expr {
+                    self.w.push_char(' ');
+                    self.format_expr(*e);
+                }
+            }
+            StmtKind::Raise(expr) => {
+                self.w.push_str("raise ");
+                self.format_expr(*expr);
+            }
+            StmtKind::Break(opt_expr) => {
+                self.w.push_str("break");
+                if let Some(e) = opt_expr {
+                    self.w.push_char(' ');
+                    self.format_expr(*e);
+                }
+            }
+            StmtKind::Continue => self.w.push_str("continue"),
+            StmtKind::Pass => self.w.push_str("pass"),
+            _ => self.format_stmt(stmt_id),
+        }
+    }
+
     fn format_stmt(&mut self, stmt_id: StmtId) {
         let stmt = self.arena.stmt(stmt_id).clone();
         let stmt_indent = self.trivia.line_indent(self.source, stmt.span.start);
@@ -1647,8 +1701,29 @@ impl<'a> Formatter<'a> {
                     self.w.push_str(" -> ");
                     self.format_type(*rt);
                 }
-                self.w.push_str(": ");
-                self.format_expr(*body);
+                if let ExprKind::Block(block) = &self.arena.expr(*body).kind {
+                    let stmts = block.stmts.clone();
+                    let tail = block.tail;
+                    self.w.push_str(" { ");
+                    let mut first = true;
+                    for sid in stmts {
+                        if !first {
+                            self.w.push_str("; ");
+                        }
+                        first = false;
+                        self.format_inline_stmt(sid);
+                    }
+                    if let Some(t) = tail {
+                        if !first {
+                            self.w.push_str("; ");
+                        }
+                        self.format_expr(t);
+                    }
+                    self.w.push_str(" }");
+                } else {
+                    self.w.push_str(": ");
+                    self.format_expr(*body);
+                }
             }
             ExprKind::IfExpr {
                 cond,

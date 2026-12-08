@@ -96,6 +96,7 @@ pub struct TypedModule {
 
 mod checker;
 mod infer;
+pub mod modules;
 mod scc;
 
 /// Type-checks `module` and infers all omitted annotations.

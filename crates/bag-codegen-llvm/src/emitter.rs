@@ -2276,6 +2276,24 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
                 self.push_comment("unsafe block expr");
                 self.lower_block_expr(body, tail.as_deref(), &expr.ty)
             }
+            BirExprKind::Closure { .. } => {
+                self.push_comment("closure expr lowered as null fn ptr in direct LLVM backend");
+                let llvm_ty = self.m.types.llvm_value_type(&expr.ty);
+                LoweredVal {
+                    llvm_ty,
+                    operand: "zeroinitializer".to_owned(),
+                    bir_ty: expr.ty.clone(),
+                }
+            }
+            BirExprKind::ExternalPath(path) => {
+                self.push_comment(format!("external path: {path}"));
+                let llvm_ty = self.m.types.llvm_value_type(&expr.ty);
+                LoweredVal {
+                    llvm_ty,
+                    operand: "zeroinitializer".to_owned(),
+                    bir_ty: expr.ty.clone(),
+                }
+            }
             BirExprKind::InlineRust { code } => {
                 self.push_comment(format!("inline rust expr skipped: {code}"));
                 self.m.diagnostics.emit(
@@ -4519,6 +4537,10 @@ fn scan_expr_types(expr: &BirExpr, types: &mut TypeContext) {
                 scan_stmt_types(s, types);
             }
         }
-        BirExprKind::Lit(_) | BirExprKind::Local(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Closure { body, .. } => scan_expr_types(body, types),
+        BirExprKind::Lit(_)
+        | BirExprKind::Local(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }

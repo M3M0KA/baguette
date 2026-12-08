@@ -4,6 +4,7 @@
 //! round-trip and records generated-line to `.bag` [`Span`] mappings for `bag-diagmap`.
 
 mod emitter;
+pub mod multi_module;
 
 use bag_bir::BirModule;
 use bag_diag::DiagnosticBag;
@@ -16,7 +17,13 @@ pub struct CodegenConfig {
     pub emit_line_directives: bool,
     /// Pretty-format generated Rust (optional `--pretty` flag).
     pub pretty: bool,
+    /// Link against an externally compiled `libbag_std.rlib` (`extern crate bag_std; use bag_std::prelude::*;`)
+    /// instead of inlining `bag_std::EMBEDDED_PRELUDE`.
+    pub link_extern_bag_std: bool,
 }
+
+/// Alias for [`CodegenConfig`].
+pub type CodegenOptions = CodegenConfig;
 
 /// Mapping from a 1-indexed generated Rust `(line, col)` to its original `.bag` [`Span`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

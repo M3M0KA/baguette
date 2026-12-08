@@ -11,6 +11,7 @@ bag-diag.workspace = true
 bag-ast.workspace = true
 bag-resolve.workspace = true
 bag-bir.workspace = true
+bag-std-registry.workspace = true
 
 [lints]
 workspace = true

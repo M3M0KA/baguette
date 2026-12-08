@@ -1,0 +1,30 @@
+//! stdout: 10
+//! stdout: 42
+//! stdout: 12
+//! stdout: 15
+//! stdout: 14
+//! stdout: 15
+//! stdout: 10
+//! stdout: 123
+
+def apply(x: int, f: (int) -> int) -> int:
+    return f(x)
+
+def combine(a: int, b: int, f: (int, int) -> int) -> int:
+    return f(a, b)
+
+def make_adder(n: int) -> (int) -> int:
+    return |x: int| -> int: x + n
+
+def main():
+    print(apply(5, |x| x * 2))
+    print(combine(10, 32, |a, b| a + b))
+    typed_fn = |x: int| -> int: x + 7
+    print(typed_fn(5))
+    print(apply(5, fn(x) => x * 3))
+    print(apply(6, |x| { y = x + 1; return y * 2 }))
+    offset = 10
+    print(apply(5, |x| x + offset))
+    print(offset)
+    add100 = make_adder(100)
+    print(add100(23))

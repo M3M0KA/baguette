@@ -75,6 +75,14 @@ pub fn format_type(ty: &BirType) -> String {
             SmartPtrKind::ArcRwLock => format!("Arc<RwLock<{}>>", format_type(inner)),
         },
         BirType::Ref { mode, inner } => format!("{}{}", mode.as_prefix(), format_type(inner)),
+        BirType::Named { name, type_args } => {
+            if type_args.is_empty() {
+                name.clone()
+            } else {
+                let args: Vec<String> = type_args.iter().map(format_type).collect();
+                format!("{name}[{}]", args.join(", "))
+            }
+        }
         BirType::Opaque(name) => name.clone(),
     }
 }
@@ -707,6 +715,25 @@ pub fn format_expr(expr: &BirExpr) -> String {
             let t = tail.as_ref().map(|e| format_expr(e)).unwrap_or_default();
             format!("unsafe({t})")
         }
+        BirExprKind::Closure {
+            params,
+            ret_ty,
+            body,
+            is_move,
+        } => {
+            let mv = if *is_move { "move " } else { "" };
+            let ps: Vec<String> = params
+                .iter()
+                .map(|(id, name, ty)| format!("{id}/{name}: {}", format_type(ty)))
+                .collect();
+            format!(
+                "{mv}|{}| -> {} {{ {} }}",
+                ps.join(", "),
+                format_type(ret_ty),
+                format_expr(body)
+            )
+        }
+        BirExprKind::ExternalPath(path) => format!("@ext::{path}"),
         BirExprKind::InlineRust { code } => format!("inline_rust({code:?})"),
     }
 }

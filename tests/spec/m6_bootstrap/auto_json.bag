@@ -1,0 +1,52 @@
+//! stdout: {"x":10,"y":20,"label":"origin","active":true,"tags":[1,2,3]}
+//! stdout: 10 20 origin true 3
+//! stdout: ok-error
+//! stdout: "Red"
+//! stdout: true
+
+struct Point:
+    x: int
+    y: int
+    label: str
+    active: bool
+    tags: [int]
+
+enum Color:
+    Red
+    Rgb(r: int, g: int, b: int)
+
+def roundtrip_point(p: Point) -> Point raises JsonError:
+    raw = p.to_json()
+    print(raw)
+    return Point.from_json(raw)
+
+def parse_bad() -> Point raises JsonError:
+    return Point.from_json("not-json")
+
+def roundtrip_color(c: Color) -> Color raises JsonError:
+    raw = c.to_json()
+    print(raw)
+    return Color.from_json(raw)
+
+def main():
+    p = Point(10, 20, "origin", true, [1, 2, 3])
+    try:
+        p2 = roundtrip_point(p)
+        print(f"{p2.x} {p2.y} {p2.label} {p2.active} {len(p2.tags)}")
+    except JsonError as e:
+        print(e.message)
+
+    try:
+        _ = parse_bad()
+        print("unexpected")
+    except JsonError as e:
+        if len(e.message) > 0:
+            print("ok-error")
+
+    try:
+        c2 = roundtrip_color(Color.Red)
+        match c2:
+            Color.Red: print("true")
+            _: print("false")
+    except JsonError as e:
+        print(e.message)

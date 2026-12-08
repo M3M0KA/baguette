@@ -254,6 +254,13 @@ fn type_supports(
             TraitQuery::Debug | TraitQuery::Clone | TraitQuery::PartialEq
         ),
 
+        BirType::Named { name, .. } => match query {
+            TraitQuery::Debug | TraitQuery::Clone => true,
+            _ => bag_std_registry::StdRegistry::global()
+                .find_type(name)
+                .is_some_and(|t| t.is_copy),
+        },
+
         BirType::Opaque(_) => false,
 
         BirType::FnPtr { params, .. } => match query {
@@ -392,6 +399,7 @@ fn type_supports_default(ty: &BirType, struct_defaults: &HashMap<StructId, bool>
         | BirType::FnPtr { .. }
         | BirType::Ref { .. }
         | BirType::Enum { .. }
+        | BirType::Named { .. }
         | BirType::Opaque(_) => false,
 
         BirType::Tuple(elems) => {

@@ -56,6 +56,34 @@ pub struct DefInfo {
     pub span: Span,
 }
 
+/// Canonical import target recorded for [`DefKind::Import`] definitions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportTarget {
+    /// Root `std` namespace (`import std.math` binds `std` so `std.math.min` resolves).
+    StdRoot,
+    /// Specific `std.<module>` namespace (`import std.math as m`, or legacy `import fs`).
+    StdModule { module: String },
+    /// Specific item imported from `std.<module>` (`from std.math import min`).
+    StdItem { module: String, item: String },
+    /// Root `rust` extern-crate namespace (`import rust.serde_json` binds `rust`).
+    RustRoot,
+    /// External Rust crate or submodule (`import rust.serde_json as sj`).
+    RustCrate {
+        crate_name: String,
+        subpath: Vec<String>,
+    },
+    /// Specific item imported from an external Rust crate (`from rust.serde_json import Value`).
+    RustItem {
+        crate_name: String,
+        subpath: Vec<String>,
+        item: String,
+    },
+    /// Local `.bag` module (`import utils`, `import models.user as u`) — expanded by Lane 7.
+    LocalModule { path: Vec<String> },
+    /// Specific item imported from a local `.bag` module (`from utils import helper`).
+    LocalItem { path: Vec<String>, item: String },
+}
+
 /// Complete name-resolution map produced by [`resolve`] and consumed by `bag-types` & `bag-lower`.
 #[derive(Clone, Debug, Default)]
 pub struct ResolvedModule {
@@ -78,6 +106,8 @@ pub struct ResolvedModule {
     pub pattern_resolutions: HashMap<PatternId, DefId>,
     /// Resolved named type references in type annotations (`TypeKind::Named`).
     pub type_resolutions: HashMap<TypeId, DefId>,
+    /// Canonical import target metadata for [`DefKind::Import`] definitions.
+    pub import_targets: HashMap<DefId, ImportTarget>,
 }
 
 impl ResolvedModule {
@@ -117,6 +147,7 @@ impl ResolvedModule {
     }
 }
 
+pub mod modules;
 mod resolver;
 
 /// Resolves names, scopes, and imports within `module`.

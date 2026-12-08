@@ -89,6 +89,7 @@ pub(crate) struct Lowerer<'a> {
     pub arena: &'a AstArena,
     pub resolved: &'a ResolvedModule,
     pub typed: &'a TypedModule,
+    #[allow(dead_code)]
     pub diags: &'a mut DiagnosticBag,
     pub bir: BirModule,
 
@@ -1050,6 +1051,40 @@ impl<'a> Lowerer<'a> {
                     if let Some(aliased) = self.type_aliases_by_name.get(name) {
                         return aliased.clone();
                     }
+                    if bag_std_registry::StdRegistry::global()
+                        .find_type(name)
+                        .is_some()
+                    {
+                        return BirType::Named {
+                            name: name.to_owned(),
+                            type_args: lowered_args,
+                        };
+                    }
+                }
+                if let Some(&def_id) = self.resolved.type_resolutions.get(&ty_id) {
+                    if let Some(target) = self.resolved.import_targets.get(&def_id) {
+                        let reg = bag_std_registry::StdRegistry::global();
+                        let spec = match target {
+                            bag_resolve::ImportTarget::StdItem { module, item }
+                                if names.len() == 1 =>
+                            {
+                                reg.find_type_in_module(module, item)
+                            }
+                            bag_resolve::ImportTarget::StdModule { module } if names.len() == 2 => {
+                                reg.find_type_in_module(module, names[1])
+                            }
+                            bag_resolve::ImportTarget::StdRoot if names.len() == 3 => {
+                                reg.find_type_in_module(names[1], names[2])
+                            }
+                            _ => None,
+                        };
+                        if let Some(s) = spec {
+                            return BirType::Named {
+                                name: s.name.clone(),
+                                type_args: lowered_args,
+                            };
+                        }
+                    }
                 }
                 BirType::Opaque(names.join("::"))
             }
@@ -1165,6 +1200,10 @@ impl<'a> Lowerer<'a> {
                 BirType::smart_ptr(*kind, self.remap_type(inner))
             }
             BirType::Ref { mode, inner } => BirType::borrowed(*mode, self.remap_type(inner)),
+            BirType::Named { name, type_args } => BirType::Named {
+                name: name.clone(),
+                type_args: type_args.iter().map(|a| self.remap_type(a)).collect(),
+            },
         }
     }
 

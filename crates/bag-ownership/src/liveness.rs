@@ -13,7 +13,8 @@ use bag_span::Span;
 
 use crate::{
     builtin_arg_mode, emit_lint, is_shared_handle_ptr, peel_type, root_expr_local,
-    root_place_local, stdlib_method_modes, strip_ownership_wrappers, OwnershipConfig,
+    root_place_local, stdlib_external_arg_modes, stdlib_method_arg_modes,
+    strip_ownership_wrappers, OwnershipConfig,
 };
 
 /// Read-only snapshot of module-level function/method borrow modes and Copy-ness, allowing us to
@@ -689,7 +690,44 @@ impl<'a> FnRewriter<'a> {
         // Avoid double-wrapping already-explicit `Clone`, `WrapPtr`, `UnwrapPtr`, `Copy`, `Move`,
         // `Borrow`, `MutBorrow` while still rewriting their inner expressions cleanly.
         match &mut expr.kind {
-            BirExprKind::Lit(_) | BirExprKind::InlineRust { .. } => {
+            BirExprKind::Lit(_)
+            | BirExprKind::ExternalPath(_)
+            | BirExprKind::InlineRust { .. } => {
+                if expected == BorrowMode::MutRef
+                    || (expected == BorrowMode::SharedRef && !self.is_copy(&expr.ty))
+                {
+                    self.wrap_rvalue_if_borrowed(expr, expected);
+                }
+            }
+            BirExprKind::Closure { params, body, .. } => {
+                // Keep outer captured locals live inside the closure body so closures remain `Fn`
+                // (never moving an outer non-Copy local on a single invocation).
+                let param_ids: HashSet<LocalId> = params.iter().map(|(id, _, _)| *id).collect();
+                let mut captured = HashSet::new();
+                collect_expr_reads(body, &mut captured);
+                captured.retain(|id| !param_ids.contains(id));
+
+                let mut body_live = live.clone();
+                body_live.extend(captured.iter().copied());
+                let mut body_hoisted = Vec::new();
+                self.rewrite_expr(body, BorrowMode::Owned, &mut body_live, &mut body_hoisted);
+                if !body_hoisted.is_empty() {
+                    let bty = body.ty.clone();
+                    let bspan = body.span;
+                    let old_body = std::mem::replace(
+                        body.as_mut(),
+                        BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), bty.clone(), bspan),
+                    );
+                    **body = BirExpr::new(
+                        BirExprKind::Block {
+                            stmts: body_hoisted,
+                            tail: Some(Box::new(old_body)),
+                        },
+                        bty,
+                        bspan,
+                    );
+                }
+                live.extend(captured);
                 if expected == BorrowMode::MutRef
                     || (expected == BorrowMode::SharedRef && !self.is_copy(&expr.ty))
                 {
@@ -1270,8 +1308,8 @@ impl<'a> FnRewriter<'a> {
                         .collect();
                     (Some(rm), ams)
                 } else {
-                    let (rm, am) = stdlib_method_modes(&receiver.ty, name);
-                    (Some(rm), vec![am; args.len()])
+                    let (rm, ams) = stdlib_method_arg_modes(&receiver.ty, name, args.len());
+                    (Some(rm), ams)
                 }
             }
             BirCallee::Builtin(name) => {
@@ -1284,14 +1322,7 @@ impl<'a> FnRewriter<'a> {
                     .collect();
                 (None, ams)
             }
-            BirCallee::External(name) => {
-                let m = if name == "fs::read" {
-                    BorrowMode::SharedRef
-                } else {
-                    BorrowMode::Owned
-                };
-                (None, vec![m; args.len()])
-            }
+            BirCallee::External(name) => (None, stdlib_external_arg_modes(name, args.len())),
             BirCallee::Value(_) => (None, vec![BorrowMode::Owned; args.len()]),
         };
 
@@ -1842,6 +1873,9 @@ fn collect_expr_reads(expr: &BirExpr, out: &mut HashSet<LocalId>) {
             out.extend(captured.iter().copied());
             collect_stmts_reads(body, out);
         }
-        BirExprKind::Lit(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Closure { body, .. } => collect_expr_reads(body, out),
+        BirExprKind::Lit(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }

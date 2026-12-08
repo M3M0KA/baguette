@@ -143,6 +143,9 @@ pub(crate) fn is_copy_type(ty: &BirType, module: &BirModule, generics: &[Generic
         BirType::Enum { id, .. } => module
             .get_enum(*id)
             .is_some_and(|e| e.derives.contains(&DeriveKind::Copy)),
+        BirType::Named { name, .. } => bag_std_registry::StdRegistry::global()
+            .find_type(name)
+            .is_some_and(|t| t.is_copy),
         BirType::Str
         | BirType::List(_)
         | BirType::Dict { .. }
@@ -198,6 +201,7 @@ pub(crate) fn is_clone_type(ty: &BirType, module: &BirModule, generics: &[Generi
                     .iter()
                     .any(|b| b.trait_name == "Clone" || b.trait_name == "Copy")
             }),
+        BirType::Named { .. } => true,
         BirType::Opaque(_) => false,
         _ => false,
     }
@@ -332,6 +336,77 @@ pub(crate) fn is_stdlib_mutating_method(method_name: &str) -> bool {
             | "dedup"
             | "resize"
     )
+}
+
+/// Returns `(receiver_mode, per_arg_modes)` for a standard-library method not defined in the
+/// current `BirModule`, consulting [`bag_std_registry::StdRegistry`] first.
+pub(crate) fn stdlib_method_arg_modes(
+    receiver_ty: &BirType,
+    method_name: &str,
+    num_args: usize,
+) -> (BorrowMode, Vec<BorrowMode>) {
+    let base = peel_type(receiver_ty);
+    let type_key: Option<&str> = match base {
+        BirType::Named { name, .. } => Some(name.as_str()),
+        BirType::Str => Some("str"),
+        BirType::List(_) => Some("List"),
+        BirType::Dict { .. } => Some("Dict"),
+        BirType::Option(_) => Some("Option"),
+        _ => None,
+    };
+    if let Some(tname) = type_key {
+        if let Some(spec) = bag_std_registry::StdRegistry::global().find_method(tname, method_name)
+        {
+            let modes: Vec<BorrowMode> = (0..num_args)
+                .map(|i| {
+                    spec.params
+                        .get(i)
+                        .map(|p| p.mode)
+                        .unwrap_or(BorrowMode::Owned)
+                })
+                .collect();
+            return (spec.receiver_mode, modes);
+        }
+    }
+    if method_name == "to_json" {
+        return (BorrowMode::SharedRef, vec![BorrowMode::SharedRef; num_args]);
+    }
+    let (rm, am) = stdlib_method_modes(receiver_ty, method_name);
+    (rm, vec![am; num_args])
+}
+
+/// Returns per-argument [`BorrowMode`]s for a `BirCallee::External` call, consulting
+/// [`bag_std_registry::StdRegistry`].
+pub(crate) fn stdlib_external_arg_modes(path: &str, num_args: usize) -> Vec<BorrowMode> {
+    let reg = bag_std_registry::StdRegistry::global();
+    if let Some(spec) = reg.find_fn_by_rust_path(path) {
+        return (0..num_args)
+            .map(|i| {
+                spec.params
+                    .get(i)
+                    .map(|p| p.mode)
+                    .unwrap_or(BorrowMode::Owned)
+            })
+            .collect();
+    }
+    if let Some(spec) = reg.find_static_method_by_rust_path(path) {
+        return (0..num_args)
+            .map(|i| {
+                spec.params
+                    .get(i)
+                    .map(|p| p.mode)
+                    .unwrap_or(BorrowMode::Owned)
+            })
+            .collect();
+    }
+    if path.ends_with("::from_json")
+        || path == "fs::read"
+        || path == "fs::write"
+        || path == "fs::exists"
+    {
+        return vec![BorrowMode::SharedRef; num_args];
+    }
+    vec![BorrowMode::Owned; num_args]
 }
 
 /// Returns `(receiver_mode, default_arg_mode)` for a standard-library method not defined in the
@@ -578,6 +653,13 @@ fn ty_supports_derive(
         BirType::F32 | BirType::F64 => {
             !matches!(derive, DeriveKind::Eq | DeriveKind::Hash)
         }
+        BirType::Named { name, .. } => match derive {
+            DeriveKind::Copy => bag_std_registry::StdRegistry::global()
+                .find_type(name)
+                .is_some_and(|t| t.is_copy),
+            DeriveKind::Debug | DeriveKind::Clone => true,
+            _ => false,
+        },
         BirType::Opaque(_) => false,
         _ => true,
     }

@@ -15,8 +15,9 @@ use bag_bir::{
     EnumId, GenericParam, SmartPtrKind, StructId, TraitBound, TypeParamId,
 };
 use bag_diag::{codes, Diagnostic, DiagnosticBag, LintKind};
-use bag_resolve::{DefId, DefKind, ResolvedModule};
+use bag_resolve::{DefId, DefKind, ImportTarget, ResolvedModule};
 use bag_span::Span;
+use bag_std_registry::{StdFnSpec, StdMethodSpec, StdRegistry};
 
 use crate::infer::{
     concrete_satisfies_trait, int_fits_type, parse_float_suffix, parse_int_literal, Constraint,
@@ -938,7 +939,20 @@ impl<'a> TypeChecker<'a> {
                                 return self.unifier.substitute_type_params(&alias.target, &subst);
                             }
                         }
-                        DefKind::Protocol | DefKind::Import => {
+                        DefKind::Protocol => {
+                            let full = path
+                                .iter()
+                                .map(|&s| self.arena.resolve(s))
+                                .collect::<Vec<_>>()
+                                .join("::");
+                            return Ty::Opaque(full);
+                        }
+                        DefKind::Import => {
+                            if let Some(named_ty) =
+                                self.resolve_imported_type(def_id, path, &lowered_args)
+                            {
+                                return named_ty;
+                            }
                             let full = path
                                 .iter()
                                 .map(|&s| self.arena.resolve(s))
@@ -1093,8 +1107,54 @@ impl<'a> TypeChecker<'a> {
                 };
                 Ty::smart_ptr(SmartPtrKind::Arc, inner)
             }
-            other => Ty::Opaque(other.to_owned()),
+            other => {
+                if let Some(spec) = StdRegistry::global().find_type(other) {
+                    let expected = spec.type_params.len();
+                    let final_args = if args.len() == expected {
+                        args
+                    } else {
+                        (0..expected).map(|_| self.unifier.fresh()).collect()
+                    };
+                    Ty::Named {
+                        name: spec.name.clone(),
+                        args: final_args,
+                    }
+                } else {
+                    Ty::Opaque(other.to_owned())
+                }
+            }
         }
+    }
+
+    fn resolve_imported_type(
+        &mut self,
+        def_id: DefId,
+        path: &[Symbol],
+        lowered_args: &[Ty],
+    ) -> Option<Ty> {
+        let reg = StdRegistry::global();
+        let target = self.resolved.import_targets.get(&def_id)?;
+        let segs: Vec<&str> = path.iter().map(|&s| self.arena.resolve(s)).collect();
+        let spec = match target {
+            ImportTarget::StdItem { module, item } if segs.len() == 1 => {
+                reg.find_type_in_module(module, item)
+            }
+            ImportTarget::StdModule { module } if segs.len() == 2 => {
+                reg.find_type_in_module(module, segs[1])
+            }
+            ImportTarget::StdRoot if segs.len() == 3 => reg.find_type_in_module(segs[1], segs[2]),
+            _ => None,
+        }?;
+        let expected = spec.type_params.len();
+        let final_args = if lowered_args.len() == expected {
+            lowered_args.to_vec()
+        } else {
+            (0..expected).map(|_| self.unifier.fresh()).collect()
+        };
+        Some(Ty::Named {
+            name: spec.name.clone(),
+            args: final_args,
+        })
     }
 
     fn lower_type_to_trait_bound(&mut self, ty_id: TypeId) -> Option<TraitBound> {
@@ -2408,7 +2468,18 @@ impl<'a> TypeChecker<'a> {
                     self.unifier.fresh()
                 }
             }
-            DefKind::Struct | DefKind::Enum | DefKind::Import => self.unifier.fresh(),
+            DefKind::Import => {
+                if let Some(ImportTarget::StdItem { module, item }) =
+                    self.resolved.import_targets.get(&def_id)
+                {
+                    if let Some(cspec) = StdRegistry::global().find_const(module, item) {
+                        let empty = HashMap::new();
+                        return self.bir_type_to_ty(&cspec.ty, &empty);
+                    }
+                }
+                self.unifier.fresh()
+            }
+            DefKind::Struct | DefKind::Enum => self.unifier.fresh(),
             _ => Ty::Error,
         }
     }
@@ -2654,6 +2725,40 @@ impl<'a> TypeChecker<'a> {
             .iter()
             .map(|&tid| self.resolve_current_ast_type(tid))
             .collect();
+
+        // 0. Check static auto-JSON `Type.from_json(s)` on user structs & enums.
+        if let ExprKind::Field { object, field } = self.arena.expr(callee_expr).kind {
+            let field_name = self.arena.resolve(field);
+            if field_name == "from_json" {
+                if let Some(&obj_def) = self.resolved.expr_resolutions.get(&object) {
+                    match self.resolved.def(obj_def).kind {
+                        DefKind::Struct => {
+                            return self.check_auto_from_json_call(call_expr, obj_def, true, args, span);
+                        }
+                        DefKind::Enum => {
+                            return self.check_auto_from_json_call(call_expr, obj_def, false, args, span);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // Check static methods on stdlib types (`Path.new(...)`, `Set.new()`, `IoError.new(...)`).
+            if let Some(spec) = self.resolve_std_static_method_call(callee_expr) {
+                return self.check_std_method_spec_call(
+                    call_expr,
+                    &spec.0,
+                    spec.1,
+                    &explicit_targs,
+                    args,
+                    span,
+                );
+            }
+        }
+
+        // Check `StdRegistry` free function calls (`std.math.min(...)`, `m.min(...)`, `min(...)`).
+        if let Some(fn_spec) = self.resolve_std_fn_call(callee_expr) {
+            return self.check_std_fn_spec_call(call_expr, fn_spec, &explicit_targs, args, span);
+        }
 
         // Check for instance method call `receiver.method(args...)` when `callee_expr` is `Field`
         // and did NOT resolve statically to an enum variant or associated function/import.
@@ -3426,6 +3531,11 @@ impl<'a> TypeChecker<'a> {
         field: Symbol,
         span: Span,
     ) -> Ty {
+        // Check `StdRegistry` module constants (`std.math.PI`, `m.PI`, etc.) first.
+        if let Some(const_ty) = self.resolve_std_const_expr(expr_id) {
+            return const_ty;
+        }
+
         // Static enum variant or associated item (e.g. `MathError.DivZero`) already resolved by
         // `bag-resolve`.
         if let Some(&res_def) = self.resolved.expr_resolutions.get(&expr_id) {
@@ -3554,6 +3664,28 @@ impl<'a> TypeChecker<'a> {
                         let _ = self.unifier.unify(result, &Ty::Error);
                         true
                     }
+                    Ty::Named { name, args } => {
+                        if let Some(fspec) = StdRegistry::global().find_field(&name, field_name) {
+                            let mut tp_map = HashMap::new();
+                            if let Some(tspec) = StdRegistry::global().find_type(&name) {
+                                for (tp, arg) in tspec.type_params.iter().zip(args.iter()) {
+                                    tp_map.insert(tp.clone(), arg.clone());
+                                }
+                            }
+                            let fty = self.bir_type_to_ty(&fspec.ty, &tp_map);
+                            self.unify_or_error(result, &fty, *span);
+                            return true;
+                        }
+                        self.diags.emit(
+                            Diagnostic::error(
+                                codes::E0306,
+                                format!("no field `{field_name}` on type `{name}`"),
+                            )
+                            .with_primary_label(*span, format!("unknown field `{field_name}`")),
+                        );
+                        let _ = self.unifier.unify(result, &Ty::Error);
+                        true
+                    }
                     Ty::Error => {
                         let _ = self.unifier.unify(result, &Ty::Error);
                         true
@@ -3623,8 +3755,9 @@ impl<'a> TypeChecker<'a> {
                             );
                             return true;
                         }
-                        // Fall back to universal built-in methods (`.clone()`, `.to_string()`).
+                        // Fall back to universal built-in methods (`.clone()`, `.to_string()`, `.to_json()`).
                         if self.resolve_builtin_method_call(
+                            *call_expr,
                             &self.auto_deref(receiver),
                             method_name,
                             args,
@@ -3658,6 +3791,7 @@ impl<'a> TypeChecker<'a> {
                             return true;
                         }
                         if self.resolve_builtin_method_call(
+                            *call_expr,
                             &Ty::TypeParam { id, name: name.clone() },
                             method_name,
                             args,
@@ -3676,12 +3810,49 @@ impl<'a> TypeChecker<'a> {
                         let _ = self.unifier.unify(result, &Ty::Error);
                         true
                     }
+                    Ty::Named { name, args: type_args } => {
+                        if let Some(mspec) = StdRegistry::global().find_method(&name, method_name) {
+                            self.resolve_std_instance_method_call(
+                                *call_expr,
+                                &name,
+                                &type_args,
+                                mspec,
+                                args,
+                                result,
+                                *span,
+                            );
+                            return true;
+                        }
+                        if self.resolve_builtin_method_call(
+                            *call_expr,
+                            &Ty::Named {
+                                name: name.clone(),
+                                args: type_args,
+                            },
+                            method_name,
+                            args,
+                            result,
+                            *span,
+                        ) {
+                            return true;
+                        }
+                        self.diags.emit(
+                            Diagnostic::error(
+                                codes::E0306,
+                                format!("no method `{method_name}` on type `{name}`"),
+                            )
+                            .with_primary_label(*span, format!("unknown method `{method_name}`")),
+                        );
+                        let _ = self.unifier.unify(result, &Ty::Error);
+                        true
+                    }
                     Ty::Error => {
                         let _ = self.unifier.unify(result, &Ty::Error);
                         true
                     }
                     other => {
                         if self.resolve_builtin_method_call(
+                            *call_expr,
                             &other,
                             method_name,
                             args,
@@ -3853,18 +4024,40 @@ impl<'a> TypeChecker<'a> {
 
     fn resolve_builtin_method_call(
         &mut self,
+        call_expr: ExprId,
         recv: &Ty,
         method: &str,
         args: &[(Option<Symbol>, Ty, Span)],
         result: &Ty,
         span: Span,
     ) -> bool {
+        // First check `StdRegistry` extension methods on builtin types (`str`, `List`, `Dict`, `Option`).
+        let builtin_type_key: Option<(&str, Vec<Ty>)> = match recv {
+            Ty::Str => Some(("str", vec![])),
+            Ty::List(e) => Some(("List", vec![(**e).clone()])),
+            Ty::Dict { key, value } => Some(("Dict", vec![(**key).clone(), (**value).clone()])),
+            Ty::Option(inner) => Some(("Option", vec![(**inner).clone()])),
+            _ => None,
+        };
+        if let Some((bname, bargs)) = builtin_type_key {
+            if let Some(mspec) = StdRegistry::global().find_method(bname, method) {
+                self.resolve_std_instance_method_call(
+                    call_expr, bname, &bargs, mspec, args, result, span,
+                );
+                return true;
+            }
+        }
+
         match (recv, method) {
             (_, "clone") if args.is_empty() => {
                 self.unify_or_error(result, recv, span);
                 true
             }
             (_, "to_string") if args.is_empty() => {
+                self.unify_or_error(result, &Ty::Str, span);
+                true
+            }
+            (_, "to_json") if args.is_empty() && self.is_json_compatible_ty(recv) => {
                 self.unify_or_error(result, &Ty::Str, span);
                 true
             }
@@ -4098,12 +4291,36 @@ impl<'a> TypeChecker<'a> {
         let exp_ret = ret_ty
             .map(|tid| self.resolve_current_ast_type(tid))
             .or_else(|| exp_fn.map(|(_, r)| r));
-        let body_ty = self.check_expr(body, exp_ret.as_ref());
+        let lambda_ret = exp_ret.clone().unwrap_or_else(|| self.unifier.fresh());
+
+        let prev_ret = self.current_ret_ty.replace(lambda_ret.clone());
+        let prev_err = self.current_err_ty.take();
+
+        let body_ty = self.check_expr(body, Some(&lambda_ret));
+
+        self.current_ret_ty = prev_ret;
+        self.current_err_ty = prev_err;
+
+        let is_return_block = matches!(
+            &self.arena.expr(body).kind,
+            ExprKind::Block(b) if b.tail.is_none()
+        );
         let final_ret = if let Some(er) = exp_ret {
-            self.check_assignable(&body_ty, &er, self.arena.expr(body).span);
+            if !is_return_block || body_ty != Ty::Unit {
+                self.check_assignable(&body_ty, &er, self.arena.expr(body).span);
+            }
             er
+        } else if is_return_block && body_ty == Ty::Unit {
+            let resolved_ret = self.unifier.resolve_shallow(&lambda_ret);
+            if matches!(resolved_ret, Ty::Var(_)) {
+                let _ = self.unifier.unify(&lambda_ret, &Ty::Unit);
+                Ty::Unit
+            } else {
+                lambda_ret
+            }
         } else {
-            body_ty
+            self.check_assignable(&body_ty, &lambda_ret, self.arena.expr(body).span);
+            lambda_ret
         };
 
         Ty::FnPtr {
@@ -4111,6 +4328,428 @@ impl<'a> TypeChecker<'a> {
             ret: Box::new(final_ret),
             err: None,
         }
+    }
+
+    // =========================================================================
+    // Table-Driven StdRegistry & Auto-JSON Helpers
+    // =========================================================================
+
+    fn bir_type_to_ty(&mut self, bir: &BirType, tp_map: &HashMap<String, Ty>) -> Ty {
+        match bir {
+            BirType::Unit => Ty::Unit,
+            BirType::Never => Ty::Never,
+            BirType::Bool => Ty::Bool,
+            BirType::I8 => Ty::I8,
+            BirType::I16 => Ty::I16,
+            BirType::I32 => Ty::I32,
+            BirType::I64 => Ty::I64,
+            BirType::Isize => Ty::Isize,
+            BirType::U8 => Ty::U8,
+            BirType::U16 => Ty::U16,
+            BirType::U32 => Ty::U32,
+            BirType::U64 => Ty::U64,
+            BirType::Usize => Ty::Usize,
+            BirType::F32 => Ty::F32,
+            BirType::F64 => Ty::F64,
+            BirType::Char => Ty::Char,
+            BirType::Str => Ty::Str,
+            BirType::Option(inner) => Ty::option(self.bir_type_to_ty(inner, tp_map)),
+            BirType::Result { ok, err } => Ty::result(
+                self.bir_type_to_ty(ok, tp_map),
+                self.bir_type_to_ty(err, tp_map),
+            ),
+            BirType::Tuple(elems) => {
+                Ty::Tuple(elems.iter().map(|e| self.bir_type_to_ty(e, tp_map)).collect())
+            }
+            BirType::List(elem) => Ty::list(self.bir_type_to_ty(elem, tp_map)),
+            BirType::Dict { key, value } => Ty::dict(
+                self.bir_type_to_ty(key, tp_map),
+                self.bir_type_to_ty(value, tp_map),
+            ),
+            BirType::TypeParam { name, .. } => tp_map
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| self.unifier.fresh()),
+            BirType::FnPtr { params, ret } => Ty::FnPtr {
+                params: params.iter().map(|p| self.bir_type_to_ty(p, tp_map)).collect(),
+                ret: Box::new(self.bir_type_to_ty(ret, tp_map)),
+                err: None,
+            },
+            BirType::SmartPtr { kind, inner } => {
+                Ty::smart_ptr(*kind, self.bir_type_to_ty(inner, tp_map))
+            }
+            BirType::Ref { inner, .. } => self.bir_type_to_ty(inner, tp_map),
+            BirType::Named { name, type_args } => Ty::Named {
+                name: name.clone(),
+                args: type_args
+                    .iter()
+                    .map(|a| self.bir_type_to_ty(a, tp_map))
+                    .collect(),
+            },
+            BirType::Struct { name, type_args, .. } | BirType::Enum { name, type_args, .. } => {
+                Ty::Named {
+                    name: name.clone(),
+                    args: type_args
+                        .iter()
+                        .map(|a| self.bir_type_to_ty(a, tp_map))
+                        .collect(),
+                }
+            }
+            BirType::Opaque(name) => Ty::Opaque(name.clone()),
+        }
+    }
+
+    fn collect_expr_chain(&self, expr_id: ExprId) -> Option<(DefId, Vec<String>)> {
+        match &self.arena.expr(expr_id).kind {
+            ExprKind::Ident(_) => {
+                let &def_id = self.resolved.expr_resolutions.get(&expr_id)?;
+                Some((def_id, Vec::new()))
+            }
+            ExprKind::Field { object, field } => {
+                let (root, mut segs) = self.collect_expr_chain(*object)?;
+                segs.push(self.arena.resolve(*field).to_owned());
+                Some((root, segs))
+            }
+            _ => None,
+        }
+    }
+
+    fn resolve_std_const_expr(&mut self, expr_id: ExprId) -> Option<Ty> {
+        let (root_def, segs) = self.collect_expr_chain(expr_id)?;
+        let reg = StdRegistry::global();
+        let target = self.resolved.import_targets.get(&root_def)?;
+        let cspec = match target {
+            ImportTarget::StdRoot if segs.len() == 2 => reg.find_const(&segs[0], &segs[1]),
+            ImportTarget::StdModule { module } if segs.len() == 1 => reg.find_const(module, &segs[0]),
+            ImportTarget::StdItem { module, item } if segs.is_empty() => reg.find_const(module, item),
+            _ => None,
+        }?;
+        let empty = HashMap::new();
+        Some(self.bir_type_to_ty(&cspec.ty, &empty))
+    }
+
+    fn resolve_std_fn_call(&self, callee_expr: ExprId) -> Option<&'static StdFnSpec> {
+        let (root_def, segs) = self.collect_expr_chain(callee_expr)?;
+        let reg = StdRegistry::global();
+        let target = self.resolved.import_targets.get(&root_def)?;
+        match target {
+            ImportTarget::StdRoot if segs.len() == 2 => reg.find_fn(&segs[0], &segs[1]),
+            ImportTarget::StdModule { module } if segs.len() == 1 => reg.find_fn(module, &segs[0]),
+            ImportTarget::StdItem { module, item } if segs.is_empty() => reg.find_fn(module, item),
+            _ => None,
+        }
+    }
+
+    fn resolve_std_static_method_call(
+        &self,
+        callee_expr: ExprId,
+    ) -> Option<(String, &'static StdMethodSpec)> {
+        let (root_def, segs) = self.collect_expr_chain(callee_expr)?;
+        let reg = StdRegistry::global();
+        let def = self.resolved.def(root_def);
+        if def.kind == DefKind::Builtin && segs.len() == 1 {
+            let m = reg.find_static_method(&def.name, &segs[0])?;
+            return Some((def.name.clone(), m));
+        }
+        let target = self.resolved.import_targets.get(&root_def)?;
+        match target {
+            ImportTarget::StdItem { module, item } if segs.len() == 1 => {
+                let t = reg.find_type_in_module(module, item)?;
+                let m = reg.find_static_method(&t.name, &segs[0])?;
+                Some((t.name.clone(), m))
+            }
+            ImportTarget::StdModule { module } if segs.len() == 2 => {
+                let t = reg.find_type_in_module(module, &segs[0])?;
+                let m = reg.find_static_method(&t.name, &segs[1])?;
+                Some((t.name.clone(), m))
+            }
+            ImportTarget::StdRoot if segs.len() == 3 => {
+                let t = reg.find_type_in_module(&segs[0], &segs[1])?;
+                let m = reg.find_static_method(&t.name, &segs[2])?;
+                Some((t.name.clone(), m))
+            }
+            _ => None,
+        }
+    }
+
+    fn check_std_fn_spec_call(
+        &mut self,
+        call_expr: ExprId,
+        spec: &StdFnSpec,
+        explicit_targs: &[Ty],
+        args: &[CallArg],
+        span: Span,
+    ) -> Ty {
+        let mut tp_map = HashMap::new();
+        for (i, tp) in spec.type_params.iter().enumerate() {
+            let ty = explicit_targs
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| self.unifier.fresh());
+            tp_map.insert(tp.clone(), ty);
+        }
+        if args.len() != spec.params.len() {
+            self.diags.emit(
+                Diagnostic::error(
+                    codes::E0303,
+                    format!(
+                        "wrong number of arguments to `{}`: expected {}, found {}",
+                        spec.name,
+                        spec.params.len(),
+                        args.len()
+                    ),
+                )
+                .with_primary_label(span, "argument count mismatch"),
+            );
+        }
+        for (arg, pspec) in args.iter().zip(spec.params.iter()) {
+            let expected_ty = self.bir_type_to_ty(&pspec.ty, &tp_map);
+            let actual_ty = self.check_expr(arg.value, Some(&expected_ty));
+            self.check_assignable(&actual_ty, &expected_ty, arg.span);
+        }
+        for arg in args.iter().skip(spec.params.len()) {
+            self.check_expr(arg.value, None);
+        }
+        if let Some(err_bir) = &spec.err_ty {
+            let err_ty = self.bir_type_to_ty(err_bir, &tp_map);
+            self.handle_fallible_call(call_expr, &spec.name, &err_ty, span);
+        }
+        self.bir_type_to_ty(&spec.ret_ty, &tp_map)
+    }
+
+    fn check_std_method_spec_call(
+        &mut self,
+        call_expr: ExprId,
+        type_name: &str,
+        spec: &StdMethodSpec,
+        explicit_targs: &[Ty],
+        args: &[CallArg],
+        span: Span,
+    ) -> Ty {
+        let mut tp_map = HashMap::new();
+        let mut arg_idx = 0usize;
+        if let Some(tspec) = StdRegistry::global().find_type(type_name) {
+            for tp in &tspec.type_params {
+                let ty = explicit_targs
+                    .get(arg_idx)
+                    .cloned()
+                    .unwrap_or_else(|| self.unifier.fresh());
+                arg_idx += 1;
+                tp_map.insert(tp.clone(), ty);
+            }
+        }
+        for tp in &spec.type_params {
+            let ty = explicit_targs
+                .get(arg_idx)
+                .cloned()
+                .unwrap_or_else(|| self.unifier.fresh());
+            arg_idx += 1;
+            tp_map.insert(tp.clone(), ty);
+        }
+        if args.len() != spec.params.len() {
+            self.diags.emit(
+                Diagnostic::error(
+                    codes::E0303,
+                    format!(
+                        "wrong number of arguments to `{type_name}.{}`: expected {}, found {}",
+                        spec.name,
+                        spec.params.len(),
+                        args.len()
+                    ),
+                )
+                .with_primary_label(span, "argument count mismatch"),
+            );
+        }
+        for (arg, pspec) in args.iter().zip(spec.params.iter()) {
+            let expected_ty = self.bir_type_to_ty(&pspec.ty, &tp_map);
+            let actual_ty = self.check_expr(arg.value, Some(&expected_ty));
+            self.check_assignable(&actual_ty, &expected_ty, arg.span);
+        }
+        for arg in args.iter().skip(spec.params.len()) {
+            self.check_expr(arg.value, None);
+        }
+        if let Some(err_bir) = &spec.err_ty {
+            let err_ty = self.bir_type_to_ty(err_bir, &tp_map);
+            self.handle_fallible_call(call_expr, &spec.name, &err_ty, span);
+        }
+        self.bir_type_to_ty(&spec.ret_ty, &tp_map)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_std_instance_method_call(
+        &mut self,
+        call_expr: ExprId,
+        type_name: &str,
+        owner_type_args: &[Ty],
+        spec: &StdMethodSpec,
+        args: &[(Option<Symbol>, Ty, Span)],
+        result: &Ty,
+        span: Span,
+    ) {
+        let mut tp_map = HashMap::new();
+        if let Some(tspec) = StdRegistry::global().find_type(type_name) {
+            for (tp, arg) in tspec.type_params.iter().zip(owner_type_args.iter()) {
+                tp_map.insert(tp.clone(), arg.clone());
+            }
+        }
+        for tp in &spec.type_params {
+            tp_map.insert(tp.clone(), self.unifier.fresh());
+        }
+        if args.len() != spec.params.len() {
+            self.diags.emit(
+                Diagnostic::error(
+                    codes::E0303,
+                    format!(
+                        "wrong number of arguments to `{type_name}.{}`: expected {}, found {}",
+                        spec.name,
+                        spec.params.len(),
+                        args.len()
+                    ),
+                )
+                .with_primary_label(span, "argument count mismatch"),
+            );
+        }
+        for ((_, aty, aspan), pspec) in args.iter().zip(spec.params.iter()) {
+            let expected_ty = self.bir_type_to_ty(&pspec.ty, &tp_map);
+            self.check_assignable(aty, &expected_ty, *aspan);
+        }
+        if let Some(err_bir) = &spec.err_ty {
+            let err_ty = self.bir_type_to_ty(err_bir, &tp_map);
+            self.handle_fallible_call(call_expr, &spec.name, &err_ty, span);
+        }
+        let ret_ty = self.bir_type_to_ty(&spec.ret_ty, &tp_map);
+        self.unify_or_error(result, &ret_ty, span);
+    }
+
+    fn is_json_compatible_ty(&self, ty: &Ty) -> bool {
+        self.is_json_compatible_ty_inner(ty, &mut HashSet::new())
+    }
+
+    fn is_json_compatible_ty_inner(&self, ty: &Ty, visited: &mut HashSet<DefId>) -> bool {
+        match self.unifier.resolve_shallow(ty) {
+            Ty::Bool
+            | Ty::I8
+            | Ty::I16
+            | Ty::I32
+            | Ty::I64
+            | Ty::Isize
+            | Ty::U8
+            | Ty::U16
+            | Ty::U32
+            | Ty::U64
+            | Ty::Usize
+            | Ty::F32
+            | Ty::F64
+            | Ty::Char
+            | Ty::Str
+            | Ty::Var(_)
+            | Ty::Error => true,
+            Ty::Option(inner) | Ty::List(inner) | Ty::SmartPtr { inner, .. } => {
+                self.is_json_compatible_ty_inner(&inner, visited)
+            }
+            Ty::Dict { key, value } => {
+                matches!(self.unifier.resolve_shallow(&key), Ty::Str | Ty::Var(_))
+                    && self.is_json_compatible_ty_inner(&value, visited)
+            }
+            Ty::Struct { def_id, args, .. } => {
+                if !visited.insert(def_id) {
+                    return true;
+                }
+                let args_ok = args
+                    .iter()
+                    .all(|a| self.is_json_compatible_ty_inner(a, visited));
+                let fields_ok = self.structs.get(&def_id).is_some_and(|s| {
+                    s.fields
+                        .iter()
+                        .all(|f| self.is_json_compatible_ty_inner(&f.ty, visited))
+                });
+                args_ok && fields_ok
+            }
+            Ty::Enum { def_id, args, .. } => {
+                if !visited.insert(def_id) {
+                    return true;
+                }
+                let args_ok = args
+                    .iter()
+                    .all(|a| self.is_json_compatible_ty_inner(a, visited));
+                let vars_ok = self.enums.get(&def_id).is_some_and(|e| {
+                    e.variants.iter().all(|v| {
+                        v.fields
+                            .iter()
+                            .all(|(_, _, ft)| self.is_json_compatible_ty_inner(ft, visited))
+                    })
+                });
+                args_ok && vars_ok
+            }
+            _ => false,
+        }
+    }
+
+    fn check_auto_from_json_call(
+        &mut self,
+        call_expr: ExprId,
+        type_def: DefId,
+        is_struct: bool,
+        args: &[CallArg],
+        span: Span,
+    ) -> Ty {
+        if args.len() != 1 {
+            self.diags.emit(
+                Diagnostic::error(
+                    codes::E0303,
+                    format!(
+                        "`from_json` expects 1 argument (`str`), found {}",
+                        args.len()
+                    ),
+                )
+                .with_primary_label(span, "expected 1 argument"),
+            );
+        }
+        for (i, arg) in args.iter().enumerate() {
+            if i == 0 {
+                let aty = self.check_expr(arg.value, Some(&Ty::Str));
+                self.check_assignable(&aty, &Ty::Str, arg.span);
+            } else {
+                self.check_expr(arg.value, None);
+            }
+        }
+        let target_ty = if is_struct {
+            let s = self.structs[&type_def].clone();
+            let args: Vec<Ty> = (0..s.generics.len()).map(|_| self.unifier.fresh()).collect();
+            Ty::Struct {
+                def_id: type_def,
+                id: s.id,
+                name: s.name,
+                args,
+            }
+        } else {
+            let e = self.enums[&type_def].clone();
+            let args: Vec<Ty> = (0..e.generics.len()).map(|_| self.unifier.fresh()).collect();
+            Ty::Enum {
+                def_id: type_def,
+                id: e.id,
+                name: e.name,
+                args,
+            }
+        };
+        if !self.is_json_compatible_ty(&target_ty) {
+            self.diags.emit(
+                Diagnostic::error(
+                    codes::E0306,
+                    format!(
+                        "type `{}` has non-JSON-compatible fields and cannot use `from_json`",
+                        target_ty.display_name()
+                    ),
+                )
+                .with_primary_label(span, "not JSON-deserializable"),
+            );
+        }
+        let json_err = Ty::Named {
+            name: "JsonError".to_owned(),
+            args: Vec::new(),
+        };
+        self.handle_fallible_call(call_expr, "from_json", &json_err, span);
+        target_ty
     }
 
     // =========================================================================
@@ -5176,6 +5815,13 @@ fn bir_type_supports_derive(
             _ => bir_type_supports_derive(inner, dk, struct_flags, enum_flags),
         },
         BirType::TypeParam { .. } => matches!(dk, DeriveKind::Debug | DeriveKind::Clone),
+        BirType::Named { name, .. } => match dk {
+            DeriveKind::Copy => StdRegistry::global()
+                .find_type(name)
+                .is_some_and(|t| t.is_copy),
+            DeriveKind::Debug | DeriveKind::Clone => true,
+            _ => false,
+        },
         BirType::FnPtr { .. } | BirType::Ref { .. } | BirType::Opaque(_) => false,
     }
 }

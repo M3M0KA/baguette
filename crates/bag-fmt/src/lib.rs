@@ -833,6 +833,27 @@ mod tests {
             (ExprKind::Spawn(ba), ExprKind::Spawn(bb))
             | (ExprKind::Unsafe(ba), ExprKind::Unsafe(bb))
             | (ExprKind::Block(ba), ExprKind::Block(bb)) => assert_block_eq(a, ba, b, bb),
+            (
+                ExprKind::Lambda {
+                    params: pa,
+                    ret_ty: ra,
+                    body: ba,
+                },
+                ExprKind::Lambda {
+                    params: pb,
+                    ret_ty: rb,
+                    body: bb,
+                },
+            ) => {
+                assert_eq!(pa.len(), pb.len());
+                for (xa, xb) in pa.iter().zip(pb) {
+                    assert_eq!(a.resolve(xa.name), b.resolve(xb.name));
+                    assert_opt_type_eq(a, xa.ty, b, xb.ty);
+                    assert_opt_expr_eq(a, xa.default, b, xb.default);
+                }
+                assert_opt_type_eq(a, *ra, b, *rb);
+                assert_expr_eq(a, *ba, b, *bb);
+            }
             (ExprKind::InlineRust(ca), ExprKind::InlineRust(cb)) => {
                 assert_eq!(a.resolve(*ca), b.resolve(*cb));
             }

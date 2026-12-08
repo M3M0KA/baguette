@@ -5,10 +5,13 @@
 //! `rustc --error-format=json` invocation with `bag-diagmap` span mapping, and `bag explain`.
 
 pub mod cache;
+pub mod cargo_bridge;
 pub mod cli;
 pub mod fmt;
 pub mod manifest;
 pub mod pgo;
+pub mod project;
+pub mod std_rlib;
 pub mod toolchain;
 
 use std::env;
@@ -20,7 +23,7 @@ use bag_bir::{pretty_print, BagiInterface, BirFn, BirModule, SmartPtrKind};
 use bag_codegen_llvm::{
     discover_llvm_tools, emit_llvm_ir, verify_llvm_ir, LlvmCodegenOptions,
 };
-use bag_codegen_rust::{CodegenConfig, CodegenOutput};
+use bag_codegen_rust::CodegenOutput;
 use bag_diag::{codes, Diagnostic, DiagnosticBag, LintKind};
 use bag_diagmap::{map_rustc_json, SpanMapTable, SpanMapping};
 use bag_ownership::OwnershipConfig;
@@ -32,9 +35,11 @@ use crate::cache::{
 };
 use crate::manifest::{find_manifest_upwards, load_manifest, BagManifest};
 
+pub use bag_codegen_rust::{CodegenConfig, CodegenOptions};
 pub use fmt::{collect_bag_files, format_paths, FmtCliOptions, FmtReport};
-pub use manifest::BackendKind;
+pub use manifest::{BackendKind, DependencySpec};
 pub use pgo::{run_pgo, PgoOptions, PgoOutput};
+pub use std_rlib::{default_std_cache_dir, ensure_bag_std_rlib, find_bag_std_src_dir};
 pub use toolchain::{
     collect_profraw_files, detect_cranelift_support, discover_llvm_profdata,
     discover_llvm_profdata_with, merge_profdata, CraneliftStatus,
@@ -353,7 +358,12 @@ fn compile_rust_with_cache_key(
             .join(".bag-cache")
     });
     let cache = IncrementalCache::new(&resolved_cache_dir);
-    let build_hash = compute_build_hash_for_key(cache_key);
+    let mut build_hash = compute_build_hash_for_key(cache_key);
+    for (crate_name, rlib_path) in externs {
+        let tag = format!("{crate_name}={}", rlib_path.display());
+        build_hash ^= crate::cache::fnv1a_64(tag.as_bytes());
+        build_hash = build_hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
 
     if cache.is_hit_with_extra(output_path, build_hash, extra_artifact) {
         return Ok(true);
@@ -622,13 +632,19 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
         .style_override
         .or_else(|| manifest.as_ref().and_then(|m| m.package.style));
 
+    let use_extern_bag_std = opts.codegen.link_extern_bag_std
+        || std_rlib::find_bag_std_src_dir().is_some()
+        || opts.externs.iter().any(|(n, _)| n == "bag_std");
+
+    let mut codegen_cfg = opts.codegen;
+    codegen_cfg.link_extern_bag_std = use_extern_bag_std;
+
     let compile_opts = CompileOptions {
         strict: opts.strict,
         project_style,
-        codegen: opts.codegen,
+        codegen: codegen_cfg,
     };
-    let display_name = entry.to_string_lossy().replace('\\', "/");
-    let mut compile = compile_source(&display_name, &source, &compile_opts);
+    let mut compile = project::compile_project(&entry, &source, &project_root, &compile_opts)?;
 
     let effective_release = opts.release || opts.pgo_generate.is_some() || opts.pgo_use.is_some();
     let backend = opts.backend.unwrap_or_else(|| {
@@ -745,17 +761,38 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
                 == Some("cranelift"));
 
     let backend_out = match backend {
-        BackendKind::Rust => build_with_rust_backend(
-            &mut compile,
-            opts,
-            manifest.as_ref(),
-            effective_release,
-            want_cranelift,
-            output_is_ll,
-            &binary_path,
-            &cache_dir,
-            pgo_mode,
-        )?,
+        BackendKind::Rust => {
+            if let Some(m) = manifest.as_ref().filter(|m| cargo_bridge::should_use_cargo_bridge(Some(m))) {
+                let bridged = cargo_bridge::build_with_cargo_bridge(
+                    &mut compile,
+                    opts,
+                    m,
+                    &project_root,
+                    effective_release,
+                    &binary_path,
+                    &cache_dir,
+                )?;
+                BackendBuildResult {
+                    binary_path: bridged.binary_path,
+                    llvm_ir_path: None,
+                    cache_hit: bridged.cache_hit,
+                    tool_args: bridged.tool_args,
+                }
+            } else {
+                build_with_rust_backend(
+                    &mut compile,
+                    opts,
+                    manifest.as_ref(),
+                    effective_release,
+                    want_cranelift,
+                    output_is_ll,
+                    &binary_path,
+                    &cache_dir,
+                    pgo_mode,
+                    use_extern_bag_std,
+                )?
+            }
+        }
         BackendKind::Llvm => build_with_llvm_backend(
             &mut compile,
             opts,
@@ -806,7 +843,13 @@ fn build_with_rust_backend(
     binary_path: &Path,
     cache_dir: &Path,
     pgo_mode: PgoCacheMode,
+    use_extern_bag_std: bool,
 ) -> Result<BackendBuildResult, String> {
+    let mut effective_externs = opts.externs.clone();
+    if use_extern_bag_std && !effective_externs.iter().any(|(n, _)| n == "bag_std") {
+        let rlib = std_rlib::ensure_bag_std_rlib(cache_dir, effective_release)?;
+        effective_externs.push(("bag_std".to_owned(), rlib));
+    }
     let mut cranelift_active = false;
     if want_cranelift {
         if effective_release {
@@ -868,7 +911,7 @@ fn build_with_rust_backend(
             &compile.span_table,
             &mut compile.diagnostics,
             Some(cache_dir),
-            &opts.externs,
+            &effective_externs,
         )?;
         let final_ll = compile.ok().then_some(ll_path);
         return Ok(BackendBuildResult {
@@ -903,7 +946,7 @@ fn build_with_rust_backend(
             &compile.span_table,
             &mut compile.diagnostics,
             Some(cache_dir),
-            &opts.externs,
+            &effective_externs,
         )?;
         if separate_ir_pass && compile.ok() && !cache_hit {
             let mut ir_args = rustc_args.clone();
@@ -924,7 +967,7 @@ fn build_with_rust_backend(
                 &compile.span_table,
                 &mut compile.diagnostics,
                 Some(cache_dir),
-                &opts.externs,
+                &effective_externs,
             )?;
         }
         let final_bin = compile.ok().then(|| binary_path.to_path_buf());
@@ -953,7 +996,7 @@ fn build_with_rust_backend(
         &compile.span_table,
         &mut compile.diagnostics,
         Some(cache_dir),
-        &opts.externs,
+        &effective_externs,
     )?;
     let final_bin = compile.ok().then(|| binary_path.to_path_buf());
     Ok(BackendBuildResult {
@@ -1984,5 +2027,58 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("not found"));
+    }
+
+    #[test]
+    fn import_rust_crate_and_manifest_dependencies_hooks_work() {
+        let src = "\
+import rust.serde_json as sj
+from rust.rand import random
+
+def demo():
+    x = sj.from_str(\"{}\")
+    y = random()
+    print(x)
+    print(y)
+";
+        let res = compile_source(
+            "interop_hook.bag",
+            src,
+            &CompileOptions {
+                codegen: CodegenConfig {
+                    link_extern_bag_std: true,
+                    ..CodegenConfig::default()
+                },
+                ..CompileOptions::default()
+            },
+        );
+        assert!(
+            res.ok(),
+            "expected import rust.<crate> to compile cleanly:\n{}",
+            res.diagnostics.render_all(&res.sources)
+        );
+        assert!(
+            res.codegen.rust_source.contains("use ::serde_json as sj;"),
+            "missing alias use:\n{}",
+            res.codegen.rust_source
+        );
+        assert!(
+            res.codegen.rust_source.contains("::serde_json::from_str("),
+            "missing ::serde_json::from_str:\n{}",
+            res.codegen.rust_source
+        );
+        assert!(
+            res.codegen.rust_source.contains("::rand::random("),
+            "missing ::rand::random:\n{}",
+            res.codegen.rust_source
+        );
+
+        let toml = "[package]\nname = \"demo\"\n\n[dependencies]\nserde_json = \"1.0\"\n";
+        let manifest = crate::manifest::parse_manifest(toml).unwrap();
+        assert_eq!(
+            manifest.dependencies.get("serde_json").and_then(|d| d.version.as_deref()),
+            Some("1.0")
+        );
+        assert!(crate::cargo_bridge::should_use_cargo_bridge(Some(&manifest)));
     }
 }

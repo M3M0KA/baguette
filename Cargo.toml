@@ -8,6 +8,7 @@ members = [
     "crates/bag-token",
     "crates/bag-ast",
     "crates/bag-bir",
+    "crates/bag-std-registry",
     # Parallel lane crates (Lanes A-F)
     "crates/bag-lexer",
     "crates/bag-parser",
@@ -40,6 +41,7 @@ bag-diag = { path = "crates/bag-diag" }
 bag-token = { path = "crates/bag-token" }
 bag-ast = { path = "crates/bag-ast" }
 bag-bir = { path = "crates/bag-bir" }
+bag-std-registry = { path = "crates/bag-std-registry" }
 bag-lexer = { path = "crates/bag-lexer" }
 bag-parser = { path = "crates/bag-parser" }
 bag-resolve = { path = "crates/bag-resolve" }

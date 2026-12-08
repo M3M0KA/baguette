@@ -12,9 +12,9 @@ use bag_bir::{
     BirMatchArm, BirParam, BirPattern, BirPlace, BirStmt, BirStmtKind, BirType, BirUnaryOp,
     BorrowMode, FnId, LocalId, SmartPtrKind,
 };
-use bag_diag::{codes, Diagnostic};
-use bag_resolve::{DefId, DefKind};
+use bag_resolve::{DefId, DefKind, ImportTarget};
 use bag_span::Span;
+use bag_std_registry::StdRegistry;
 
 use crate::{smart_ptr_of, Lowerer};
 
@@ -204,75 +204,6 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn lower_lambda(
-        lowerer: &'a mut Lowerer<'b>,
-        fn_id: FnId,
-        name: String,
-        ast_params: &[bag_ast::Param],
-        ret_ty: BirType,
-        body_expr: ExprId,
-        self_ty: Option<BirType>,
-        span: Span,
-    ) -> BirFn {
-        let mut fl = FnLowerer {
-            lowerer,
-            locals: Vec::new(),
-            def_to_local: HashMap::new(),
-            name_to_local: HashMap::new(),
-            self_local: None,
-            self_ty,
-            ret_ty: ret_ty.clone(),
-            err_ty: None,
-            temp_counter: 0,
-        };
-        let mut params = Vec::with_capacity(ast_params.len());
-        for param in ast_params {
-            let pname = fl.lowerer.arena.resolve(param.name).to_owned();
-            let param_def = fl.lowerer.resolved.decl_defs.get(&param.span).copied();
-            let pty = param_def
-                .and_then(|d| fl.lowerer.typed.def_types.get(&d))
-                .map(|t| fl.lowerer.remap_type(t))
-                .or_else(|| {
-                    param
-                        .ty
-                        .map(|t| fl.lowerer.lower_type(t, fl.self_ty.as_ref()))
-                })
-                .unwrap_or(BirType::Unit);
-            let lid = fl.alloc_local(pname.clone(), pty.clone(), param.span);
-            if let Some(d) = param_def {
-                fl.def_to_local.insert(d, lid);
-            }
-            fl.name_to_local.insert(pname.clone(), lid);
-            params.push(BirParam {
-                local: lid,
-                name: pname,
-                ty: pty,
-                borrow: BorrowMode::Owned,
-                is_self: false,
-                span: param.span,
-            });
-        }
-        let body_lowered = fl.lower_expr(body_expr);
-        let body_span = body_lowered.span;
-        let body = vec![BirStmt::new(
-            BirStmtKind::Return(Some(coerce_to_expected(body_lowered, &ret_ty))),
-            body_span,
-        )];
-        BirFn {
-            id: fn_id,
-            name,
-            is_pub: false,
-            generics: Vec::new(),
-            params,
-            ret_ty,
-            err_ty: None,
-            locals: fl.locals,
-            body,
-            span,
-        }
-    }
-
     pub fn alloc_local(&mut self, name: String, ty: BirType, span: Span) -> LocalId {
         let id = LocalId(self.locals.len() as u32);
         let ptr = smart_ptr_of(&ty);
@@ -430,7 +361,13 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
 
             StmtKind::Return(opt_expr) => {
                 let expr = opt_expr.map(|e| {
-                    let lowered = self.lower_expr(e);
+                    let mut lowered = self.lower_expr(e);
+                    if let BirExprKind::Closure {
+                        ref mut is_move, ..
+                    } = lowered.kind
+                    {
+                        *is_move = true;
+                    }
                     coerce_to_expected(lowered, &self.ret_ty)
                 });
                 out.push(BirStmt::new(BirStmtKind::Return(expr), span));
@@ -1456,6 +1393,12 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                                 .unwrap_or_else(|| BirType::option(BirType::Unit));
                             return BirExpr::new(BirExprKind::Lit(BirLit::None), ty, span);
                         }
+                        DefKind::Import => {
+                            if let Some(ext_path) = self.resolve_external_value_path(expr_id) {
+                                let ty = self.expr_type(expr_id).unwrap_or(BirType::Unit);
+                                return BirExpr::new(BirExprKind::ExternalPath(ext_path), ty, span);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -1718,12 +1661,15 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     }
                 }
 
+                if let Some(ext_path) = self.resolve_external_value_path(expr_id) {
+                    let ty = self.expr_type(expr_id).unwrap_or(BirType::Unit);
+                    return BirExpr::new(BirExprKind::ExternalPath(ext_path), ty, span);
+                }
+
                 if let Some(import_segs) = self.collect_import_field_chain(expr_id) {
                     let ty = self.expr_type(expr_id).unwrap_or(BirType::Unit);
                     return BirExpr::new(
-                        BirExprKind::InlineRust {
-                            code: import_segs.join("::"),
-                        },
+                        BirExprKind::ExternalPath(import_segs.join("::")),
                         ty,
                         span,
                     );
@@ -2077,46 +2023,81 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                 ret_ty,
                 body,
             } => {
-                let outer_limit = self.locals.len() as u32;
-                let fn_id = self.lowerer.alloc_fn_id();
-                let lambda_name = format!("__lambda_{}", fn_id.0);
-                let lambda_ret = self
-                    .expr_type(expr_id)
-                    .and_then(|t| match t {
-                        BirType::FnPtr { ret, .. } => Some(*ret),
-                        _ => None,
-                    })
+                let expr_fn_ty = self.expr_type(expr_id);
+                let (inferred_param_tys, inferred_ret) = match &expr_fn_ty {
+                    Some(BirType::FnPtr { params: ps, ret }) => {
+                        (ps.clone(), Some((**ret).clone()))
+                    }
+                    _ => (Vec::new(), None),
+                };
+                let lambda_ret = inferred_ret
                     .or_else(|| ret_ty.map(|t| self.lowerer.lower_type(t, self.self_ty.as_ref())))
                     .or_else(|| self.expr_type(*body))
                     .unwrap_or(BirType::Unit);
 
-                let bir_fn = FnLowerer::lower_lambda(
-                    self.lowerer,
-                    fn_id,
-                    lambda_name.clone(),
-                    params,
-                    lambda_ret.clone(),
-                    *body,
-                    self.self_ty.clone(),
-                    span,
-                );
-                let param_tys: Vec<BirType> = bir_fn.params.iter().map(|p| p.ty.clone()).collect();
-                let captured = collect_captured_locals(&bir_fn.body, None, outer_limit);
-                if !captured.is_empty() {
-                    self.lowerer.diags.emit(
-                        Diagnostic::error(
-                            codes::E0400,
-                            "capturing lambdas are not supported in BIR v0.1",
-                        )
-                        .with_primary_label(span, "lambda captures outer local(s)"),
-                    );
+                let mut saved_names: Vec<(String, Option<LocalId>)> = Vec::new();
+                let mut saved_defs: Vec<(DefId, Option<LocalId>)> = Vec::new();
+                let mut bir_params: Vec<(LocalId, String, BirType)> =
+                    Vec::with_capacity(params.len());
+
+                for (i, p) in params.iter().enumerate() {
+                    let pname = self.lowerer.arena.resolve(p.name).to_owned();
+                    let pdef = self.lowerer.resolved.decl_defs.get(&p.span).copied();
+                    let pty = pdef
+                        .and_then(|d| self.lowerer.typed.def_types.get(&d))
+                        .map(|t| self.lowerer.remap_type(t))
+                        .or_else(|| inferred_param_tys.get(i).cloned())
+                        .or_else(|| p.ty.map(|t| self.lowerer.lower_type(t, self.self_ty.as_ref())))
+                        .unwrap_or(BirType::Unit);
+
+                    let lid = self.alloc_local(pname.clone(), pty.clone(), p.span);
+                    let prev_name = self.name_to_local.insert(pname.clone(), lid);
+                    saved_names.push((pname.clone(), prev_name));
+                    if let Some(d) = pdef {
+                        let prev_def = self.def_to_local.insert(d, lid);
+                        saved_defs.push((d, prev_def));
+                    }
+                    bir_params.push((lid, pname, pty));
                 }
-                self.lowerer.bir.functions.push(bir_fn);
-                let fn_ty = self.expr_type(expr_id).unwrap_or(BirType::FnPtr {
+
+                let saved_ret_ty = std::mem::replace(&mut self.ret_ty, lambda_ret.clone());
+                let saved_err_ty = self.err_ty.take();
+
+                let body_expr = self.lower_expr(*body);
+
+                self.ret_ty = saved_ret_ty;
+                self.err_ty = saved_err_ty;
+
+                for (name, prev) in saved_names.into_iter().rev() {
+                    if let Some(id) = prev {
+                        self.name_to_local.insert(name, id);
+                    } else {
+                        self.name_to_local.remove(&name);
+                    }
+                }
+                for (def, prev) in saved_defs.into_iter().rev() {
+                    if let Some(id) = prev {
+                        self.def_to_local.insert(def, id);
+                    } else {
+                        self.def_to_local.remove(&def);
+                    }
+                }
+
+                let param_tys: Vec<BirType> = bir_params.iter().map(|(_, _, t)| t.clone()).collect();
+                let fn_ty = expr_fn_ty.unwrap_or(BirType::FnPtr {
                     params: param_tys,
-                    ret: Box::new(lambda_ret),
+                    ret: Box::new(lambda_ret.clone()),
                 });
-                BirExpr::new(BirExprKind::InlineRust { code: lambda_name }, fn_ty, span)
+                BirExpr::new(
+                    BirExprKind::Closure {
+                        params: bir_params,
+                        ret_ty: lambda_ret,
+                        body: Box::new(body_expr),
+                        is_move: false,
+                    },
+                    fn_ty,
+                    span,
+                )
             }
 
             ExprKind::Error => BirExpr::new(BirExprKind::Lit(BirLit::Unit), BirType::Unit, span),
@@ -2186,6 +2167,42 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     span,
                 );
             }
+        }
+
+        // 1.5. Auto-derived JSON static constructor `Type.from_json(s)` on user structs & enums.
+        if let ExprKind::Field { object, field } = callee_expr.kind {
+            if self.lowerer.arena.resolve(field) == "from_json" {
+                if let Some(&obj_def) = self.lowerer.resolved.expr_resolutions.get(&object) {
+                    let odef = self.lowerer.resolved.def(obj_def);
+                    if matches!(odef.kind, DefKind::Struct | DefKind::Enum) {
+                        let lowered_args = args.iter().map(|a| self.lower_expr(a.value)).collect();
+                        return BirExpr::new(
+                            BirExprKind::Call {
+                                callee: BirCallee::External(format!("{}::from_json", odef.name)),
+                                type_args,
+                                args: lowered_args,
+                            },
+                            ret_ty.unwrap_or(BirType::Unit),
+                            span,
+                        );
+                    }
+                }
+            }
+        }
+
+        // 1.75. Table-driven `StdRegistry` and `import rust.<crate>` external calls
+        // (`std.math.min`, `m.min`, `min`, `Path.new`, `IoError.new`, `rust.serde_json.from_str`, ...).
+        if let Some(ext_callee) = self.resolve_external_call_path(callee_id) {
+            let lowered_args = args.iter().map(|a| self.lower_expr(a.value)).collect();
+            return BirExpr::new(
+                BirExprKind::Call {
+                    callee: BirCallee::External(ext_callee),
+                    type_args,
+                    args: lowered_args,
+                },
+                ret_ty.unwrap_or(BirType::Unit),
+                span,
+            );
         }
 
         // 2. Dotted import call (`std.math.min(...)`).
@@ -2587,6 +2604,158 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             ty,
             span,
         )
+    }
+
+    fn collect_expr_def_chain(&self, expr_id: ExprId) -> Option<(DefId, Vec<String>)> {
+        match &self.lowerer.arena.expr(expr_id).kind {
+            ExprKind::Ident(_) => {
+                let &def_id = self.lowerer.resolved.expr_resolutions.get(&expr_id)?;
+                Some((def_id, Vec::new()))
+            }
+            ExprKind::Field { object, field } => {
+                let (root, mut segs) = self.collect_expr_def_chain(*object)?;
+                segs.push(self.lowerer.arena.resolve(*field).to_owned());
+                Some((root, segs))
+            }
+            _ => None,
+        }
+    }
+
+    fn resolve_external_value_path(&self, expr_id: ExprId) -> Option<String> {
+        let (root_def, segs) = self.collect_expr_def_chain(expr_id)?;
+        let reg = StdRegistry::global();
+        let target = self.lowerer.resolved.import_targets.get(&root_def)?;
+        match target {
+            ImportTarget::StdRoot if segs.len() == 2 => reg
+                .find_const(&segs[0], &segs[1])
+                .map(|c| c.rust_path.clone()),
+            ImportTarget::StdModule { module } if segs.len() == 1 => {
+                reg.find_const(module, &segs[0]).map(|c| c.rust_path.clone())
+            }
+            ImportTarget::StdItem { module, item } if segs.is_empty() => {
+                reg.find_const(module, item).map(|c| c.rust_path.clone())
+            }
+            ImportTarget::RustRoot if !segs.is_empty() => Some(format!("::{}", segs.join("::"))),
+            ImportTarget::RustCrate {
+                crate_name,
+                subpath,
+            } => {
+                let mut parts = vec![crate_name.clone()];
+                parts.extend(subpath.iter().cloned());
+                parts.extend(segs);
+                Some(format!("::{}", parts.join("::")))
+            }
+            ImportTarget::RustItem {
+                crate_name,
+                subpath,
+                item,
+            } => {
+                let mut parts = vec![crate_name.clone()];
+                parts.extend(subpath.iter().cloned());
+                parts.push(item.clone());
+                parts.extend(segs);
+                Some(format!("::{}", parts.join("::")))
+            }
+            _ => None,
+        }
+    }
+
+    fn resolve_external_call_path(&self, callee_id: ExprId) -> Option<String> {
+        let (root_def, segs) = self.collect_expr_def_chain(callee_id)?;
+        let reg = StdRegistry::global();
+        let def = self.lowerer.resolved.def(root_def);
+
+        // Builtin error/std type static method (`IoError.new("msg")`, `JsonError.new(...)`).
+        if def.kind == DefKind::Builtin && segs.len() == 1 {
+            if let Some(t) = reg.find_type(&def.name) {
+                if let Some(m) = reg.find_static_method(&t.name, &segs[0]) {
+                    if m.rust_name.contains("::") {
+                        return Some(m.rust_name.clone());
+                    }
+                    return Some(format!("{}::{}", t.rust_path, m.rust_name));
+                }
+            }
+        }
+
+        let target = self.lowerer.resolved.import_targets.get(&root_def)?;
+        match target {
+            ImportTarget::StdRoot => {
+                if segs.len() == 2 {
+                    if let Some(f) = reg.find_fn(&segs[0], &segs[1]) {
+                        return Some(f.rust_path.clone());
+                    }
+                } else if segs.len() == 3 {
+                    if let Some(t) = reg.find_type_in_module(&segs[0], &segs[1]) {
+                        if let Some(m) = reg.find_static_method(&t.name, &segs[2]) {
+                            return Some(if m.rust_name.contains("::") {
+                                m.rust_name.clone()
+                            } else {
+                                format!("{}::{}", t.rust_path, m.rust_name)
+                            });
+                        }
+                    }
+                }
+                None
+            }
+            ImportTarget::StdModule { module } => {
+                if segs.len() == 1 {
+                    if let Some(f) = reg.find_fn(module, &segs[0]) {
+                        return Some(f.rust_path.clone());
+                    }
+                } else if segs.len() == 2 {
+                    if let Some(t) = reg.find_type_in_module(module, &segs[0]) {
+                        if let Some(m) = reg.find_static_method(&t.name, &segs[1]) {
+                            return Some(if m.rust_name.contains("::") {
+                                m.rust_name.clone()
+                            } else {
+                                format!("{}::{}", t.rust_path, m.rust_name)
+                            });
+                        }
+                    }
+                }
+                None
+            }
+            ImportTarget::StdItem { module, item } => {
+                if segs.is_empty() {
+                    if let Some(f) = reg.find_fn(module, item) {
+                        return Some(f.rust_path.clone());
+                    }
+                } else if segs.len() == 1 {
+                    if let Some(t) = reg.find_type_in_module(module, item) {
+                        if let Some(m) = reg.find_static_method(&t.name, &segs[0]) {
+                            return Some(if m.rust_name.contains("::") {
+                                m.rust_name.clone()
+                            } else {
+                                format!("{}::{}", t.rust_path, m.rust_name)
+                            });
+                        }
+                    }
+                }
+                None
+            }
+            ImportTarget::RustRoot if !segs.is_empty() => Some(format!("::{}", segs.join("::"))),
+            ImportTarget::RustCrate {
+                crate_name,
+                subpath,
+            } => {
+                let mut parts = vec![crate_name.clone()];
+                parts.extend(subpath.iter().cloned());
+                parts.extend(segs);
+                Some(format!("::{}", parts.join("::")))
+            }
+            ImportTarget::RustItem {
+                crate_name,
+                subpath,
+                item,
+            } => {
+                let mut parts = vec![crate_name.clone()];
+                parts.extend(subpath.iter().cloned());
+                parts.push(item.clone());
+                parts.extend(segs);
+                Some(format!("::{}", parts.join("::")))
+            }
+            _ => None,
+        }
     }
 
     fn collect_import_field_chain(&self, expr_id: ExprId) -> Option<Vec<String>> {
@@ -3190,7 +3359,9 @@ fn collect_place_locals(place: &BirPlace, limit: u32, out: &mut BTreeSet<LocalId
 
 fn collect_expr_locals(expr: &BirExpr, limit: u32, out: &mut BTreeSet<LocalId>) {
     match &expr.kind {
-        BirExprKind::Lit(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Lit(_)
+        | BirExprKind::InlineRust { .. }
+        | BirExprKind::ExternalPath(_) => {}
         BirExprKind::Local(id) => {
             if id.0 < limit {
                 out.insert(*id);
@@ -3283,6 +3454,7 @@ fn collect_expr_locals(expr: &BirExpr, limit: u32, out: &mut BTreeSet<LocalId>) 
                 collect_expr_locals(t, limit, out);
             }
         }
+        BirExprKind::Closure { body, .. } => collect_expr_locals(body, limit, out),
         BirExprKind::Spawn { body, captured } => {
             for &c in captured {
                 if c.0 < limit {

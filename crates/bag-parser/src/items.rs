@@ -730,11 +730,21 @@ impl Parser<'_, '_, '_> {
         let start = self.current_span();
         let mut path = Vec::new();
         let mut end = start;
-        if let Some((seg, sp)) = self.expect_ident() {
+        let first = if self.at(TokenKind::KwRust) {
+            let tok = self.advance();
+            Some((self.arena.intern("rust"), tok.span))
+        } else {
+            self.expect_ident()
+        };
+        if let Some((seg, sp)) = first {
             path.push(seg);
             end = sp;
             while self.eat(TokenKind::Dot).is_some() {
-                if let Some((next, nsp)) = self.expect_ident() {
+                if self.at(TokenKind::KwRust) {
+                    let tok = self.advance();
+                    path.push(self.arena.intern("rust"));
+                    end = tok.span;
+                } else if let Some((next, nsp)) = self.expect_ident() {
                     path.push(next);
                     end = nsp;
                 } else {

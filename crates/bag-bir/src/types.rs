@@ -235,6 +235,11 @@ pub enum BirType {
         mode: BorrowMode,
         inner: Box<BirType>,
     },
+    /// Named standard-library or external generic type (e.g. `Path`, `Set<T>`, `Sender<T>`, `IoError`).
+    Named {
+        name: String,
+        type_args: Vec<BirType>,
+    },
     /// Opaque external Rust or `bag-std` type name.
     Opaque(String),
 }
@@ -287,6 +292,27 @@ impl BirType {
                 mode,
                 inner: Box::new(inner),
             }
+        }
+    }
+
+    pub fn named(name: impl Into<String>, type_args: Vec<BirType>) -> Self {
+        BirType::Named {
+            name: name.into(),
+            type_args,
+        }
+    }
+
+    pub fn type_param(id: u32, name: impl Into<String>) -> Self {
+        BirType::TypeParam {
+            id: TypeParamId(id),
+            name: name.into(),
+        }
+    }
+
+    pub fn fn_ptr(params: Vec<BirType>, ret: BirType) -> Self {
+        BirType::FnPtr {
+            params,
+            ret: Box::new(ret),
         }
     }
 

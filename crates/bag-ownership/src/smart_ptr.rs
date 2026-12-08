@@ -630,7 +630,13 @@ fn rewrite_expr_for_box_fields(
         BirExprKind::Spawn { body, .. } => {
             rewrite_stmts_for_box_fields(body, sfields, efields);
         }
-        BirExprKind::Lit(_) | BirExprKind::Local(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Closure { body, .. } => {
+            rewrite_expr_for_box_fields(body, sfields, efields);
+        }
+        BirExprKind::Lit(_)
+        | BirExprKind::Local(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }
 
@@ -972,7 +978,13 @@ fn populate_expr_spawn_captures(expr: &mut BirExpr, declared: &HashSet<LocalId>)
             populate_expr_spawn_captures(then_expr, declared);
             populate_expr_spawn_captures(else_expr, declared);
         }
-        BirExprKind::Lit(_) | BirExprKind::Local(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Closure { body, .. } => {
+            populate_expr_spawn_captures(body, declared);
+        }
+        BirExprKind::Lit(_)
+        | BirExprKind::Local(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }
 
@@ -1190,7 +1202,12 @@ fn collect_expr_outer_locals(
             }
             collect_referenced_outer_locals(body, outer, out);
         }
-        BirExprKind::Lit(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Closure { body, .. } => {
+            collect_expr_outer_locals(body, outer, out);
+        }
+        BirExprKind::Lit(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }
 
@@ -1675,7 +1692,19 @@ fn scan_expr_spawn_stats(
                 );
             }
         }
-        BirExprKind::Lit(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Closure { body, .. } => {
+            scan_expr_spawn_stats(
+                body,
+                in_spawn,
+                in_loop,
+                user_mut_methods,
+                already_spawned,
+                stats,
+            );
+        }
+        BirExprKind::Lit(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }
 
@@ -2325,7 +2354,12 @@ fn scan_expr_single_thread(
             let mut empty = HashMap::new();
             scan_stmts_single_thread(body, module, stats, &mut empty);
         }
-        BirExprKind::Lit(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Closure { body, .. } => {
+            scan_expr_single_thread(body, false, module, stats);
+        }
+        BirExprKind::Lit(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }
 
@@ -2910,7 +2944,18 @@ fn rewrite_expr_for_wrapped_locals(
         BirExprKind::Spawn { body, .. } => {
             rewrite_stmts_for_wrapped_locals(body, upgrades, preserve_slots, user_mut_methods);
         }
-        BirExprKind::Lit(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Closure { body, .. } => {
+            rewrite_expr_for_wrapped_locals(
+                body,
+                upgrades,
+                preserve_slots,
+                user_mut_methods,
+                false,
+            );
+        }
+        BirExprKind::Lit(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }
 
@@ -3129,6 +3174,10 @@ fn rewrite_expr_for_rc_fields(
             }
         }
         BirExprKind::Spawn { body, .. } => rewrite_stmts_for_rc_fields(body, slots),
-        BirExprKind::Lit(_) | BirExprKind::Local(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Closure { body, .. } => rewrite_expr_for_rc_fields(body, slots),
+        BirExprKind::Lit(_)
+        | BirExprKind::Local(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }

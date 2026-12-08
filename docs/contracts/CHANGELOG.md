@@ -79,3 +79,27 @@ If a lane discovers a missing token, AST node, BIR variant, or diagnostic code:
 - `bag-types`: `FnSig`, `StructTypeInfo`, `EnumTypeInfo`, `TypedModule` (`expr_types`,
   `pattern_types`, `def_types`, `fn_sigs`, `structs`, `enums`, `call_type_args`,
   `method_resolutions`, `auto_try_exprs`, `interface`).
+
+---
+
+## v0.2.0 — Phase M6-0 Stdlib Registry, Closures & Multi-Module Contracts
+
+### `bag-bir` v0.2.0 (Additive)
+- `BirType::Named { name: String, type_args: Vec<BirType> }` for generic & concrete `bag-std` /
+  external named types (`Path`, `Duration`, `Set[T]`, `Sender[T]`, `IoError`, `JsonError`, etc.),
+  plus helper constructors `BirType::named`, `BirType::type_param`, `BirType::fn_ptr`.
+- `BirExprKind::Closure { params: Vec<(LocalId, String, BirType)>, ret_ty: BirType, body: Box<BirExpr>, is_move: bool }`
+  for capturing and non-capturing closures.
+- `BirExprKind::ExternalPath(String)` for external stdlib/crate constants and path values.
+
+### `bag-std-registry` v0.1.0 (New Contract Crate)
+- Table-driven standard library specification crate (`StdRegistry::global()`, `StdModuleSpec`,
+  `StdTypeSpec`, `StdFieldSpec`, `StdFnSpec`, `StdMethodSpec`, `StdParamSpec`, `StdConstSpec`).
+- Pre-split domain registry modules (`core.rs`, `os_fs.rs`, `collections.rs`, `sync_net.rs`,
+  `data.rs`, `text_util.rs`, `http.rs`) with automatic module & type merging by name.
+
+### Cross-Lane M6 Handoff Contracts
+- `bag-resolve`: `ImportTarget` enum and `ResolvedModule::import_targets` mapping imported `DefId`s
+  to `StdRoot`, `StdModule`, `StdItem`, `RustRoot`, `RustCrate`, `RustItem`, `LocalModule`, or `LocalItem`.
+- `bag-codegen-rust`: `CodegenConfig::link_extern_bag_std: bool` (links cached `libbag_std.rlib`
+  when `true`; preserves `EMBEDDED_PRELUDE` fallback when `false`).

@@ -10,8 +10,9 @@ use bag_ast::{
 };
 use bag_diag::{codes, Diagnostic, DiagnosticBag};
 use bag_span::Span;
+use bag_std_registry::StdRegistry;
 
-use crate::{DefId, DefKind, ResolvedModule};
+use crate::{DefId, DefKind, ImportTarget, ResolvedModule};
 
 /// Value + type builtins (can appear in both expression and type positions).
 const DUAL_BUILTINS: &[&str] = &[
@@ -194,6 +195,19 @@ impl<'a> Resolver<'a> {
                 .out
                 .alloc_def(name, sym, DefKind::Builtin, None, true, Span::dummy());
             if let Some(s) = sym {
+                self.scopes[0].types.insert(s, id);
+            }
+        }
+
+        // Register all standard error types from `StdRegistry` (IoError, JsonError, ParseError, ...)
+        // in both value & type namespaces so `raises E`, `except E`, and `E.new(...)` work globally.
+        for err_name in StdRegistry::global().standard_error_names() {
+            let sym = self.arena.interner.get(err_name);
+            let id =
+                self.out
+                    .alloc_def(err_name, sym, DefKind::Builtin, None, true, Span::dummy());
+            if let Some(s) = sym {
+                self.scopes[0].values.insert(s, id);
                 self.scopes[0].types.insert(s, id);
             }
         }
@@ -509,6 +523,7 @@ impl<'a> Resolver<'a> {
         is_top_level: bool,
         item_span: Span,
     ) {
+        let registry = StdRegistry::global();
         match &decl.kind {
             ImportKind::Module { path, alias } => {
                 // `import a.b` binds `a` (so `a.b.f()` resolves); `import a.b as c` binds `c`.
@@ -519,6 +534,47 @@ impl<'a> Resolver<'a> {
                     );
                     return;
                 };
+                let segs: Vec<String> = path
+                    .iter()
+                    .map(|&s| self.arena.resolve(s).to_owned())
+                    .collect();
+
+                let target = if segs[0] == "std" {
+                    if alias.is_some() && segs.len() >= 2 {
+                        ImportTarget::StdModule {
+                            module: segs[1].clone(),
+                        }
+                    } else {
+                        ImportTarget::StdRoot
+                    }
+                } else if segs[0] == "rust" {
+                    if alias.is_some() && segs.len() >= 2 {
+                        ImportTarget::RustCrate {
+                            crate_name: segs[1].clone(),
+                            subpath: segs[2..].to_vec(),
+                        }
+                    } else {
+                        ImportTarget::RustRoot
+                    }
+                } else if segs.len() == 1 && registry.get_module(&segs[0]).is_some() {
+                    ImportTarget::StdModule {
+                        module: segs[0].clone(),
+                    }
+                } else {
+                    ImportTarget::LocalModule { path: segs }
+                };
+
+                // Allow multiple `import std.<mod>` or `import rust.<crate>` in the same scope
+                // without triggering E0201 duplicate binding on the shared namespace root.
+                if matches!(target, ImportTarget::StdRoot | ImportTarget::RustRoot) {
+                    if let Some(&prev_id) = self.current_scope_mut().values.get(&bound_sym) {
+                        if self.out.import_targets.get(&prev_id) == Some(&target) {
+                            self.out.item_defs.insert(item_id, prev_id);
+                            return;
+                        }
+                    }
+                }
+
                 let id = self.alloc_named_def(
                     bound_sym,
                     DefKind::Import,
@@ -526,6 +582,7 @@ impl<'a> Resolver<'a> {
                     Visibility::Private,
                     decl.span,
                 );
+                self.out.import_targets.insert(id, target);
                 self.out.item_defs.insert(item_id, id);
                 self.bind_value_checked(bound_sym, id, decl.span);
                 self.current_scope_mut()
@@ -548,12 +605,21 @@ impl<'a> Resolver<'a> {
                     );
                     return;
                 }
+                let segs: Vec<String> = path
+                    .iter()
+                    .map(|&s| self.arena.resolve(s).to_owned())
+                    .collect();
+
+                let std_mod_name: Option<String> = if segs[0] == "std" && segs.len() >= 2 {
+                    Some(segs[1].clone())
+                } else if segs.len() == 1 && registry.get_module(&segs[0]).is_some() {
+                    Some(segs[0].clone())
+                } else {
+                    None
+                };
+
                 if *wildcard {
-                    let mod_name = path
-                        .iter()
-                        .map(|&s| self.arena.resolve(s))
-                        .collect::<Vec<_>>()
-                        .join(".");
+                    let mod_name = segs.join(".");
                     let id = self.out.alloc_def(
                         format!("{mod_name}.*"),
                         None,
@@ -563,9 +629,65 @@ impl<'a> Resolver<'a> {
                         item_span,
                     );
                     self.out.item_defs.insert(item_id, id);
+                    if let Some(ref smod) = std_mod_name {
+                        if let Some(spec) = registry.get_module(smod) {
+                            let mut names: Vec<String> = Vec::new();
+                            for f in &spec.functions {
+                                names.push(f.name.clone());
+                            }
+                            for c in &spec.consts {
+                                names.push(c.name.clone());
+                            }
+                            for t in &spec.types {
+                                names.push(t.name.clone());
+                            }
+                            for item_name in names {
+                                if let Some(sym) = self.arena.interner.get(&item_name) {
+                                    let wid = self.out.alloc_def(
+                                        item_name.clone(),
+                                        Some(sym),
+                                        DefKind::Import,
+                                        self.current_fn,
+                                        false,
+                                        item_span,
+                                    );
+                                    self.out.import_targets.insert(
+                                        wid,
+                                        ImportTarget::StdItem {
+                                            module: smod.clone(),
+                                            item: item_name,
+                                        },
+                                    );
+                                    self.current_scope_mut().values.entry(sym).or_insert(wid);
+                                    self.current_scope_mut().types.entry(sym).or_insert(wid);
+                                    if is_top_level {
+                                        self.out.top_level_defs.entry(sym).or_insert(wid);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 for (idx, imp) in items.iter().enumerate() {
                     let bound_sym = imp.alias.unwrap_or(imp.name);
+                    let orig_name = self.arena.resolve(imp.name).to_owned();
+                    let target = if let Some(ref smod) = std_mod_name {
+                        ImportTarget::StdItem {
+                            module: smod.clone(),
+                            item: orig_name,
+                        }
+                    } else if segs[0] == "rust" && segs.len() >= 2 {
+                        ImportTarget::RustItem {
+                            crate_name: segs[1].clone(),
+                            subpath: segs[2..].to_vec(),
+                            item: orig_name,
+                        }
+                    } else {
+                        ImportTarget::LocalItem {
+                            path: segs.clone(),
+                            item: orig_name,
+                        }
+                    };
                     let id = self.alloc_named_def(
                         bound_sym,
                         DefKind::Import,
@@ -573,6 +695,7 @@ impl<'a> Resolver<'a> {
                         Visibility::Private,
                         imp.span,
                     );
+                    self.out.import_targets.insert(id, target);
                     self.out.decl_defs.insert(imp.span, id);
                     if idx == 0 {
                         self.out.item_defs.entry(item_id).or_insert(id);

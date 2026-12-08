@@ -15,6 +15,7 @@ bag-diag.workspace = true
 bag-token.workspace = true
 bag-ast.workspace = true
 bag-bir.workspace = true
+bag-std-registry.workspace = true
 bag-lexer.workspace = true
 bag-parser.workspace = true
 bag-resolve.workspace = true

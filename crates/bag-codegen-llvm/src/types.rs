@@ -260,6 +260,7 @@ impl TypeContext {
             BirType::FnPtr { .. }
             | BirType::SmartPtr { .. }
             | BirType::Ref { .. }
+            | BirType::Named { .. }
             | BirType::Opaque(_) => "ptr".to_owned(),
         }
     }
@@ -340,6 +341,7 @@ impl TypeContext {
             | BirType::FnPtr { .. }
             | BirType::SmartPtr { .. }
             | BirType::Ref { .. }
+            | BirType::Named { .. }
             | BirType::Opaque(_) => 8,
             BirType::List(_) | BirType::Dict { .. } => 24,
             BirType::Option(inner) => {
@@ -393,6 +395,7 @@ impl TypeContext {
             | BirType::FnPtr { .. }
             | BirType::SmartPtr { .. }
             | BirType::Ref { .. }
+            | BirType::Named { .. }
             | BirType::Opaque(_) => 8,
             BirType::Option(inner) => self.type_align_inner(module, inner, depth + 1).max(1),
             BirType::Result { ok, err } => self
