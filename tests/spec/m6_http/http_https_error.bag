@@ -1,0 +1,13 @@
+//! stdout: caught-https-error
+//! stdout: mentions-reqwest
+
+import std.http as http
+
+def main():
+    try:
+        _ = http.get("https://example.com")
+        print("unexpected")
+    except HttpError as e:
+        print("caught-https-error")
+        if e.message.contains("reqwest"):
+            print("mentions-reqwest")
