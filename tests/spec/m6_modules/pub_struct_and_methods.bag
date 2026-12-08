@@ -1,0 +1,21 @@
+//! stdout: Alice (31)
+//! bagi-contains: pub struct User:
+//! bagi-contains: pub def format_user(u: &User) -> str
+
+pub struct User:
+    pub name: str
+    pub age: int
+
+    pub def birthday(self):
+        self.age += 1
+
+    pub def label(self) -> str:
+        return f"{self.name} ({self.age})"
+
+pub def format_user(u: User) -> str:
+    return u.label()
+
+def main():
+    u = User("Alice", 30)
+    u.birthday()
+    println(format_user(u))

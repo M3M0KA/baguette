@@ -1,0 +1,17 @@
+//! stdout: 15
+//! stdout: 7.5
+//! bagi-contains: pub def add[T: Add](a: T, b: T) -> T
+//! bagi-contains: pub def scale(x: i32) -> i32
+
+pub def add(a, b):
+    return a + b
+
+pub def scale(x: int) -> int:
+    return x * 3
+
+def private_helper(x: int) -> int:
+    return x + 1
+
+def main():
+    println(add(scale(4), private_helper(2)))
+    println(add(2.5, 5.0))
