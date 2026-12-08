@@ -46,14 +46,108 @@ impl FromStr for BackendKind {
     }
 }
 
-/// External Rust crate dependency declared under `[dependencies]` in `bag.toml` (Lane 8 hook).
+/// External Rust crate dependency declared under `[dependencies]` or `[dev-dependencies]` in `bag.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DependencySpec {
     pub version: Option<String>,
     pub path: Option<String>,
+    pub git: Option<String>,
+    pub branch: Option<String>,
+    pub tag: Option<String>,
+    pub rev: Option<String>,
+    pub package: Option<String>,
     pub features: Vec<String>,
     pub default_features: Option<bool>,
+    pub optional: Option<bool>,
     pub bagi_shim: Option<String>,
+}
+
+impl DependencySpec {
+    /// Formats this dependency as a valid `Cargo.toml` `[dependencies]` entry.
+    ///
+    /// When `base_dir` is provided and `self.path` is relative, the path is resolved against
+    /// `base_dir` and normalized with forward slashes so synthesized Cargo manifests in cache
+    /// directories always locate local path dependencies cleanly on all platforms.
+    pub fn to_cargo_toml_line(&self, name: &str, base_dir: Option<&Path>) -> String {
+        let key = format_toml_key(name);
+        let is_simple_version = self.version.is_some()
+            && self.path.is_none()
+            && self.git.is_none()
+            && self.branch.is_none()
+            && self.tag.is_none()
+            && self.rev.is_none()
+            && self.package.is_none()
+            && self.features.is_empty()
+            && self.default_features.is_none()
+            && self.optional.is_none();
+
+        if is_simple_version {
+            let ver = self.version.as_deref().unwrap_or_default();
+            return format!("{key} = {}", format_toml_string(ver));
+        }
+
+        let mut fields = Vec::new();
+        if let Some(pkg) = &self.package {
+            fields.push(format!("package = {}", format_toml_string(pkg)));
+        }
+        if let Some(ver) = &self.version {
+            fields.push(format!("version = {}", format_toml_string(ver)));
+        }
+        if let Some(raw_path) = &self.path {
+            let resolved = resolve_dep_path_for_cargo(raw_path, base_dir);
+            fields.push(format!("path = {}", format_toml_string(&resolved)));
+        }
+        if let Some(git) = &self.git {
+            fields.push(format!("git = {}", format_toml_string(git)));
+        }
+        if let Some(branch) = &self.branch {
+            fields.push(format!("branch = {}", format_toml_string(branch)));
+        }
+        if let Some(tag) = &self.tag {
+            fields.push(format!("tag = {}", format_toml_string(tag)));
+        }
+        if let Some(rev) = &self.rev {
+            fields.push(format!("rev = {}", format_toml_string(rev)));
+        }
+        if !self.features.is_empty() {
+            let feats: Vec<String> = self
+                .features
+                .iter()
+                .map(|f| format_toml_string(f))
+                .collect();
+            fields.push(format!("features = [{}]", feats.join(", ")));
+        }
+        if let Some(df) = self.default_features {
+            fields.push(format!("default-features = {df}"));
+        }
+        if let Some(opt) = self.optional {
+            fields.push(format!("optional = {opt}"));
+        }
+
+        format!("{key} = {{ {} }}", fields.join(", "))
+    }
+
+    fn validate(&self, name: &str) -> Result<(), String> {
+        if self.version.is_none() && self.path.is_none() && self.git.is_none() {
+            return Err(format!(
+                "dependency `{name}` must specify at least one of `version`, `path`, or `git`"
+            ));
+        }
+        let git_refs = usize::from(self.branch.is_some())
+            + usize::from(self.tag.is_some())
+            + usize::from(self.rev.is_some());
+        if git_refs > 0 && self.git.is_none() {
+            return Err(format!(
+                "dependency `{name}` specifies `branch`, `tag`, or `rev` without `git`"
+            ));
+        }
+        if git_refs > 1 {
+            return Err(format!(
+                "dependency `{name}` cannot specify more than one of `branch`, `tag`, or `rev`"
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Parsed `bag.toml` project manifest.
@@ -62,6 +156,7 @@ pub struct BagManifest {
     pub package: PackageConfig,
     pub profile: ProfileConfig,
     pub dependencies: BTreeMap<String, DependencySpec>,
+    pub dev_dependencies: BTreeMap<String, DependencySpec>,
 }
 
 impl BagManifest {
@@ -176,6 +271,8 @@ enum TomlValue {
     Str(String),
     Int(i64),
     Bool(bool),
+    Array(Vec<TomlValue>),
+    InlineTable(BTreeMap<String, TomlValue>),
 }
 
 impl TomlValue {
@@ -184,6 +281,7 @@ impl TomlValue {
             TomlValue::Str(s) => Some(s.clone()),
             TomlValue::Int(i) => Some(i.to_string()),
             TomlValue::Bool(b) => Some(b.to_string()),
+            TomlValue::Array(_) | TomlValue::InlineTable(_) => None,
         }
     }
 }
@@ -301,7 +399,7 @@ pub fn parse_manifest(input: &str) -> Result<BagManifest, String> {
                         TomlValue::Str(s) => s,
                         TomlValue::Bool(true) => "fat".to_owned(),
                         TomlValue::Bool(false) => "off".to_owned(),
-                        TomlValue::Int(_) => {
+                        TomlValue::Int(_) | TomlValue::Array(_) | TomlValue::InlineTable(_) => {
                             return Err(format!(
                                 "line {line_num}: `profile.release.lto` must be a string or boolean"
                             ))
@@ -362,28 +460,62 @@ pub fn parse_manifest(input: &str) -> Result<BagManifest, String> {
                 _ => {}
             },
             "dependencies" => {
-                // Phase M6-0 basic string version hook; Lane 8 (`crate-interop`) extends with inline tables.
-                if let TomlValue::Str(ver) = val {
-                    manifest.dependencies.insert(
-                        key,
-                        DependencySpec {
-                            version: Some(ver),
-                            ..DependencySpec::default()
-                        },
-                    );
-                }
+                let spec = parse_dependency_value(&key, val)
+                    .map_err(|e| format!("line {line_num}: {e}"))?;
+                manifest.dependencies.insert(key, spec);
+            }
+            "dev-dependencies" | "dev_dependencies" => {
+                let spec = parse_dependency_value(&key, val)
+                    .map_err(|e| format!("line {line_num}: {e}"))?;
+                manifest.dev_dependencies.insert(key, spec);
             }
             "" => {
                 return Err(format!(
                     "line {line_num}: key `{key}` must appear inside a `[section]`"
                 ));
             }
-            _ => {}
+            section => {
+                if let Some(crate_name) = section.strip_prefix("dependencies.") {
+                    if crate_name.is_empty() || crate_name.contains('.') {
+                        return Err(format!(
+                            "line {line_num}: invalid dependency section `[{section}]`"
+                        ));
+                    }
+                    let spec = manifest
+                        .dependencies
+                        .entry(crate_name.to_owned())
+                        .or_default();
+                    apply_dependency_field(spec, crate_name, &key, val)
+                        .map_err(|e| format!("line {line_num}: {e}"))?;
+                } else if let Some(crate_name) = section
+                    .strip_prefix("dev-dependencies.")
+                    .or_else(|| section.strip_prefix("dev_dependencies."))
+                {
+                    if crate_name.is_empty() || crate_name.contains('.') {
+                        return Err(format!(
+                            "line {line_num}: invalid dev-dependency section `[{section}]`"
+                        ));
+                    }
+                    let spec = manifest
+                        .dev_dependencies
+                        .entry(crate_name.to_owned())
+                        .or_default();
+                    apply_dependency_field(spec, crate_name, &key, val)
+                        .map_err(|e| format!("line {line_num}: {e}"))?;
+                }
+            }
         }
     }
 
     if saw_package_section && !saw_package_name {
         return Err("missing required `name` in `[package]`".to_owned());
+    }
+
+    for (name, spec) in &manifest.dependencies {
+        spec.validate(name)?;
+    }
+    for (name, spec) in &manifest.dev_dependencies {
+        spec.validate(name)?;
     }
 
     Ok(manifest)
@@ -453,8 +585,200 @@ fn strip_toml_comment(line: &str) -> &str {
 }
 
 fn split_key_value(line: &str) -> Option<(&str, &str)> {
-    let idx = line.find('=')?;
-    Some((line[..idx].trim(), line[idx + 1..].trim()))
+    let bytes = line.as_bytes();
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_double {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+        } else {
+            match b {
+                b'"' => in_double = true,
+                b'\'' => in_single = true,
+                b'=' => return Some((line[..i].trim(), line[i + 1..].trim())),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_dependency_value(dep_name: &str, val: TomlValue) -> Result<DependencySpec, String> {
+    match val {
+        TomlValue::Str(ver) => {
+            if ver.trim().is_empty() {
+                return Err(format!("dependency `{dep_name}` version cannot be empty"));
+            }
+            Ok(DependencySpec {
+                version: Some(ver),
+                ..DependencySpec::default()
+            })
+        }
+        TomlValue::InlineTable(entries) => {
+            if entries.is_empty() {
+                return Err(format!(
+                    "dependency `{dep_name}` inline table cannot be empty"
+                ));
+            }
+            let mut spec = DependencySpec::default();
+            for (field, fval) in entries {
+                apply_dependency_field(&mut spec, dep_name, &field, fval)?;
+            }
+            Ok(spec)
+        }
+        _ => Err(format!(
+            "dependency `{dep_name}` must be a version string or inline table `{{ ... }}`"
+        )),
+    }
+}
+
+fn apply_dependency_field(
+    spec: &mut DependencySpec,
+    dep_name: &str,
+    field: &str,
+    val: TomlValue,
+) -> Result<(), String> {
+    let expect_non_empty_str = |v: TomlValue, fname: &str| -> Result<String, String> {
+        let TomlValue::Str(s) = v else {
+            return Err(format!(
+                "dependency `{dep_name}` field `{fname}` must be a string"
+            ));
+        };
+        if s.trim().is_empty() {
+            return Err(format!(
+                "dependency `{dep_name}` field `{fname}` cannot be empty"
+            ));
+        }
+        Ok(s)
+    };
+
+    match field {
+        "version" => spec.version = Some(expect_non_empty_str(val, "version")?),
+        "path" => spec.path = Some(expect_non_empty_str(val, "path")?),
+        "git" => spec.git = Some(expect_non_empty_str(val, "git")?),
+        "branch" => spec.branch = Some(expect_non_empty_str(val, "branch")?),
+        "tag" => spec.tag = Some(expect_non_empty_str(val, "tag")?),
+        "rev" => spec.rev = Some(expect_non_empty_str(val, "rev")?),
+        "package" => spec.package = Some(expect_non_empty_str(val, "package")?),
+        "shim" | "bagi-shim" | "bagi_shim" => {
+            spec.bagi_shim = Some(expect_non_empty_str(val, field)?);
+        }
+        "features" => {
+            let TomlValue::Array(items) = val else {
+                return Err(format!(
+                    "dependency `{dep_name}` field `features` must be an array of strings"
+                ));
+            };
+            let mut feats = Vec::with_capacity(items.len());
+            for item in items {
+                let TomlValue::Str(s) = item else {
+                    return Err(format!(
+                        "dependency `{dep_name}` field `features` elements must be strings"
+                    ));
+                };
+                if s.trim().is_empty() {
+                    return Err(format!(
+                        "dependency `{dep_name}` field `features` cannot contain empty strings"
+                    ));
+                }
+                feats.push(s);
+            }
+            spec.features = feats;
+        }
+        "default-features" | "default_features" => {
+            let TomlValue::Bool(b) = val else {
+                return Err(format!(
+                    "dependency `{dep_name}` field `default-features` must be a boolean"
+                ));
+            };
+            spec.default_features = Some(b);
+        }
+        "optional" => {
+            let TomlValue::Bool(b) = val else {
+                return Err(format!(
+                    "dependency `{dep_name}` field `optional` must be a boolean"
+                ));
+            };
+            spec.optional = Some(b);
+        }
+        other => {
+            return Err(format!(
+                "unknown field `{other}` in dependency `{dep_name}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn format_toml_key(key: &str) -> String {
+    if !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        key.to_owned()
+    } else {
+        format_toml_string(key)
+    }
+}
+
+pub(crate) fn format_toml_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+pub(crate) fn normalize_path_for_toml(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    stripped.replace('\\', "/")
+}
+
+fn resolve_dep_path_for_cargo(raw_path: &str, base_dir: Option<&Path>) -> String {
+    let p = Path::new(raw_path);
+    let combined = if p.is_relative() {
+        if let Some(base) = base_dir {
+            let abs_base = if base.is_relative() {
+                env::current_dir()
+                    .map(|cwd| cwd.join(base))
+                    .unwrap_or_else(|_| base.to_path_buf())
+            } else {
+                base.to_path_buf()
+            };
+            abs_base.join(p)
+        } else {
+            return raw_path.replace('\\', "/");
+        }
+    } else {
+        p.to_path_buf()
+    };
+
+    let resolved = fs::canonicalize(&combined).unwrap_or(combined);
+    normalize_path_for_toml(&resolved)
 }
 
 fn parse_key(raw: &str) -> Option<String> {
@@ -487,6 +811,12 @@ fn parse_value(raw: &str) -> Result<TomlValue, String> {
     if raw.starts_with('\'') {
         return parse_literal_string(raw).map(TomlValue::Str);
     }
+    if raw.starts_with('[') {
+        return parse_array(raw).map(TomlValue::Array);
+    }
+    if raw.starts_with('{') {
+        return parse_inline_table(raw).map(TomlValue::InlineTable);
+    }
     if raw == "true" {
         return Ok(TomlValue::Bool(true));
     }
@@ -498,6 +828,126 @@ fn parse_value(raw: &str) -> Result<TomlValue, String> {
         return Ok(TomlValue::Int(i));
     }
     Err(format!("unsupported TOML value `{raw}`"))
+}
+
+fn split_top_level_commas(input: &str) -> Result<Vec<&str>, String> {
+    let bytes = input.as_bytes();
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut bracket_depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_double {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+        } else {
+            match b {
+                b'"' => in_double = true,
+                b'\'' => in_single = true,
+                b'[' => bracket_depth += 1,
+                b']' => {
+                    if bracket_depth == 0 {
+                        return Err("unexpected `]` in TOML value".to_owned());
+                    }
+                    bracket_depth -= 1;
+                }
+                b'{' => brace_depth += 1,
+                b'}' => {
+                    if brace_depth == 0 {
+                        return Err("unexpected `}` in TOML value".to_owned());
+                    }
+                    brace_depth -= 1;
+                }
+                b',' if bracket_depth == 0 && brace_depth == 0 => {
+                    parts.push(input[start..i].trim());
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+
+    if in_double || in_single {
+        return Err("unterminated string literal in TOML value".to_owned());
+    }
+    if bracket_depth != 0 {
+        return Err("unclosed `[` in TOML value".to_owned());
+    }
+    if brace_depth != 0 {
+        return Err("unclosed `{` in TOML value".to_owned());
+    }
+
+    parts.push(input[start..].trim());
+    Ok(parts)
+}
+
+fn parse_array(raw: &str) -> Result<Vec<TomlValue>, String> {
+    if !raw.starts_with('[') || !raw.ends_with(']') {
+        return Err(format!("unclosed array literal `{raw}`"));
+    }
+    let inner = raw[1..raw.len() - 1].trim();
+    if inner.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parts = split_top_level_commas(inner)?;
+    let mut out = Vec::new();
+    for (idx, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            if idx + 1 == parts.len() {
+                // Allow trailing comma in arrays.
+                continue;
+            }
+            return Err(format!("empty element in array literal `{raw}`"));
+        }
+        out.push(parse_value(part)?);
+    }
+    Ok(out)
+}
+
+fn parse_inline_table(raw: &str) -> Result<BTreeMap<String, TomlValue>, String> {
+    if !raw.starts_with('{') || !raw.ends_with('}') {
+        return Err(format!("unclosed inline table `{raw}`"));
+    }
+    let inner = raw[1..raw.len() - 1].trim();
+    if inner.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let parts = split_top_level_commas(inner)?;
+    let mut map = BTreeMap::new();
+    for (idx, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            if idx + 1 == parts.len() {
+                continue;
+            }
+            return Err(format!("empty entry in inline table `{raw}`"));
+        }
+        let Some((raw_k, raw_v)) = split_key_value(part) else {
+            return Err(format!(
+                "expected `key = value` inside inline table, found `{part}`"
+            ));
+        };
+        let key = parse_key(raw_k).ok_or_else(|| format!("invalid inline table key `{raw_k}`"))?;
+        let val = parse_value(raw_v)?;
+        if map.insert(key.clone(), val).is_some() {
+            return Err(format!("duplicate key `{key}` in inline table"));
+        }
+    }
+    Ok(map)
 }
 
 fn parse_basic_string(raw: &str) -> Result<String, String> {
@@ -640,5 +1090,102 @@ backend = "llvm"
         assert!(parse_manifest("[profile.dev]\ncodegen-backend = 123\n").is_err());
         assert!(parse_manifest("[profile.release]\npgo = \"yes\"\n").is_err());
         assert!(parse_manifest("[profile.release]\nbackend = \"c\"\n").is_err());
+    }
+
+    #[test]
+    fn parses_rich_dependencies_and_generates_cargo_toml_lines() {
+        let toml = r#"
+[package]
+name = "interop-demo"
+version = "0.1.0"
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive", "rc"], default-features = false, optional = false }
+my_rust_lib = { path = "../my_rust_lib" }
+foo = { git = "https://github.com/example/foo.git", branch = "main" }
+
+[dependencies.shimmed_crate]
+path = "../shimmed_crate"
+shim = "shims/shimmed_crate.bagi"
+features = ["fast"]
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+"#;
+        let m = parse_manifest(toml).unwrap();
+        assert_eq!(m.dependencies.len(), 5);
+        assert_eq!(m.dev_dependencies.len(), 1);
+
+        let sj = &m.dependencies["serde_json"];
+        assert_eq!(sj.version.as_deref(), Some("1.0"));
+        assert_eq!(sj.to_cargo_toml_line("serde_json", None), "serde_json = \"1.0\"");
+
+        let serde = &m.dependencies["serde"];
+        assert_eq!(serde.version.as_deref(), Some("1.0"));
+        assert_eq!(serde.features, vec!["derive", "rc"]);
+        assert_eq!(serde.default_features, Some(false));
+        assert_eq!(serde.optional, Some(false));
+        assert_eq!(
+            serde.to_cargo_toml_line("serde", None),
+            "serde = { version = \"1.0\", features = [\"derive\", \"rc\"], default-features = false, optional = false }"
+        );
+
+        let local = &m.dependencies["my_rust_lib"];
+        assert_eq!(local.path.as_deref(), Some("../my_rust_lib"));
+        assert_eq!(
+            local.to_cargo_toml_line("my_rust_lib", None),
+            "my_rust_lib = { path = \"../my_rust_lib\" }"
+        );
+
+        let git_dep = &m.dependencies["foo"];
+        assert_eq!(git_dep.git.as_deref(), Some("https://github.com/example/foo.git"));
+        assert_eq!(git_dep.branch.as_deref(), Some("main"));
+        assert_eq!(
+            git_dep.to_cargo_toml_line("foo", None),
+            "foo = { git = \"https://github.com/example/foo.git\", branch = \"main\" }"
+        );
+
+        let shimmed = &m.dependencies["shimmed_crate"];
+        assert_eq!(shimmed.path.as_deref(), Some("../shimmed_crate"));
+        assert_eq!(shimmed.bagi_shim.as_deref(), Some("shims/shimmed_crate.bagi"));
+        assert_eq!(shimmed.features, vec!["fast"]);
+        // `.bagi` shim is Baguette-only and must not leak into Cargo.toml!
+        let cargo_line = shimmed.to_cargo_toml_line("shimmed_crate", None);
+        assert!(!cargo_line.contains("shim ="));
+        assert!(!cargo_line.contains(".bagi"));
+        assert!(cargo_line.contains("path = \"../shimmed_crate\""));
+        assert!(cargo_line.contains("features = [\"fast\"]"));
+
+        let crit = &m.dev_dependencies["criterion"];
+        assert_eq!(crit.version.as_deref(), Some("0.5"));
+        assert_eq!(crit.features, vec!["html_reports"]);
+    }
+
+    #[test]
+    fn rejects_malformed_dependencies() {
+        // Empty version string
+        assert!(parse_manifest("[dependencies]\nfoo = \"\"\n").is_err());
+        // Non-string/table value
+        assert!(parse_manifest("[dependencies]\nfoo = 123\n").is_err());
+        // Empty inline table
+        assert!(parse_manifest("[dependencies]\nfoo = {}\n").is_err());
+        // Missing version/path/git
+        assert!(parse_manifest("[dependencies]\nfoo = { features = [\"a\"] }\n").is_err());
+        // Unknown key
+        assert!(parse_manifest("[dependencies]\nfoo = { version = \"1.0\", bogus = true }\n").is_err());
+        // `branch` without `git`
+        assert!(parse_manifest("[dependencies]\nfoo = { version = \"1.0\", branch = \"main\" }\n").is_err());
+        // Both `branch` and `tag`
+        assert!(
+            parse_manifest("[dependencies]\nfoo = { git = \"https://example.com/a.git\", branch = \"main\", tag = \"v1\" }\n")
+                .is_err()
+        );
+        // Non-string feature element
+        assert!(parse_manifest("[dependencies]\nfoo = { version = \"1.0\", features = [1] }\n").is_err());
+        // Unclosed inline table
+        assert!(parse_manifest("[dependencies]\nfoo = { version = \"1.0\"\n").is_err());
+        // Unclosed features array
+        assert!(parse_manifest("[dependencies]\nfoo = { version = \"1.0\", features = [\"a\" }\n").is_err());
     }
 }
