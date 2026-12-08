@@ -1,12 +1,13 @@
 # Frozen Contract Crates — CHANGELOG & RFC Process
 
-This file tracks all API versions of Baguette's five **frozen contract crates**:
+This file tracks all API versions of Baguette's six **contract crates**:
 
 - `bag-span`
 - `bag-diag`
 - `bag-token`
 - `bag-ast`
 - `bag-bir`
+- `bag-std-registry` (added in v0.2.0)
 
 ## RFC Rules (Post-Phase-0 Contract Changes)
 
@@ -32,13 +33,13 @@ If a lane discovers a missing token, AST node, BIR variant, or diagnostic code:
 - `FileId(u32)` with `FileId::DUMMY`, `index()`, `is_dummy()`.
 - `Span { file, start, end }` with `new`, `point`, `dummy`, `len`, `is_empty`, `range`, `merge`.
 - `LineCol { line, col }` (1-indexed).
-- `SourceFile` with O(log L) `line_col`, `line_byte_range`, `line_text`, `offset_of`, `slice`.
-- `SourceMap` with `add_file`, `get`, `file`, `files`, `line_col`, `slice`.
+- `SourceFile` with `id`, `name`, `source`, `len`, `is_empty`, `line_count`, `line_starts`, O(log L) `line_col`, `line_byte_range`, `line_text`, `offset_of`, `slice`.
+- `SourceMap` with `add_file`, `get`, `file`, `files`, `len`, `is_empty`, `line_col`, `slice`.
 
 ### `bag-diag` v0.1.0
 - `Severity::{Note, Lint, Warning, Error}`.
 - `LintKind::{ImplicitClone, ImplicitPointer, MissingPubTypes, StyleMismatch}` (`FromStr`/`Display`).
-- `DiagCode(&'static str)` and `codes::{E0001..E0502, L0001..L0004}`.
+- `DiagCode(&'static str)` and `codes::{E0001..E0006, E0100..E0105, E0200..E0204, E0300..E0307, E0400..E0403, E0500..E0502, L0001..L0004}`.
 - `Label`, `LabelStyle::{Primary, Secondary}`, `Diagnostic` builder API.
 - `DiagnosticBag` with `with_strict(bool)` lint-to-error promotion and `render_all`.
 - `render_diagnostic(&Diagnostic, &SourceMap)` and `render_all(&[Diagnostic], &SourceMap)`.
@@ -57,17 +58,21 @@ If a lane discovers a missing token, AST node, BIR variant, or diagnostic code:
   `ItemKind::{Fn, Struct, Enum, Protocol, Impl, TypeAlias, Const, Import, InlineRust, Error}`,
   `TypeKind` (incl. `Optional`, `Box`, `Shared`, `List`, `Dict`, `Tuple`, `Fn`, `SelfType`, `Infer`),
   `PatternKind`, `StmtKind` (incl. `Match`, `Try`, `With`, `Spawn`, `Unsafe`, `InlineRust`), and
-  `ExprKind` (incl. `FString`, `ListComp`, `DictComp`, `TryPropagate`, `Cast`, `Spawn`, `Unsafe`).
+  `ExprKind` (incl. `FString`, `Slice`, `Range`, `ListComp`, `DictComp`, `MatchExpr`, `Block`,
+  `TryPropagate`, `Cast`, `Spawn`, `Unsafe`, `InlineRust`).
 
 ### `bag-bir` v0.1.0
 - IDs: `StructId`, `EnumId`, `ProtocolId`, `FnId`, `LocalId`, `TypeParamId`.
 - `BorrowMode::{Owned, SharedRef, MutRef}`.
 - `SmartPtrKind::{None, Box, Rc, RcRefCell, Arc, ArcMutex, ArcRwLock}`.
-- `DeriveKind`, `TraitBound`, `GenericParam`, `BirType` (default `BirType::int() == BirType::I32`).
-- `BirModule`, `BirConst`, `BirStruct`, `BirEnum`, `BirProtocol`, `BirImpl`, `BirFn`, `BirParam`,
-  `BirLocal`, `BirPlace`, `BirPattern`, `BirStmt`/`BirStmtKind`, `BirExpr`/`BirExprKind` (with
-  explicit `Move`, `Copy`, `Borrow`, `MutBorrow`, `Clone { implicit }`, `WrapPtr`, `UnwrapPtr`,
-  `TryPropagate`, `Raise`, `Spawn`, `UnsafeBlock`, `InlineRust`).
+- `DeriveKind::{Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default}`, `TraitBound`,
+  `GenericParam`, `BirType` (default `BirType::int() == BirType::I32`; includes `Opaque`).
+- `BirModule`, `BirImport`, `BirConst`, `BirStruct`, `BirEnum`, `BirProtocol`, `BirImpl`, `BirFn`,
+  `BirParam`, `BirLocal`, `BirPlace`, `BirPattern`, `BirStmt`/`BirStmtKind` (incl. `Break`,
+  `Continue`, `WithScope`), `BirExpr`/`BirExprKind` (with explicit `Move`, `Copy`, `Borrow`,
+  `MutBorrow`, `Clone { implicit }`, `WrapPtr`, `UnwrapPtr`, `Some`, `Ok`, `Err`, `TryPropagate`,
+  `Raise`, `Range`, `IfExpr`, `Block`, `Spawn`, `UnsafeBlock`, `InlineRust`), and `BirCallee`
+  (`Fn`, `Builtin`, `External`, `Method`).
 - `BagiInterface` (`BagiInterface::from_module`, deterministic `Display`).
 - Deterministic pretty-printer (`pretty_print`, `format_type`, `format_expr`, `Display` impls).
 - Ergonomic builders (`builder::ModuleBuilder`, `builder::FnBuilder`, `expr_*` helpers).
@@ -84,19 +89,23 @@ If a lane discovers a missing token, AST node, BIR variant, or diagnostic code:
 
 ## v0.2.0 — Phase M6-0 Stdlib Registry, Closures & Multi-Module Contracts
 
+### `bag-ast` v0.2.0 (Additive)
+- `ExprKind::Lambda { params: Vec<Param>, ret_ty: Option<TypeId>, body: ExprId }` for pipe
+  (`|x| expr`, `|x: int| -> int: ...`) and `fn(x) => expr` closure expressions.
+
 ### `bag-bir` v0.2.0 (Additive)
 - `BirType::Named { name: String, type_args: Vec<BirType> }` for generic & concrete `bag-std` /
   external named types (`Path`, `Duration`, `Set[T]`, `Sender[T]`, `IoError`, `JsonError`, etc.),
   plus helper constructors `BirType::named`, `BirType::type_param`, `BirType::fn_ptr`.
 - `BirExprKind::Closure { params: Vec<(LocalId, String, BirType)>, ret_ty: BirType, body: Box<BirExpr>, is_move: bool }`
-  for capturing and non-capturing closures.
+  for capturing and non-capturing closures, plus `BirCallee::Value(Box<BirExpr>)` for indirect calls.
 - `BirExprKind::ExternalPath(String)` for external stdlib/crate constants and path values.
 
 ### `bag-std-registry` v0.1.0 (New Contract Crate)
 - Table-driven standard library specification crate (`StdRegistry::global()`, `StdModuleSpec`,
   `StdTypeSpec` with `is_copy`/`is_clone`/`is_debug`/`is_send`/`iter_elem`/`contains_elem`,
   `StdFieldSpec`, `StdFnSpec`, `StdMethodSpec`, `StdParamSpec` with `is_static_closure`,
-  `StdConstSpec`).
+  `StdConstSpec`, plus helpers `ty_param`, `ty_named`, `ty_fn`, `error_type_spec`).
 - Pre-split domain registry modules (`core.rs`, `os_fs.rs`, `collections.rs`, `sync_net.rs`,
   `data.rs`, `text_util.rs`, `http.rs`) with automatic module & type merging by name.
 
@@ -143,6 +152,8 @@ If a lane discovers a missing token, AST node, BIR variant, or diagnostic code:
 - `bag-types`: `FnSig::is_async: bool`; calling an `async def` returns `Future[T]` (or
   `Future[Result[T, E]]`); `await` unwraps `Future[U]` / `future_output` and auto-propagates
   `raises E` (`auto_try_exprs`) or reports `E0304`/`E0308`/`E0300`.
+- `bag-ownership`: forces non-`self` parameters of `async def` functions (`func.is_async`) to
+  `BorrowMode::Owned` so generated `async fn` futures own arguments across `.await` points.
 - `bag-codegen-rust`: `AsyncRuntime::{Builtin, Tokio}` in `CodegenConfig` (default `Builtin`);
   `async def main()` lowers to `bag_std::async_rt::block_on(async move { ... })` under `Builtin`
   and `#[tokio::main] async fn main()` under `Tokio`.
