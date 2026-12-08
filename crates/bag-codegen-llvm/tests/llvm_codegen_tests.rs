@@ -1,0 +1,706 @@
+//! Comprehensive unit & end-to-end integration tests for `bag-codegen-llvm`.
+
+use std::path::Path;
+
+use bag_bir::builder::*;
+use bag_bir::{
+    BirBinOp, BirExpr, BirExprKind, BirLit, BirPlace, BirStmt, BirStmtKind, BirType, BirUnaryOp,
+    BorrowMode,
+};
+use bag_codegen_llvm::{
+    compile_ir_to_native, discover_llvm_tools, emit_llvm_ir, verify_llvm_ir, LlvmCodegenOptions,
+    NativeCompileError,
+};
+use bag_diag::DiagnosticBag;
+use bag_ownership::OwnershipConfig;
+use bag_span::{FileId, SourceMap, Span};
+
+/// Compiles a `.bag` source string through the entire Baguette frontend + ownership pass
+/// and then emits + verifies LLVM IR directly from BIR.
+fn compile_bag_to_llvm(
+    name: &str,
+    source: &str,
+    opts: &LlvmCodegenOptions,
+) -> bag_codegen_llvm::LlvmCodegenOutput {
+    let mut sources = SourceMap::new();
+    let file_id = sources.add_file(name, source);
+    let mut diags = DiagnosticBag::new();
+
+    let lex_out = bag_lexer::lex(file_id, source, &mut diags);
+    let parse_out = bag_parser::parse(file_id, source, &lex_out.tokens, &mut diags);
+    let resolved = bag_resolve::resolve(&parse_out.arena, &parse_out.module, &mut diags);
+    let typed = bag_types::typecheck(&parse_out.arena, &parse_out.module, &resolved, &mut diags);
+    assert!(
+        !diags.has_errors(),
+        "frontend failed:\n{}",
+        diags.render_all(&sources)
+    );
+
+    let mut bir = bag_lower::lower(
+        name,
+        &parse_out.arena,
+        &parse_out.module,
+        &resolved,
+        &typed,
+        &mut diags,
+    );
+    bag_ownership::analyze(&mut bir, &OwnershipConfig { strict: false }, &mut diags);
+    assert!(
+        !diags.has_errors(),
+        "lower/ownership failed:\n{}",
+        diags.render_all(&sources)
+    );
+
+    emit_llvm_ir(&bir, opts)
+}
+
+#[test]
+fn emits_and_verifies_hello_module() {
+    let module = bag_bir_fixtures::hello_module();
+    let opts = LlvmCodegenOptions {
+        target_triple: Some("x86_64-pc-windows-msvc".into()),
+        opt_level: 2,
+        emit_comments: true,
+    };
+    let out = emit_llvm_ir(&module, &opts);
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+
+    assert!(out.ir.contains("target triple = \"x86_64-pc-windows-msvc\""));
+    assert!(out.ir.contains("target datalayout = \"e-m:w-"));
+    assert!(out.ir.contains("c\"hello, baguette!\\00\""));
+    assert!(out.ir.contains("declare i32 @printf(ptr, ...)"));
+    assert!(out.ir.contains("define i32 @main()"));
+    assert!(out.ir.contains("@printf("));
+    assert!(out.ir.contains("ret i32 0"));
+    assert!(out.ir.contains("attributes #0 = { nounwind }"));
+}
+
+#[test]
+fn emits_and_verifies_recursive_fib() {
+    let module = bag_bir_fixtures::fib_module();
+    let opts = LlvmCodegenOptions::default();
+    let out = emit_llvm_ir(&module, &opts);
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+
+    assert!(out.ir.contains("define i32 @fib(i32 %n)"));
+    assert!(out.ir.contains("icmp sle i32"));
+    assert!(out.ir.contains("br i1 "));
+    assert!(out.ir.contains("call i32 @fib(i32 "));
+    assert!(out.ir.contains("add i32 "));
+    assert!(out.ir.contains("c\"%d\\0A\\00\""));
+    assert!(out.ir.contains("@printf("));
+    assert!(out.ir.contains("attributes #0 = { nounwind noinline optnone }"));
+}
+
+#[test]
+fn emits_and_verifies_arithmetic_floats_and_short_circuit_bools() {
+    let mut mb = ModuleBuilder::new("math_logic", FileId(0));
+
+    // def compute(a: f64, b: f64, flag: bool, x: i64) -> f64
+    let mut f = mb.start_fn("compute", BirType::F64).set_pub(true);
+    let a = f.add_param("a", BirType::F64, BorrowMode::Owned);
+    let b = f.add_param("b", BirType::F64, BorrowMode::Owned);
+    let flag = f.add_param("flag", BirType::Bool, BorrowMode::Owned);
+    let x = f.add_param("x", BirType::I64, BorrowMode::Owned);
+
+    // short-circuit: flag && (x > 0) || !flag
+    let x_pos = expr_binary(
+        BirBinOp::Gt,
+        expr_local(x, BirType::I64),
+        BirExpr::new(BirExprKind::Lit(BirLit::Int(0)), BirType::I64, Span::dummy()),
+        BirType::Bool,
+    );
+    let and_expr = expr_binary(
+        BirBinOp::And,
+        expr_local(flag, BirType::Bool),
+        x_pos,
+        BirType::Bool,
+    );
+    let not_flag = BirExpr::new(
+        BirExprKind::Unary {
+            op: BirUnaryOp::Not,
+            operand: Box::new(expr_local(flag, BirType::Bool)),
+        },
+        BirType::Bool,
+        Span::dummy(),
+    );
+    let cond = expr_binary(BirBinOp::Or, and_expr, not_flag, BirType::Bool);
+
+    // -(a * b + sqrt(a))
+    let mul = expr_binary(
+        BirBinOp::Mul,
+        expr_local(a, BirType::F64),
+        expr_local(b, BirType::F64),
+        BirType::F64,
+    );
+    let sq = expr_call_builtin("sqrt", vec![expr_local(a, BirType::F64)], BirType::F64);
+    let sum = expr_binary(BirBinOp::Add, mul, sq, BirType::F64);
+    let neg_sum = BirExpr::new(
+        BirExprKind::Unary {
+            op: BirUnaryOp::Neg,
+            operand: Box::new(sum),
+        },
+        BirType::F64,
+        Span::dummy(),
+    );
+
+    let result = BirExpr::new(
+        BirExprKind::IfExpr {
+            cond: Box::new(cond),
+            then_expr: Box::new(neg_sum),
+            else_expr: Box::new(expr_binary(
+                BirBinOp::Div,
+                expr_local(a, BirType::F64),
+                expr_local(b, BirType::F64),
+                BirType::F64,
+            )),
+        },
+        BirType::F64,
+        Span::dummy(),
+    );
+    f.stmt_return(Some(result));
+    mb.push_fn(f.build());
+
+    let out = emit_llvm_ir(&mb.build(), &LlvmCodegenOptions::default());
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+
+    assert!(out
+        .ir
+        .contains("define double @compute(double %a, double %b, i1 %flag, i64 %x)"));
+    assert!(out.ir.contains("phi i1 [ false, %"));
+    assert!(out.ir.contains("phi i1 [ true, %"));
+    assert!(out.ir.contains("xor i1 "));
+    assert!(out.ir.contains("fmul double"));
+    assert!(out.ir.contains("fadd double"));
+    assert!(out.ir.contains("fneg double"));
+    assert!(out.ir.contains("fdiv double"));
+    assert!(out.ir.contains("declare double @llvm.sqrt.f64(double)"));
+    assert!(out.ir.contains("phi double ["));
+}
+
+#[test]
+fn emits_and_verifies_while_and_for_with_break_continue() {
+    let mut mb = ModuleBuilder::new("loops", FileId(0));
+    let mut f = mb.start_fn("sum_loops", BirType::I32).set_pub(true);
+    let n = f.add_param("n", BirType::I32, BorrowMode::Owned);
+    let acc = f.add_local("acc", BirType::I32, true);
+    let i = f.add_local("i", BirType::I32, true);
+    let k = f.add_local("k", BirType::I32, false);
+
+    f.stmt_let(acc, expr_i32(0));
+    f.stmt_let(i, expr_i32(0));
+
+    // while i < n:
+    //   i += 1
+    //   if i == 2: continue
+    //   if i == 8: break
+    //   acc += i
+    f.push_stmt(BirStmt::new(
+        BirStmtKind::While {
+            cond: expr_binary(
+                BirBinOp::Lt,
+                expr_local(i, BirType::I32),
+                expr_local(n, BirType::I32),
+                BirType::Bool,
+            ),
+            body: vec![
+                BirStmt::new(
+                    BirStmtKind::AugAssign {
+                        target: BirPlace::Local(i),
+                        op: BirBinOp::Add,
+                        value: expr_i32(1),
+                    },
+                    Span::dummy(),
+                ),
+                BirStmt::new(
+                    BirStmtKind::If {
+                        cond: expr_binary(
+                            BirBinOp::Eq,
+                            expr_local(i, BirType::I32),
+                            expr_i32(2),
+                            BirType::Bool,
+                        ),
+                        then_body: vec![BirStmt::new(BirStmtKind::Continue, Span::dummy())],
+                        else_body: Vec::new(),
+                    },
+                    Span::dummy(),
+                ),
+                BirStmt::new(
+                    BirStmtKind::If {
+                        cond: expr_binary(
+                            BirBinOp::Eq,
+                            expr_local(i, BirType::I32),
+                            expr_i32(8),
+                            BirType::Bool,
+                        ),
+                        then_body: vec![BirStmt::new(BirStmtKind::Break, Span::dummy())],
+                        else_body: Vec::new(),
+                    },
+                    Span::dummy(),
+                ),
+                BirStmt::new(
+                    BirStmtKind::AugAssign {
+                        target: BirPlace::Local(acc),
+                        op: BirBinOp::Add,
+                        value: expr_local(i, BirType::I32),
+                    },
+                    Span::dummy(),
+                ),
+            ],
+        },
+        Span::dummy(),
+    ));
+
+    // for k in 0..n:
+    //   acc += k
+    f.push_stmt(BirStmt::new(
+        BirStmtKind::For {
+            binding: k,
+            iter: BirExpr::new(
+                BirExprKind::Range {
+                    start: Some(Box::new(expr_i32(0))),
+                    end: Some(Box::new(expr_local(n, BirType::I32))),
+                    inclusive: false,
+                },
+                BirType::I32,
+                Span::dummy(),
+            ),
+            by_ref: BorrowMode::Owned,
+            body: vec![BirStmt::new(
+                BirStmtKind::AugAssign {
+                    target: BirPlace::Local(acc),
+                    op: BirBinOp::Add,
+                    value: expr_local(k, BirType::I32),
+                },
+                Span::dummy(),
+            )],
+        },
+        Span::dummy(),
+    ));
+
+    f.stmt_return(Some(expr_local(acc, BirType::I32)));
+    mb.push_fn(f.build());
+
+    let out = emit_llvm_ir(&mb.build(), &LlvmCodegenOptions::default());
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+
+    assert!(out.ir.contains("while.cond."));
+    assert!(out.ir.contains("while.body."));
+    assert!(out.ir.contains("while.end."));
+    assert!(out.ir.contains("for.cond."));
+    assert!(out.ir.contains("for.body."));
+    assert!(out.ir.contains("for.step."));
+    assert!(out.ir.contains("for.end."));
+}
+
+#[test]
+fn emits_and_verifies_structs_and_methods() {
+    let module = bag_bir_fixtures::struct_methods_module();
+    let out = emit_llvm_ir(&module, &LlvmCodegenOptions::default());
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+
+    assert!(out.ir.contains("%struct.Counter = type { i32 }"));
+    assert!(out
+        .ir
+        .contains("define void @Counter__inc(ptr nonnull %self, i32 %delta)"));
+    assert!(out
+        .ir
+        .contains("define i32 @Counter__get(ptr readonly nonnull %self)"));
+    // Methods must not be duplicated.
+    assert_eq!(out.ir.matches("@Counter__inc(").count(), 2); // 1 define + 1 call
+    assert_eq!(out.ir.matches("@Counter__get(").count(), 2); // 1 define + 1 call
+    assert!(out
+        .ir
+        .contains("getelementptr inbounds %struct.Counter, ptr"));
+}
+
+#[test]
+fn emits_and_verifies_enums_and_switch_match() {
+    let module = bag_bir_fixtures::enum_match_module();
+    let out = emit_llvm_ir(&module, &LlvmCodegenOptions::default());
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+
+    assert!(out.ir.contains("%enum.Shape = type { i32, [8 x i8] }"));
+    assert!(out.ir.contains("%enum.Shape.Rect = type { i32, i32 }"));
+    assert!(out.ir.contains("%enum.Shape.Square = type { i32 }"));
+    assert!(out.ir.contains("switch i32 "));
+    assert!(out.ir.contains("mul i32 "));
+}
+
+#[test]
+fn emits_and_verifies_raises_result_and_try_propagate() {
+    let module = bag_bir_fixtures::raises_try_module();
+    let out = emit_llvm_ir(&module, &LlvmCodegenOptions::default());
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+
+    assert!(out.ir.contains("%enum.MathErr = type { i32 }"));
+    assert!(out
+        .ir
+        .contains("define { i1, i32, %enum.MathErr } @safe_div(i32 %a, i32 %b)"));
+    assert!(out
+        .ir
+        .contains("define { i1, i32, %enum.MathErr } @compute()"));
+    assert!(out.ir.contains("try.ok."));
+    assert!(out.ir.contains("try.err."));
+    assert!(out.ir.contains("ret i32 1"));
+}
+
+#[test]
+fn emits_and_verifies_recursive_box_struct_and_option() {
+    let module = bag_bir_fixtures::recursive_box_list_module();
+    let out = emit_llvm_ir(&module, &LlvmCodegenOptions::default());
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+
+    assert!(out.ir.contains("%struct.Node = type { i32, { i1, ptr } }"));
+    assert!(out.ir.contains("declare ptr @malloc(i64)"));
+    assert!(out.ir.contains("call ptr @malloc("));
+    assert!(out
+        .ir
+        .contains("define i32 @sum_list(ptr readonly nonnull %node)"));
+    assert!(out.ir.contains("match.some."));
+    assert!(out.ir.contains("match.none."));
+}
+
+#[test]
+fn emits_and_verifies_all_remaining_bir_fixtures() {
+    let fixtures = [
+        ("auto_clone", bag_bir_fixtures::auto_clone_module()),
+        ("arc_mutex_spawn", bag_bir_fixtures::arc_mutex_spawn_module()),
+        ("kitchen_sink", bag_bir_fixtures::kitchen_sink_module()),
+        ("method_len_i32", bag_bir_fixtures::method_len_i32_module()),
+        ("try_except_block", bag_bir_fixtures::try_except_block_module()),
+    ];
+
+    for (name, module) in fixtures {
+        let out = emit_llvm_ir(
+            &module,
+            &LlvmCodegenOptions {
+                target_triple: None,
+                opt_level: 2,
+                emit_comments: true,
+            },
+        );
+        assert!(
+            !out.diagnostics.has_errors(),
+            "fixture `{name}` emitted unexpected errors: {:?}",
+            out.diagnostics.diagnostics()
+        );
+        verify_llvm_ir(&out.ir).unwrap_or_else(|errs| {
+            panic!("fixture `{name}` failed IR verification:\n{}\nerrors: {errs:?}", out.ir)
+        });
+    }
+}
+
+#[test]
+fn end_to_end_bag_source_to_verified_llvm_ir() {
+    let src = r#"
+struct Point:
+    x: f64
+    y: f64
+
+    def norm_sq(self) -> f64:
+        return self.x * self.x + self.y * self.y
+
+def fact(n: int) -> int:
+    if n <= 1:
+        return 1
+    return n * fact(n - 1)
+
+def main():
+    p = Point(x=3.0, y=4.0)
+    print(p.norm_sq())
+    print(fact(6))
+"#;
+
+    let out = compile_bag_to_llvm(
+        "e2e_demo",
+        src,
+        &LlvmCodegenOptions {
+            target_triple: Some("x86_64-unknown-linux-gnu".into()),
+            opt_level: 3,
+            emit_comments: true,
+        },
+    );
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+
+    assert!(out
+        .ir
+        .contains("target triple = \"x86_64-unknown-linux-gnu\""));
+    assert!(out.ir.contains("%struct.Point = type { double, double }"));
+    assert!(out.ir.contains("@Point__norm_sq("));
+    assert!(out.ir.contains("define i32 @fact(i32 %n)"));
+    assert!(out.ir.contains("fmul double"));
+    assert!(out.ir.contains("fadd double"));
+    assert!(out.ir.contains("mul i32"));
+    assert!(out.ir.contains("@printf("));
+}
+
+// =============================================================================
+// Negative tests for `verify_llvm_ir`
+// =============================================================================
+
+#[test]
+fn verifier_catches_missing_terminator() {
+    let bad_ir = r#"
+define i32 @broken(i32 %x) {
+entry:
+  %t0 = add i32 %x, 1
+}
+"#;
+    let errs = verify_llvm_ir(bad_ir).expect_err("expected verifier to reject missing terminator");
+    assert!(
+        errs.iter().any(|e| e.contains("does not end with a terminator")),
+        "unexpected errors: {errs:?}"
+    );
+}
+
+#[test]
+fn verifier_catches_duplicate_ssa_register() {
+    let bad_ir = r#"
+define i32 @dup_reg(i32 %x) {
+entry:
+  %t0 = add i32 %x, 1
+  %t0 = add i32 %x, 2
+  ret i32 %t0
+}
+"#;
+    let errs = verify_llvm_ir(bad_ir).expect_err("expected verifier to reject duplicate SSA reg");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("duplicate SSA register definition `%t0`")),
+        "unexpected errors: {errs:?}"
+    );
+}
+
+#[test]
+fn verifier_catches_undefined_branch_label() {
+    let bad_ir = r#"
+define void @bad_branch(i1 %c) {
+entry:
+  br i1 %c, label %exists, label %ghost
+exists:
+  ret void
+}
+"#;
+    let errs = verify_llvm_ir(bad_ir).expect_err("expected verifier to reject undefined label");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("undefined label `%ghost`")),
+        "unexpected errors: {errs:?}"
+    );
+}
+
+#[test]
+fn verifier_catches_undefined_callee_symbol() {
+    let bad_ir = r#"
+define i32 @caller() {
+entry:
+  %t0 = call i32 @does_not_exist(i32 42)
+  ret i32 %t0
+}
+"#;
+    let errs = verify_llvm_ir(bad_ir).expect_err("expected verifier to reject undefined callee");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("undefined global symbol `@does_not_exist`")),
+        "unexpected errors: {errs:?}"
+    );
+}
+
+#[test]
+fn verifier_catches_undefined_named_type_and_unclosed_fn() {
+    let bad_type_ir = r#"
+define void @bad_ty() {
+entry:
+  %p = alloca %struct.Missing, align 8
+  ret void
+}
+"#;
+    let errs = verify_llvm_ir(bad_type_ir).expect_err("expected undefined type error");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("undefined named type `%struct.Missing`")),
+        "unexpected errors: {errs:?}"
+    );
+
+    let unclosed_ir = r#"
+define void @unclosed() {
+entry:
+  ret void
+"#;
+    let errs2 = verify_llvm_ir(unclosed_ir).expect_err("expected unclosed function error");
+    assert!(
+        errs2.iter().any(|e| e.contains("unclosed function body")),
+        "unexpected errors: {errs2:?}"
+    );
+}
+
+#[test]
+fn native_toolchain_discovery_and_graceful_error_on_missing_or_invalid_ir() {
+    let _tools = discover_llvm_tools();
+
+    // Invalid IR is always caught before touching native tools.
+    let err = compile_ir_to_native(
+        "define void @f() {\nentry:\n}\n",
+        Path::new("target/test_out.exe"),
+        &LlvmCodegenOptions::default(),
+    )
+    .expect_err("invalid IR should fail");
+    assert!(matches!(err, NativeCompileError::InvalidIr(_)));
+
+    // Valid IR either compiles (if clang exists) or reports MissingToolchain with instructions.
+    let hello = emit_llvm_ir(&bag_bir_fixtures::hello_module(), &LlvmCodegenOptions::default());
+    if discover_llvm_tools().clang.is_none() {
+        let res = compile_ir_to_native(
+            &hello.ir,
+            Path::new("target/hello.exe"),
+            &LlvmCodegenOptions {
+                target_triple: None,
+                opt_level: 2,
+                emit_comments: false,
+            },
+        );
+        match res {
+            Err(NativeCompileError::MissingToolchain { ir_hint, .. }) => {
+                assert!(ir_hint.contains("opt -O2"));
+                assert!(ir_hint.contains("clang -O2"));
+            }
+            other => panic!("expected MissingToolchain when clang absent, got: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn deduplicates_string_pool_and_lowers_module_consts() {
+    let mut mb = ModuleBuilder::new("consts_strings", FileId(0));
+    let mut main_fn = mb.start_fn("main", BirType::Unit).set_pub(true);
+    main_fn.stmt_expr(expr_call_builtin(
+        "print",
+        vec![expr_str("same")],
+        BirType::Unit,
+    ));
+    main_fn.stmt_expr(expr_call_builtin(
+        "print",
+        vec![expr_str("same")],
+        BirType::Unit,
+    ));
+    mb.push_fn(main_fn.build());
+
+    let mut module = mb.build();
+    module.consts.push(bag_bir::BirConst {
+        name: "ANSWER".into(),
+        is_pub: true,
+        ty: BirType::I32,
+        value: expr_i32(42),
+        span: Span::dummy(),
+    });
+    module.consts.push(bag_bir::BirConst {
+        name: "PI".into(),
+        is_pub: false,
+        ty: BirType::F64,
+        value: BirExpr::new(BirExprKind::Lit(BirLit::Float(3.5)), BirType::F64, Span::dummy()),
+        span: Span::dummy(),
+    });
+
+    let out = emit_llvm_ir(&module, &LlvmCodegenOptions::default());
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+
+    assert!(out.ir.contains("@ANSWER = constant i32 42"));
+    assert!(out.ir.contains("@PI = internal constant double "));
+    // Both `"same"` literals and both `"%s\n"` format strings must be deduplicated.
+    assert_eq!(out.ir.matches("c\"same\\00\"").count(), 1);
+    assert_eq!(out.ir.matches("c\"%s\\0A\\00\"").count(), 1);
+}
+
+#[test]
+fn verifier_catches_inst_after_terminator_empty_bb_and_phi_label() {
+    let after_term = r#"
+define void @f() {
+entry:
+  ret void
+  %x = add i32 1, 2
+}
+"#;
+    let errs = verify_llvm_ir(after_term).expect_err("expected instruction after terminator error");
+    assert!(errs.iter().any(|e| e.contains("instruction after terminator")));
+
+    let empty_bb = r#"
+define void @f() {
+entry:
+next:
+  ret void
+}
+"#;
+    let errs2 = verify_llvm_ir(empty_bb).expect_err("expected empty basic block error");
+    assert!(errs2.iter().any(|e| e.contains("is empty")));
+
+    let bad_phi = r#"
+define i32 @f(i1 %c) {
+entry:
+  br i1 %c, label %a, label %b
+a:
+  br label %merge
+b:
+  br label %merge
+merge:
+  %v = phi i32 [ 1, %a ], [ 2, %missing_pred ]
+  ret i32 %v
+}
+"#;
+    let errs3 = verify_llvm_ir(bad_phi).expect_err("expected undefined phi label error");
+    assert!(errs3
+        .iter()
+        .any(|e| e.contains("undefined label `%missing_pred`")));
+}
+
+#[test]
+fn end_to_end_braces_style_loops_and_enums_to_verified_llvm_ir() {
+    let src = r#"
+#! style: braces
+enum Color {
+    Red
+    Green
+    Blue
+}
+
+def code(c: Color) -> int {
+    match c {
+        Color.Red {
+            return 1
+        }
+        Color.Green {
+            return 2
+        }
+        Color.Blue {
+            return 3
+        }
+    }
+}
+
+def main() {
+    let total = 0
+    for i in 0..5 {
+        total += i
+    }
+    print(total)
+    print(code(Color.Green))
+}
+"#;
+
+    let out = compile_bag_to_llvm("braces_e2e", src, &LlvmCodegenOptions::default());
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+    assert!(out.ir.contains("%enum.Color = type { i32 }"));
+    assert!(out.ir.contains("switch i32 "));
+    assert!(out.ir.contains("for.cond."));
+}

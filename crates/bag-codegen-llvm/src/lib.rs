@@ -1,9 +1,24 @@
-//! Baguette direct LLVM IR backend (`bag-codegen-llvm`).
+//! Baguette direct LLVM 18+ IR backend (`bag-codegen-llvm`).
+//!
+//! Lowers a verified [`BirModule`] directly into self-contained, mem2reg-ready textual SSA
+//! LLVM IR (`.ll`) with zero external dependencies, a strict built-in structural IR verifier,
+//! and optional native compilation via `opt` + `clang` when installed on the host.
+
+mod emitter;
+mod toolchain;
+mod types;
+mod verifier;
 
 use std::path::PathBuf;
 
 use bag_bir::BirModule;
 use bag_diag::DiagnosticBag;
+
+pub use toolchain::{
+    compile_ir_to_native, discover_llvm_tools, NativeCompileError, NativeCompileOutput,
+};
+pub use types::{datalayout_for_triple, default_target_triple};
+pub use verifier::verify_llvm_ir;
 
 /// Configuration options for LLVM IR emission.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -31,39 +46,7 @@ pub struct NativeToolPaths {
     pub clang: Option<PathBuf>,
 }
 
-/// Emits LLVM IR text from a verified [`BirModule`].
+/// Emits self-contained textual LLVM 18+ IR from a verified [`BirModule`].
 pub fn emit_llvm_ir(module: &BirModule, opts: &LlvmCodegenOptions) -> LlvmCodegenOutput {
-    let _ = (module, opts);
-    LlvmCodegenOutput {
-        ir: String::new(),
-        diagnostics: DiagnosticBag::new(),
-    }
-}
-
-/// Validates generated LLVM IR text for basic structural well-formedness.
-pub fn verify_llvm_ir(ir: &str) -> Result<(), Vec<String>> {
-    let _ = ir;
-    Ok(())
-}
-
-/// Discovers available native LLVM toolchain binaries (`opt`, `llc`, `clang`) on `PATH`.
-pub fn discover_llvm_tools() -> NativeToolPaths {
-    NativeToolPaths::default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bag_bir::builder::ModuleBuilder;
-    use bag_span::FileId;
-
-    #[test]
-    fn stub_llvm_backend_signatures_compile() {
-        let module = ModuleBuilder::new("demo", FileId(0)).build();
-        let opts = LlvmCodegenOptions::default();
-        let out = emit_llvm_ir(&module, &opts);
-        assert!(!out.diagnostics.has_errors());
-        assert!(verify_llvm_ir(&out.ir).is_ok());
-        let _tools = discover_llvm_tools();
-    }
+    emitter::emit_module(module, opts)
 }
