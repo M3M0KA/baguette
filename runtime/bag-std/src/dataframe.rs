@@ -8,6 +8,7 @@ use std::fmt;
 
 use crate::data::{csv_parse, csv_stringify, json_escape_string, json_parse, JsonValue};
 use crate::errors::{CsvError, IoError, JsonError};
+use crate::ndarray::NdArray;
 use crate::prelude::BagLen;
 
 // ===========================================================================
@@ -203,6 +204,13 @@ impl Series {
             SeriesData::Float(v) => v.iter().map(format_f64).collect(),
             SeriesData::Bool(v) => v.iter().map(ToString::to_string).collect(),
         }
+    }
+
+    /// Converts all numeric/boolean/parseable elements of this series into a 1D [`NdArray`].
+    pub fn to_ndarray(&self) -> NdArray {
+        let vals = self.to_f64_list();
+        let len = vals.len();
+        NdArray::from_vec_shape(vals, vec![len])
     }
 
     /// Returns the sum of all numeric elements as `f64` (`0.0` for empty or string series).
@@ -1694,5 +1702,21 @@ mod tests {
         let table = df.pretty();
         assert!(table.contains("x (int)"));
         assert!(table.contains("y (f64)"));
+    }
+
+    #[test]
+    fn series_to_ndarray_preserves_shape_and_values() {
+        let s_int = Series::from_ints("id", &[1, 2, 3]);
+        let arr_int = s_int.to_ndarray();
+        assert_eq!(arr_int.shape(), vec![3]);
+        assert_eq!(arr_int.to_list(), vec![1.0, 2.0, 3.0]);
+
+        let s_flt = Series::from_floats("w", &[1.5, 2.5]);
+        let arr_flt = s_flt.to_ndarray();
+        assert_eq!(arr_flt.shape(), vec![2]);
+        assert_eq!(arr_flt.sum(), 4.0);
+
+        let s_empty = Series::from_floats("empty", &[]);
+        assert_eq!(s_empty.to_ndarray().shape(), vec![0]);
     }
 }

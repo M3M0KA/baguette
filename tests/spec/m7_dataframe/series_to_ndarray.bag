@@ -1,0 +1,28 @@
+//! strict
+//! stdout: 3 6 2
+//! stdout: 18
+//! stdout: 14
+//! stdout: 4 12.5
+
+from std.dataframe import DataFrame, Series
+from std.ndarray import NdArray
+
+def main():
+    try:
+        df = DataFrame.from_csv("id,score\n1,1.5\n2,2.0\n3,2.5\n")
+        scores = df.column("score").to_ndarray()
+        doubled = scores * 2.0
+        print(scores.len(), doubled.sum() / 2.0, scores.mean())
+
+        ids = df.column("id").to_ndarray()
+        combined = ids + doubled
+        print(combined.sum())
+
+        dot_val = ids.dot(NdArray.from_list([1.0, 2.0, 3.0]))
+        print(dot_val)
+
+        s = Series.from_floats("w", [0.5, 1.5, 2.5, 8.0])
+        w = s.to_ndarray()
+        print(w.len(), w.sum())
+    except CsvError as e:
+        print(e.message)

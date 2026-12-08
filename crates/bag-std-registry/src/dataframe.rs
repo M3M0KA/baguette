@@ -135,6 +135,7 @@ fn register_dataframe() -> StdModuleSpec {
         method("to_f64_list", Vec::new(), BirType::list(BirType::F64), None),
         method("to_i32_list", Vec::new(), BirType::list(BirType::I32), None),
         method("to_str_list", Vec::new(), BirType::list(BirType::Str), None),
+        method("to_ndarray", Vec::new(), ty_named("NdArray", vec![]), None),
         method("sum", Vec::new(), BirType::F64, None),
         method("mean", Vec::new(), BirType::F64, None),
         method("min", Vec::new(), BirType::F64, None),
@@ -550,6 +551,7 @@ mod tests {
         }
 
         let series_ty = ty_named("Series", vec![]);
+        assert!(reg.find_method("Series", "to_ndarray").is_some());
         assert!(reg
             .find_binary_op(StdOpKind::Add, &series_ty, &series_ty)
             .is_some());
