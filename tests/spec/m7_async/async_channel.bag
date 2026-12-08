@@ -1,0 +1,59 @@
+//! stdout: 10
+//! stdout: 20
+//! stdout: 30
+//! stdout: 60
+//! stdout: closed
+
+from std.async import AsyncSender, async_channel, spawn_task, sleep_ms, yield_now
+from std.errors import IoError
+
+async def producer(tx: AsyncSender[int]) -> int raises IoError:
+    await sleep_ms(10)
+    await tx.send(10)
+    await yield_now()
+    tx.try_send(20)
+    await sleep_ms(10)
+    await tx.send(30)
+    return 3
+
+async def run() -> int raises IoError:
+    let (tx, rx) = async_channel[int]()
+    let tx_clone = tx.clone_sender()
+    let prod = spawn_task(producer(tx_clone))
+    let a = await rx.recv()
+    print(a)
+    let b = await rx.recv()
+    print(b)
+    let c = await rx.recv()
+    print(c)
+    let sent_count = await prod
+    if sent_count != 3:
+        raise IoError.new("unexpected count")
+    return a + b + c
+
+async def closer(tx: AsyncSender[int]):
+    await sleep_ms(15)
+    tx.close()
+
+async def check_closed() -> str:
+    let (tx, rx) = async_channel[int]()
+    let p = spawn_task(closer(tx))
+    let status = "unexpected"
+    try:
+        let _ = await rx.recv()
+    except IoError as e:
+        if len(e.message) > 0:
+            status = "closed"
+        else:
+            status = "empty-err"
+    await p
+    return status
+
+async def main():
+    try:
+        let total = await run()
+        print(total)
+    except IoError as e:
+        print(f"err:{e.message}")
+    let status = await check_closed()
+    print(status)
