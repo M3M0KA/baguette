@@ -1,0 +1,42 @@
+//! stdout: 3 6 9
+//! stdout: 10 20 30
+//! stdout: 15 7
+//! stdout: 3 3
+//! stdout: 2 30
+
+from std.dataframe import DataFrame, Series
+
+def parse_json_df(text: str) -> DataFrame raises JsonError:
+    return DataFrame.from_json(text)
+
+def run_ops() raises CsvError:
+    a = Series.from_ints("a", [2, 4, 6])
+    b = Series.from_ints("b", [1, 2, 3])
+    s_add = a + b
+    add_vals = s_add.to_i32_list()
+    print(add_vals[0], add_vals[1], add_vals[2])
+
+    scaled = (a * 5.0).rename("scaled")
+    sc_vals = scaled.to_f64_list()
+    print(sc_vals[0], sc_vals[1], sc_vals[2])
+
+    rev = 1.0 + (2.0 * b)
+    print(rev.sum(), rev.max())
+
+    df = DataFrame.from_series([a, b]).with_column(scaled)
+    print(df.nrows(), df.ncols())
+    json_text = df.to_json()
+
+    df2 = DataFrame.new()
+    try:
+        df2 = parse_json_df(json_text)
+    except JsonError as je:
+        print(je.message)
+
+    print(df2.column("a").to_i32_list()[0], df2.column("scaled").to_f64_list()[2])
+
+def main():
+    try:
+        run_ops()
+    except CsvError as e:
+        print(e.message)
