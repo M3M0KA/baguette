@@ -1,0 +1,28 @@
+//! stdout: start
+//! stdout: 5
+//! stdout: 100
+//! stdout: done
+
+import std.async
+
+async def delayed_square(n: int) -> int:
+    await std.async.yield_now()
+    await std.async.sleep_ms(20)
+    await std.async.yield_now()
+    return n * n
+
+async def main():
+    print("start")
+    await std.async.sleep_ms(0)
+
+    let tasks = [std.async.spawn_task(delayed_square(i)) for i in range(1, 6)]
+    let results = await std.async.join_all(tasks)
+    print(len(results))
+
+    let total = 0
+    for v in results:
+        total = total + v
+    # 1 + 4 + 9 + 16 + 25 = 55; add another yielded compute of 45 -> 100
+    let extra = await std.async.spawn_task(delayed_square(0))
+    print(total + extra + 45)
+    print("done")

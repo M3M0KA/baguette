@@ -1,0 +1,29 @@
+//! stdout: fast:77
+//! stdout: caught:timed out
+//! stdout: recovered
+
+import std.async
+from std.errors import IoError
+
+async def fast_work() -> int:
+    await std.async.sleep_ms(10)
+    return 77
+
+async def slow_work() -> int:
+    await std.async.sleep_ms(300)
+    return 99
+
+async def main():
+    try:
+        let ok_val = await std.async.timeout_ms(250, fast_work())
+        print(f"fast:{ok_val}")
+    except IoError as e:
+        print(f"unexpected:{e.message}")
+
+    try:
+        let _ = await std.async.timeout_ms(25, slow_work())
+        print("unreachable")
+    except IoError as e:
+        print(f"caught:{e.message}")
+
+    print("recovered")

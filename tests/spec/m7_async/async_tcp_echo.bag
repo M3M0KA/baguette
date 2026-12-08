@@ -1,0 +1,34 @@
+//! stdout: echo:hello-async-baguette
+//! stdout: server-saw:hello-async-baguette
+
+from std.async import AsyncTcpListener, AsyncTcpStream, spawn_task
+from std.errors import NetError
+
+async def client_echo(addr: str) -> str raises NetError:
+    let client = await AsyncTcpStream.connect(addr)
+    let _ = await client.write_str("hello-async-baguette")
+    client.shutdown_write()
+    let reply = await client.read_to_string()
+    return reply
+
+async def run_echo() -> str raises NetError:
+    let listener = await AsyncTcpListener.bind("127.0.0.1:0")
+    let addr = listener.local_addr()
+
+    let client_task = spawn_task(client_echo(addr))
+
+    let stream = await listener.accept()
+    let msg = await stream.read_to_string()
+    let _ = await stream.write_str("echo:" + msg)
+    stream.shutdown_write()
+
+    let reply = await client_task
+    print(reply)
+    return msg
+
+async def main():
+    try:
+        let seen = await run_echo()
+        print(f"server-saw:{seen}")
+    except NetError as e:
+        print(f"net-err:{e.message}")

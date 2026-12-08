@@ -1,0 +1,39 @@
+//! stdout: true
+//! stdout: 42
+//! stdout: 6
+//! stdout: 10
+//! stdout: 60
+//! stdout: 210
+
+import std.async
+from std.async import Task, spawn_task, join_all, yield_now
+
+async def compute(n: int) -> int:
+    await yield_now()
+    return n * 10
+
+async def single_job(a: int, b: int) -> int:
+    await std.async.yield_now()
+    return a + b
+
+async def main():
+    let workers = std.async.worker_threads()
+    print(workers >= 2)
+
+    let single = spawn_task(single_job(19, 23))
+    let ans = await single
+    print(ans)
+
+    let tasks: List[Task[int]] = []
+    for i in range(1, 7):
+        tasks.push(std.async.spawn_task(compute(i)))
+
+    let results = await join_all(tasks)
+    print(len(results))
+    print(results[0])
+    print(results[5])
+
+    let total = 0
+    for v in results:
+        total = total + v
+    print(total)
