@@ -1,0 +1,20 @@
+//! stdout: 2001000
+//! stdout: 2000
+//! stdout: 15
+
+from std.parallel import par_for_each
+from std.sync import AtomicInt
+
+def main():
+    let total = AtomicInt.new(0)
+    let count = AtomicInt.new(0)
+    let xs = [i for i in 1..2001]
+
+    par_for_each(xs, |x| { _ = total.fetch_add(x); _ = count.fetch_add(1) })
+    print(total.load())
+    print(count.load())
+
+    # Small path (< 1024)
+    let small_total = AtomicInt.new(0)
+    par_for_each([1, 2, 3, 4, 5], |x| { _ = small_total.fetch_add(x) })
+    print(small_total.load())

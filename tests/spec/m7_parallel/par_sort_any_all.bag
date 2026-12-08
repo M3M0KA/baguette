@@ -1,0 +1,35 @@
+//! strict
+//! stdout: true
+//! stdout: 0 0 2499 true
+//! stdout: true false true false
+//! stdout: true true false false
+
+from std.parallel import num_threads, par_sort, par_any, par_all
+
+def main():
+    print(num_threads() >= 1)
+
+    empty: List[int] = []
+    s_empty = par_sort(empty)
+    rev = [2499 - i for i in 0..2500]
+    s_rev = par_sort(rev)
+    sorted_ok = true
+    i = 0
+    while i < s_rev.len():
+        if s_rev[i] != i:
+            sorted_ok = false
+        i += 1
+    print(s_empty.len(), s_rev[0], s_rev[2499], sorted_ok)
+
+    target = 1877
+    a_hit_start = par_any(rev, |x| x == 2499)
+    a_miss = par_any(rev, |x| x < 0)
+    a_hit_cap = par_any(rev, |x| x == target)
+    a_empty = par_any(empty, |x| x == 0)
+    print(a_hit_start, a_miss, a_hit_cap, a_empty)
+
+    l_empty = par_all(empty, |x| x > 999)
+    l_pass = par_all(rev, |x| x >= 0 and x < 2500)
+    l_fail_one = par_all(rev, |x| x != 1234)
+    l_fail_first = par_all(rev, |x| x != 2499)
+    print(l_empty, l_pass, l_fail_one, l_fail_first)
