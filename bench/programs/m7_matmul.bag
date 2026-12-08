@@ -1,0 +1,11 @@
+from std.ndarray import NdArray
+
+def main():
+    let a = NdArray.arange(0.0, 65536.0, 1.0).reshape([256, 256]) * 0.00001
+    let b = (NdArray.arange(0.0, 65536.0, 1.0).reshape([256, 256]) * 0.00001).transpose()
+    let total: f64 = 0.0
+    for _ in 0..10:
+        let c = a.matmul(b)
+        total += c.sum()
+        a = c * 0.01
+    print(f"{total:.4}")

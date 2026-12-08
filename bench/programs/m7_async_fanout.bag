@@ -1,0 +1,18 @@
+from std.async import Task, spawn_task, join_all
+
+async def compute_task(id: int) -> i64:
+    let acc: i64 = 0
+    let base = id as i64
+    for j in 0..5000:
+        acc += (base * 131 + j as i64) % 997
+    return acc
+
+async def main():
+    let tasks: List[Task[i64]] = []
+    for i in 0..1000:
+        tasks.push(spawn_task(compute_task(i)))
+    let results = await join_all(tasks)
+    let total: i64 = 0
+    for r in results:
+        total += r
+    print(total)

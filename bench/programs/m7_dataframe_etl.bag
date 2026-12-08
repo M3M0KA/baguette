@@ -1,0 +1,18 @@
+from std.dataframe import DataFrame, Series
+
+def main() raises CsvError:
+    let labels = ["g00", "g01", "g02", "g03", "g04", "g05", "g06", "g07", "g08", "g09", "g10", "g11", "g12", "g13", "g14", "g15"]
+    let n = 100_000
+    let groups: List[str] = []
+    let vals: List[f64] = []
+    let scores: List[f64] = []
+    for i in 0..n:
+        groups.push(labels[i % 16].clone())
+        vals.push(((i * 17 + 3) % 1000) as f64 * 0.25)
+        scores.push(((i * 31 + 7) % 100) as f64)
+    let df = DataFrame.from_series([Series.from_strs("group", groups), Series.from_floats("val", vals), Series.from_floats("score", scores)])
+    let filtered = df.filter_gt_f64("score", 50.0)
+    let agg_sum = filtered.group_by("group").sum("val")
+    let agg_mean = filtered.group_by("group").mean("score")
+    let total_val = filtered.column("val").sum()
+    print(f"{filtered.nrows()} {agg_sum.nrows()} {agg_mean.nrows()} {total_val:.2}")

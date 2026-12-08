@@ -4,6 +4,8 @@
     reference implementations (<= 5% runtime parity target).
 #>
 param(
+    [ValidateSet("all", "core", "m7")]
+    [string]$Suite = "all",
     [int]$Iterations = 5,
     [int]$Warmup = 1,
     [double]$MaxOverheadPct = 5.0,
@@ -84,12 +86,23 @@ try {
     $resolvedBag = Resolve-BagBinary -Explicit $BagBin
 
     Write-Host "Baguette Benchmark Suite"
+    Write-Host "  suite:      $Suite"
     Write-Host "  rustc:      $rustcVer"
     Write-Host "  bag:        $(if ($resolvedBag) { $resolvedBag } else { '<not found; running rustc reference baselines only>' })"
     Write-Host "  iterations: $Iterations (warmup: $Warmup), parity target: <= $MaxOverheadPct%"
     Write-Host ""
 
-    $rsFiles = Get-ChildItem -Path $ProgramsDir -Filter "*.rs" | Sort-Object Name
+    $allRsFiles = Get-ChildItem -Path $ProgramsDir -Filter "*.rs" | Sort-Object Name
+    $rsFiles = switch ($Suite) {
+        "core" { $allRsFiles | Where-Object { -not $_.BaseName.StartsWith("m7_") } }
+        "m7"   { $allRsFiles | Where-Object { $_.BaseName.StartsWith("m7_") } }
+        default { $allRsFiles }
+    }
+
+    if (-not $rsFiles -or $rsFiles.Count -eq 0) {
+        throw "No benchmark programs matched suite '$Suite' under $ProgramsDir"
+    }
+
     $results = @()
     $parityFailed = $false
 

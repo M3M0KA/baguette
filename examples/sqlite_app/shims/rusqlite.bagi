@@ -1,0 +1,33 @@
+# bag interface v0.1 — module rusqlite
+# Typed interface shim for the `rusqlite` SQLite crate.
+
+pub struct Connection
+
+pub struct Statement
+
+pub enum Error:
+    SqliteFailure
+    InvalidQuery
+    QueryReturnedNoRows
+    InvalidColumnIndex
+
+# Opens a fresh in-memory SQLite database connection.
+pub def open_in_memory() -> Connection raises Error
+
+# Opens or creates a SQLite database at `path`.
+pub def open(path: str) -> Connection raises Error
+
+# Executes a SQL statement and returns the number of modified rows.
+pub def execute(conn: Connection, sql: str) -> int raises Error
+
+# Executes one or more semicolon-separated SQL statements.
+pub def execute_batch(conn: Connection, sql: str) -> () raises Error
+
+# Runs a scalar integer query and returns the first column of the first row.
+pub def query_scalar(conn: Connection, sql: str) -> int raises Error
+
+# Runs a scalar string query and returns the first column of the first row.
+pub def query_str(conn: Connection, sql: str) -> str raises Error
+
+# Explicitly closes a SQLite database connection.
+pub def close(conn: Connection) -> () raises Error
