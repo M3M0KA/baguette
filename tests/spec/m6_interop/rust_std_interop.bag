@@ -1,0 +1,11 @@
+//! stdout: 3
+//! stdout: 9
+//! stdout: 42
+
+import rust.std.cmp as cmp
+from rust.std.cmp import min, max
+
+def main():
+    print(min(3, 9))
+    print(max(3, 9))
+    print(cmp.max(10, cmp.min(42, 100)))
