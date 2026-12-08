@@ -252,7 +252,7 @@ flowchart LR
 
 ### Workspace Crates
 
-The workspace has **20 member crates** and **0 external dependencies** (pure Rust standard library):
+The workspace has **21 member crates** and **0 external dependencies** (pure Rust standard library):
 
 | Crate | Path | Role |
 |---|---|---|
@@ -261,21 +261,115 @@ The workspace has **20 member crates** and **0 external dependencies** (pure Rus
 | `bag-token` | [`crates/bag-token`](crates/bag-token) | `BlockStyle`, compact `Token`, style-agnostic `BlockOpen`/`BlockClose`/`Newline` |
 | `bag-ast` | [`crates/bag-ast`](crates/bag-ast) | String `Interner`, `AstArena`, typed handles (`ExprId`, `StmtId`, `ItemId`, etc.) |
 | `bag-bir` | [`crates/bag-bir`](crates/bag-bir) | Typed mid-level IR (`BirModule`), `SmartPtrKind`, `BorrowMode`, `BagiInterface`, pretty-printer |
+| `bag-std-registry` | [`crates/bag-std-registry`](crates/bag-std-registry) | Declarative registry of all 23 `std.*` modules, types, methods, closures & errors |
 | `bag-lexer` | [`crates/bag-lexer`](crates/bag-lexer) | SWAR-accelerated lexer, f-strings, raw strings, style pragma & block normalization |
 | `bag-parser` | [`crates/bag-parser`](crates/bag-parser) | Recursive-descent + Pratt expression parser populating `AstArena` |
-| `bag-resolve` | [`crates/bag-resolve`](crates/bag-resolve) | Lexical scopes, visibility, module imports, pattern & method resolution |
+| `bag-resolve` | [`crates/bag-resolve`](crates/bag-resolve) | Lexical scopes, cross-module `pub` visibility (`E0203`), multi-file & `rust.*` imports |
 | `bag-types` | [`crates/bag-types`](crates/bag-types) | Call-graph SCC Hindley-Milner type & protocol inference, `raises` checking, `.bagi` |
 | `bag-lower` | [`crates/bag-lower`](crates/bag-lower) | Lowers typed AST to BIR, auto-derives, `try`/`except`, comprehensions, f-strings |
 | `bag-ownership` | [`crates/bag-ownership`](crates/bag-ownership) | Liveness analysis, `is_mut`/`BorrowMode` inference, auto-clone & minimal smart-ptr insertion |
-| `bag-codegen-rust` | [`crates/bag-codegen-rust`](crates/bag-codegen-rust) | Emits clean, warning-free Rust 2021 source from post-ownership BIR |
+| `bag-codegen-rust` | [`crates/bag-codegen-rust`](crates/bag-codegen-rust) | Emits clean, warning-free single- & multi-module Rust 2021 source from post-ownership BIR |
 | `bag-codegen-llvm` | [`crates/bag-codegen-llvm`](crates/bag-codegen-llvm) | Direct BIR → SSA LLVM 18+ IR (`.ll`) emitter, built-in IR verifier, optional `opt`/`clang` driver |
 | `bag-diagmap` | [`crates/bag-diagmap`](crates/bag-diagmap) | Translates `rustc --error-format=json` diagnostics back to Baguette source spans |
 | `bag-fmt` | [`crates/bag-fmt`](crates/bag-fmt) | AST-based formatter & bidirectional `indent` ↔ `braces` converter preserving comments/`//!`/`#! style:` |
 | `bag-lsp` | [`crates/bag-lsp`](crates/bag-lsp) | Zero-dependency LSP 3.17 server (`bag-lsp` / `bag lsp`): diagnostics, hover, inlay hints, goto-def, symbols, formatting |
-| `bag-driver` | [`crates/bag-driver`](crates/bag-driver) | `bag` CLI binary, `bag.toml` manifest loader, incremental FNV-1a cache, PGO & backend orchestration |
-| `bag-std` | [`runtime/bag-std`](runtime/bag-std) | Lightweight Baguette runtime prelude (`checked_index`, `bag_len`, `std::math`, etc.) |
+| `bag-driver` | [`crates/bag-driver`](crates/bag-driver) | `bag` CLI, `bag.toml` manifest & `[dependencies]`, multi-file graph, cached Cargo bridge, incremental cache & PGO |
+| `bag-std` | [`runtime/bag-std`](runtime/bag-std) | Zero-dependency standard library runtime (23 `std.*` modules: OS/FS, collections, sync/net, JSON/CSV/TOML, regex, HTTP) |
 | `bag-spec-runner` | [`crates/bag-spec-runner`](crates/bag-spec-runner) | Conformance test harness executing `tests/spec/**/*.bag` end-to-end |
 | `bag-bir-fixtures` | [`tests/bir-fixtures`](tests/bir-fixtures) | Hand-constructed BIR fixtures and `rustc` end-to-end codegen tests |
+
+---
+
+## Standard Library, Multi-File Modules & Crate Interop (M6)
+
+See [`docs/stdlib/README.md`](docs/stdlib/README.md) for the complete index of all **23 `std.*` modules**, multi-file project resolution, and `crates.io` / local crate interop.
+
+<table>
+<tr>
+<th>Stdlib: Collections, Regex &amp; Auto-JSON</th>
+<th>Stdlib: Threaded HTTP/1.1 Server &amp; Client</th>
+</tr>
+<tr>
+<td>
+
+```python
+from std.collections import Set
+from std.iter import filter, map, sorted
+from std.regex import Regex
+
+struct User:
+    name: str
+    roles: [str]
+
+def main():
+    let tags = Set[str].new()
+    let _ = tags.insert("rust")
+    let _ = tags.insert("baguette")
+    let upper = map(filter(sorted(tags.to_list()), |s| s.len() > 4), |s| s.to_upper())
+    print(upper[0])  # BAGUETTE
+
+    try:
+        let re = Regex.compile("^[a-z]+-[0-9]+$")
+        print(re.is_match("bag-42"))  # true
+    except RegexError as e:
+        print(e.message)
+
+    try:
+        let u = User(name="Alice", roles=["admin", "dev"])
+        let decoded = User.from_json(u.to_json())
+        print(f"{decoded.name}:{len(decoded.roles)}")  # Alice:2
+    except JsonError as e:
+        print(e.message)
+```
+
+</td>
+<td>
+
+```python
+import std.http as http
+from std.http import Server, Response
+
+def main():
+    try:
+        let srv = Server.bind("127.0.0.1:0")
+        let addr = srv.local_addr()
+        srv.get("/ping", |req| Response.ok(f"pong {req.path}"))
+        let h = spawn:
+            try:
+                srv.serve_one()
+            except HttpError as e:
+                print(e.message)
+        let resp = http.get(f"http://{addr}/ping")
+        print(f"{resp.status} {resp.body}")  # 200 pong /ping
+        h.join()
+    except HttpError as e:
+        print(e.message)
+```
+
+</td>
+</tr>
+</table>
+
+Multi-file `.bag` modules and external Rust crates (`bag.toml` `[dependencies]` + `import rust.<crate>`) work natively with `bag check`, `bag build`, and `bag run`:
+
+```python
+# src/models/user.bag -> imported via `import models.user as mu` / `from models.user import User`
+pub struct User:
+    pub name: str
+    pub score: int
+    pub def summary(self) -> str:
+        return f"{self.name}: {self.score}"
+```
+
+```toml
+# bag.toml -> triggers cached Cargo bridge only when [dependencies] is non-empty
+[package]
+name = "interop-app"
+version = "0.1.0"
+
+[dependencies]
+tiny_calc = { path = "../tiny_calc" }   # also supports version strings, features, git, shims/*.bagi
+```
 
 ---
 
@@ -335,7 +429,7 @@ bag test tests/
 ### Run the Workspace Test Suite & Benchmarks
 
 ```bash
-# Run all unit tests, BIR fixtures, M5 tooling/LLVM tests, CLI smoke tests, and all 92 spec conformance tests
+# Run all unit tests, BIR fixtures, M5 tooling/LLVM tests, CLI smoke tests, and all 125 spec conformance tests
 cargo test --workspace
 
 # Lint the entire workspace (0 warnings enforced)
@@ -355,10 +449,11 @@ cargo test --release -p bag-parser synthetic_throughput_smoke -- --nocapture
 
 Measured on `main` (`80b2cf5`) against `rustc 1.98.1 (48a229cea 2026-09-01)` with `--release` (`-C opt-level=3 -C lto=fat -C codegen-units=1 -C panic=abort`):
 
-- **Conformance suite:** **89 / 89** `.bag` specs passing (`0` pending, `0` failures)
+- **Conformance suite:** **125 / 125** `.bag` specs passing on `main` (`0` pending, `0` failures)
 - **External compiler dependencies:** **0**
-- **Lexer throughput (`bench_lexer`, release):** **~0.96–0.99 GB/s** on 64 KB chunked corpora (`0.961 GB/s` indent, `0.986 GB/s` braces; `0.51–0.59 GB/s` on single 8.4 MB buffer)
-- **Parser throughput (`synthetic_throughput_smoke`, release):** **~2.16M lines/s** (20,000-line token stream into `AstArena`)
+- **Lexer & parser throughput (measured on `main` `80b2cf5`):**
+  - **Lexer (`bench_lexer`, release):** **~0.96–0.99 GB/s** on 64 KB chunked corpora (`0.961 GB/s` indent, `0.986 GB/s` braces; `0.51–0.59 GB/s` on single 8.4 MB buffer)
+  - **Parser (`synthetic_throughput_smoke`, release):** **~2.16M lines/s** (20,000-line token stream into `AstArena`)
 
 ### Runtime Parity vs `rustc -O` (`.\bench\run_benchmarks.ps1`, 5 iterations, 1 warmup)
 
@@ -381,6 +476,7 @@ Measured on `main` (`80b2cf5`) against `rustc 1.98.1 (48a229cea 2026-09-01)` wit
 - [x] **M3:** Call-graph SCC type & generic bound inference, protocols, `T?`, `raises E` & `try`/`except`, `.bagi` interfaces
 - [x] **M4:** Modules & imports, `const`, `with` RAII, `spawn` + `Arc`/`Arc<Mutex>` (`E0403`), `unsafe:` & inline `rust: """..."""`, release parity benchmarks
 - [x] **M5:** `bag fmt` (bidirectional indent ↔ braces formatter), `bag-lsp` / `bag lsp` zero-dependency LSP 3.17 server, 3-stage LLVM PGO (`bag pgo`, `--pgo-generate`, `--pgo-use`), `--cranelift` debug backend integration, and direct BIR → LLVM IR backend (`bag-codegen-llvm` / `--backend llvm --emit-llvm-ir`)
+- [x] **M6:** Complete zero-dependency standard library (`bag-std-registry` + `bag-std`: 23 `std.*` modules covering OS/FS/process/time, `Set`/`Deque`/`Heap`/`BTreeMap`/`std.iter`/`str`, `std.sync`/`std.net`, RFC 8259 `std.json` + auto-derived JSON + `std.csv`/`std.toml`, Thompson NFA `std.regex`/`std.rand`/`std.hash`/`std.encoding`/`std.cli`/`std.log`, and threaded `std.http` client/server), multi-file `.bag` module graph + `.bagi` cross-module checking + `pub mod` emission, and `crates.io` / local / git Rust crate interop via `bag.toml` `[dependencies]` + cached Cargo bridge + `.bagi` shims — [`docs/stdlib/README.md`](docs/stdlib/README.md)
 
 ---
 
