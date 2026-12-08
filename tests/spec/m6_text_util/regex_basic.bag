@@ -1,0 +1,45 @@
+//! stdout: true
+//! stdout: false
+//! stdout: 123
+//! stdout: 12,345,6
+//! stdout: a#b#c
+//! stdout: one|two|three
+//! stdout: caught-regex-error
+//! stdout: false
+
+from std.regex import Regex
+
+def main():
+    try:
+        let re = Regex.compile("^\\d{2,4}-[a-z_]+$")
+        print(re.is_match("42-bag_ok"))
+        print(re.is_match("1-bad"))
+
+        let digits = Regex.compile("\\d+")
+        match digits.find("x 123 y 456"):
+            Some(v): print(v)
+            None: print("none")
+
+        let all = digits.find_all("a12 b345 c6")
+        print(f"{all[0]},{all[1]},{all[2]}")
+        print(digits.replace_all("a1b22c", "#"))
+
+        let ws = Regex.compile("[,\\s]+")
+        let parts = ws.split("one, two  three")
+        print(f"{parts[0]}|{parts[1]}|{parts[2]}")
+    except RegexError as e:
+        print(f"unexpected: {e.message}")
+
+    try:
+        let _ = Regex.compile("[unclosed")
+        print("unexpected")
+    except RegexError as e:
+        if len(e.message) > 0:
+            print("caught-regex-error")
+
+    try:
+        let redos = Regex.compile("(a+)+b")
+        let s = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        print(redos.is_match(s))
+    except RegexError:
+        print("unexpected")

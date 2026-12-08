@@ -1,0 +1,42 @@
+//! stdout: true
+//! stdout: false
+//! stdout: out.json
+//! stdout: 8080
+//! stdout: none
+//! stdout: main.bag|extra
+//! stdout: caught-cli-error
+
+from std.cli import ArgParser
+
+def main():
+    let parser = ArgParser.new("bag-tool")
+    parser.flag("verbose", "v", "Enable verbose output")
+    parser.flag("quiet", "q", "Quiet mode")
+    parser.option("output", "o", "default.txt", "Output path")
+    parser.option("port", "p", "8080", "Port number")
+
+    let args = ["-v", "--output", "out.json", "main.bag", "extra"]
+    try:
+        let parsed = parser.parse(args)
+        print(parsed.has("verbose"))
+        print(parsed.has("quiet"))
+        match parsed.get("output"):
+            Some(v): print(v)
+            None: print("none")
+        match parsed.get("port"):
+            Some(v): print(v)
+            None: print("none")
+        match parsed.get("unknown"):
+            Some(v): print(v)
+            None: print("none")
+        let pos = parsed.positional()
+        print(f"{pos[0]}|{pos[1]}")
+    except ParseError as e:
+        print(f"unexpected: {e.message}")
+
+    try:
+        let _ = parser.parse(["--bogus"])
+        print("unexpected")
+    except ParseError as e:
+        if len(e.message) > 0:
+            print("caught-cli-error")

@@ -1,0 +1,33 @@
+//! stdout: true
+//! stdout: true
+//! stdout: true
+//! stdout: true
+//! stdout: true
+//! stdout: true
+//! stdout: true
+
+import std.rand
+from std.rand import Rng, randint, random, shuffle, choice
+
+def main():
+    let r1 = Rng.seeded(42)
+    let r2 = Rng.seeded(42)
+    print(r1.next_int() == r2.next_int())
+    let a = r1.range(10, 20)
+    let b = r2.range(10, 20)
+    print(a == b and a >= 10 and a < 20)
+    let f1 = r1.next_f64()
+    let f2 = r2.next_f64()
+    print(f1 == f2 and f1 >= 0.0 and f1 < 1.0)
+    print(r1.next_bool() == r2.next_bool())
+
+    let ri = randint(1, 100)
+    let rf = random()
+    print(ri >= 1 and ri < 100 and rf >= 0.0 and rf < 1.0)
+
+    let xs = [10, 20, 30]
+    let sh = shuffle(xs)
+    print(len(sh) == 3)
+    match choice(xs):
+        Some(v): print(v == 10 or v == 20 or v == 30)
+        None: print(false)

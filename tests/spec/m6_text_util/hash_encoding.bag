@@ -1,0 +1,40 @@
+//! stdout: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+//! stdout: true
+//! stdout: 36
+//! stdout: Zm9vYmFy
+//! stdout: foobar
+//! stdout: 686921
+//! stdout: hi!
+//! stdout: a%20b%2Fc%3Fd%3D1
+//! stdout: a b/c?d=1
+//! stdout: caught-parse-error
+
+from std.hash import sha256, fnv1a, uuid_v4
+from std.encoding import hex_encode, hex_decode, base64_encode, base64_decode, url_encode, url_decode
+
+def main():
+    print(sha256("abc"))
+    print(fnv1a("baguette") != fnv1a("croissant"))
+    let u = uuid_v4()
+    print(len(u))
+
+    let b64 = base64_encode("foobar")
+    print(b64)
+    let hx = hex_encode("hi!")
+    let uenc = url_encode("a b/c?d=1")
+
+    try:
+        print(base64_decode(b64))
+        print(hx)
+        print(hex_decode(hx))
+        print(uenc)
+        print(url_decode(uenc))
+    except ParseError as e:
+        print(f"unexpected: {e.message}")
+
+    try:
+        let _ = base64_decode("not-valid!")
+        print("unexpected")
+    except ParseError as e:
+        if len(e.message) > 0:
+            print("caught-parse-error")
