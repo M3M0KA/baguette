@@ -6,7 +6,10 @@
 
 pub mod cache;
 pub mod cli;
+pub mod fmt;
 pub mod manifest;
+pub mod pgo;
+pub mod toolchain;
 
 use std::env;
 use std::fs;
@@ -14,6 +17,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bag_bir::{pretty_print, BagiInterface, BirFn, BirModule, SmartPtrKind};
+use bag_codegen_llvm::{
+    discover_llvm_tools, emit_llvm_ir, verify_llvm_ir, LlvmCodegenOptions,
+};
 use bag_codegen_rust::{CodegenConfig, CodegenOutput};
 use bag_diag::{codes, Diagnostic, DiagnosticBag, LintKind};
 use bag_diagmap::{map_rustc_json, SpanMapTable, SpanMapping};
@@ -21,8 +27,18 @@ use bag_ownership::OwnershipConfig;
 use bag_span::{FileId, SourceMap, Span};
 use bag_token::{BlockStyle, TokenKind};
 
-use crate::cache::{compute_build_hash, IncrementalCache};
+use crate::cache::{
+    compute_build_hash_for_key, hash_file_contents, BuildCacheKey, IncrementalCache, PgoCacheMode,
+};
 use crate::manifest::{find_manifest_upwards, load_manifest, BagManifest};
+
+pub use fmt::{collect_bag_files, format_paths, FmtCliOptions, FmtReport};
+pub use manifest::BackendKind;
+pub use pgo::{run_pgo, PgoOptions, PgoOutput};
+pub use toolchain::{
+    collect_profraw_files, detect_cranelift_support, discover_llvm_profdata,
+    discover_llvm_profdata_with, merge_profdata, CraneliftStatus,
+};
 
 /// Compilation options passed to the frontend + BIR + codegen pipeline.
 #[derive(Clone, Debug, Default)]
@@ -62,6 +78,12 @@ pub struct BuildOptions {
     pub emit_rust: bool,
     pub emit_bir: bool,
     pub emit_bagi: bool,
+    pub emit_llvm_ir: bool,
+    pub backend: Option<BackendKind>,
+    pub cranelift: bool,
+    /// `None` = disabled, `Some(None)` = default dir, `Some(Some(dir))` = explicit dir.
+    pub pgo_generate: Option<Option<PathBuf>>,
+    pub pgo_use: Option<PathBuf>,
     pub output: Option<PathBuf>,
     pub cache_dir: Option<PathBuf>,
     pub style_override: Option<BlockStyle>,
@@ -78,6 +100,8 @@ pub struct BuildOutput {
     pub rust_path: Option<PathBuf>,
     pub bir_path: Option<PathBuf>,
     pub bagi_path: Option<PathBuf>,
+    pub llvm_ir_path: Option<PathBuf>,
+    pub backend: BackendKind,
     pub cache_hit: bool,
     pub rustc_args: Vec<String>,
     pub rendered_diagnostics: String,
@@ -285,7 +309,36 @@ pub fn compile_rust_with_rustc(
     externs: &[(String, PathBuf)],
 ) -> Result<bool, String> {
     let exe_path = normalize_exe_path(output_exe.to_path_buf());
-    if let Some(parent) = exe_path.parent() {
+    let key = BuildCacheKey {
+        source: rust_source,
+        tool_args: rustc_args,
+        output_path: &exe_path,
+        backend: "rust",
+        cranelift: false,
+        pgo: PgoCacheMode::None,
+        emit_llvm_ir: false,
+    };
+    compile_rust_with_cache_key(
+        &key,
+        &exe_path,
+        None,
+        span_table,
+        diags,
+        cache_dir,
+        externs,
+    )
+}
+
+fn compile_rust_with_cache_key(
+    cache_key: &BuildCacheKey<'_>,
+    output_path: &Path,
+    extra_artifact: Option<&Path>,
+    span_table: &SpanMapTable,
+    diags: &mut DiagnosticBag,
+    cache_dir: Option<&Path>,
+    externs: &[(String, PathBuf)],
+) -> Result<bool, String> {
+    if let Some(parent) = output_path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to create output dir `{}`: {e}", parent.display()))?;
@@ -293,16 +346,16 @@ pub fn compile_rust_with_rustc(
     }
 
     let resolved_cache_dir = cache_dir.map(Path::to_path_buf).unwrap_or_else(|| {
-        exe_path
+        output_path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."))
             .join(".bag-cache")
     });
     let cache = IncrementalCache::new(&resolved_cache_dir);
-    let build_hash = compute_build_hash(rust_source, rustc_args, &exe_path);
+    let build_hash = compute_build_hash_for_key(cache_key);
 
-    if cache.is_hit(&exe_path, build_hash) {
+    if cache.is_hit_with_extra(output_path, build_hash, extra_artifact) {
         return Ok(true);
     }
 
@@ -313,20 +366,20 @@ pub fn compile_rust_with_rustc(
         )
     })?;
 
-    let stem = exe_path
+    let stem = output_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("bag_out");
     let temp_rs = resolved_cache_dir.join(format!("{stem}-{build_hash:016x}.rs"));
-    fs::write(&temp_rs, rust_source)
+    fs::write(&temp_rs, cache_key.source)
         .map_err(|e| format!("failed to write Rust source `{}`: {e}", temp_rs.display()))?;
 
     let mut cmd = Command::new("rustc");
     cmd.arg("--error-format=json")
         .arg(&temp_rs)
         .arg("-o")
-        .arg(&exe_path)
-        .args(rustc_args);
+        .arg(output_path)
+        .args(cache_key.tool_args);
 
     for (crate_name, rlib_path) in externs {
         cmd.arg("--extern")
@@ -353,7 +406,7 @@ pub fn compile_rust_with_rustc(
         return Ok(false);
     }
 
-    let _ = cache.record(&exe_path, build_hash);
+    let _ = cache.record(output_path, build_hash);
     Ok(false)
 }
 
@@ -430,14 +483,25 @@ fn manifest_error_build_output(target: &Path, err: String, strict: bool) -> Buil
         rust_path: None,
         bir_path: None,
         bagi_path: None,
+        llvm_ir_path: None,
+        backend: BackendKind::Rust,
         cache_hit: false,
         rustc_args: Vec::new(),
         rendered_diagnostics: rendered,
     }
 }
 
-/// Checks a `.bag` file or project directory without invoking `rustc`.
+/// Checks a `.bag` file or project directory without building a native binary.
 pub fn check_file(target: &Path, opts: &CompileOptions) -> Result<CompileResult, String> {
+    check_file_with_backend(target, opts, None)
+}
+
+/// Checks a `.bag` file or project directory, optionally running LLVM IR emission & verification.
+pub fn check_file_with_backend(
+    target: &Path,
+    opts: &CompileOptions,
+    backend: Option<BackendKind>,
+) -> Result<CompileResult, String> {
     let (entry, manifest, _root) = resolve_target(target)?;
     let source = fs::read_to_string(&entry)
         .map_err(|e| format!("failed to read `{}`: {e}", entry.display()))?;
@@ -446,11 +510,103 @@ pub fn check_file(target: &Path, opts: &CompileOptions) -> Result<CompileResult,
         effective_opts.project_style = manifest.as_ref().and_then(|m| m.package.style);
     }
     let display_name = entry.to_string_lossy().replace('\\', "/");
-    Ok(compile_source(&display_name, &source, &effective_opts))
+    let mut result = compile_source(&display_name, &source, &effective_opts);
+
+    if result.ok() && backend == Some(BackendKind::Llvm) {
+        let llvm_out = emit_llvm_ir(&result.bir, &LlvmCodegenOptions::default());
+        result.diagnostics.extend(llvm_out.diagnostics);
+        if !result.diagnostics.has_errors() {
+            if let Err(errs) = verify_llvm_ir(&llvm_out.ir) {
+                result.diagnostics.emit(Diagnostic::error(
+                    codes::E0500,
+                    format!("LLVM IR verification failed: {}", errs.join("; ")),
+                ));
+            }
+        }
+    }
+
+    Ok(result)
 }
 
-/// Builds a `.bag` file or project directory through the full pipeline and `rustc`.
+fn absolutize_path(path: &Path) -> PathBuf {
+    if path.is_relative() {
+        env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    }
+}
+
+fn resolve_pgo_mode(
+    opts: &BuildOptions,
+    manifest: Option<&BagManifest>,
+    artifact_dir: &Path,
+    effective_release: bool,
+    diags: &mut DiagnosticBag,
+) -> Result<PgoCacheMode, String> {
+    if let Some(maybe_dir) = &opts.pgo_generate {
+        let raw_dir = maybe_dir
+            .clone()
+            .unwrap_or_else(|| artifact_dir.join("pgo-data"));
+        let abs_dir = absolutize_path(&raw_dir);
+        fs::create_dir_all(&abs_dir).map_err(|e| {
+            format!(
+                "failed to create PGO profile output dir `{}`: {e}",
+                abs_dir.display()
+            )
+        })?;
+        return Ok(PgoCacheMode::Generate { dir: abs_dir });
+    }
+
+    if let Some(profdata) = &opts.pgo_use {
+        if !profdata.is_file() {
+            return Err(format!(
+                "PGO profile data file not found: `{}`",
+                profdata.display()
+            ));
+        }
+        let abs_profdata = absolutize_path(profdata);
+        let profdata_hash = hash_file_contents(&abs_profdata).map_err(|e| {
+            format!(
+                "failed to read PGO profile data `{}`: {e}",
+                abs_profdata.display()
+            )
+        })?;
+        return Ok(PgoCacheMode::Use {
+            profdata_path: abs_profdata,
+            profdata_hash,
+        });
+    }
+
+    if effective_release && manifest.is_some_and(|m| m.profile.release.pgo) {
+        let default_profdata = absolutize_path(&artifact_dir.join("pgo-data").join("merged.profdata"));
+        if default_profdata.is_file() {
+            let profdata_hash = hash_file_contents(&default_profdata).map_err(|e| {
+                format!(
+                    "failed to read PGO profile data `{}`: {e}",
+                    default_profdata.display()
+                )
+            })?;
+            return Ok(PgoCacheMode::Use {
+                profdata_path: default_profdata,
+                profdata_hash,
+            });
+        }
+        diags.emit(Diagnostic::note(
+            "`[profile.release].pgo = true` is enabled, but no merged `.profdata` was found; run `bag pgo <target>` or pass `--pgo-use=<profdata>`",
+        ));
+    }
+
+    Ok(PgoCacheMode::None)
+}
+
+/// Builds a `.bag` file or project directory through the full pipeline and selected backend.
 pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, String> {
+    if opts.pgo_generate.is_some() && opts.pgo_use.is_some() {
+        return Err("cannot specify both `--pgo-generate` and `--pgo-use`".to_owned());
+    }
+
     let (entry, manifest, project_root) = match resolve_target(target) {
         Ok(resolved) => resolved,
         Err(err) if target.is_dir() && target.join("bag.toml").is_file() => {
@@ -474,6 +630,18 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
     let display_name = entry.to_string_lossy().replace('\\', "/");
     let mut compile = compile_source(&display_name, &source, &compile_opts);
 
+    let effective_release = opts.release || opts.pgo_generate.is_some() || opts.pgo_use.is_some();
+    let backend = opts.backend.unwrap_or_else(|| {
+        if effective_release {
+            manifest
+                .as_ref()
+                .and_then(|m| m.profile.release.backend)
+                .unwrap_or(BackendKind::Rust)
+        } else {
+            BackendKind::Rust
+        }
+    });
+
     if !compile.ok() {
         let rendered = compile.diagnostics.render_all(&compile.sources);
         return Ok(BuildOutput {
@@ -483,6 +651,8 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
             rust_path: None,
             bir_path: None,
             bagi_path: None,
+            llvm_ir_path: None,
+            backend,
             cache_hit: false,
             rustc_args: Vec::new(),
             rendered_diagnostics: rendered,
@@ -494,19 +664,38 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
         .as_ref()
         .map(|m| m.package.name.as_str())
         .unwrap_or(module_stem.as_str());
-    let profile_dir = if opts.release { "release" } else { "debug" };
+    let profile_dir = if effective_release { "release" } else { "debug" };
     let default_out_dir = project_root.join("target").join("bag").join(profile_dir);
 
-    let binary_path = normalize_exe_path(
+    let output_is_ll = opts.output.as_ref().is_some_and(|p| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("ll"))
+    });
+
+    let binary_path = if output_is_ll {
+        normalize_exe_path(default_out_dir.join(default_name))
+    } else {
+        normalize_exe_path(
+            opts.output
+                .clone()
+                .unwrap_or_else(|| default_out_dir.join(default_name)),
+        )
+    };
+    let artifact_dir = if output_is_ll {
         opts.output
-            .clone()
-            .unwrap_or_else(|| default_out_dir.join(default_name)),
-    );
-    let artifact_dir = binary_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .to_path_buf();
+            .as_ref()
+            .and_then(|p| p.parent())
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf()
+    } else {
+        binary_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf()
+    };
 
     fs::create_dir_all(&artifact_dir)
         .map_err(|e| format!("failed to create output dir `{}`: {e}", artifact_dir.display()))?;
@@ -535,39 +724,467 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
         bagi_path = Some(p);
     }
 
-    let rustc_args = rustc_flags_for(opts.release, manifest.as_ref());
     let cache_dir = opts
         .cache_dir
         .clone()
         .unwrap_or_else(|| project_root.join("target").join("bag").join("cache"));
 
-    let cache_hit = compile_rust_with_rustc(
-        &compile.codegen.rust_source,
-        &binary_path,
-        &rustc_args,
-        &compile.span_table,
+    let pgo_mode = resolve_pgo_mode(
+        opts,
+        manifest.as_ref(),
+        &artifact_dir,
+        effective_release,
         &mut compile.diagnostics,
-        Some(&cache_dir),
-        &opts.externs,
     )?;
 
-    let rendered_diagnostics = compile.diagnostics.render_all(&compile.sources);
-    let final_bin = if compile.ok() {
-        Some(binary_path)
-    } else {
-        None
+    let want_cranelift = opts.cranelift
+        || (!effective_release
+            && manifest
+                .as_ref()
+                .and_then(|m| m.profile.dev.codegen_backend.as_deref())
+                == Some("cranelift"));
+
+    let backend_out = match backend {
+        BackendKind::Rust => build_with_rust_backend(
+            &mut compile,
+            opts,
+            manifest.as_ref(),
+            effective_release,
+            want_cranelift,
+            output_is_ll,
+            &binary_path,
+            &cache_dir,
+            pgo_mode,
+        )?,
+        BackendKind::Llvm => build_with_llvm_backend(
+            &mut compile,
+            opts,
+            manifest.as_ref(),
+            effective_release,
+            want_cranelift,
+            output_is_ll,
+            &module_stem,
+            &artifact_dir,
+            &binary_path,
+            &cache_dir,
+            pgo_mode,
+        )?,
     };
+
+    let rendered_diagnostics = compile.diagnostics.render_all(&compile.sources);
 
     Ok(BuildOutput {
         compile,
         entry_path: entry,
-        binary_path: final_bin,
+        binary_path: backend_out.binary_path,
         rust_path,
         bir_path,
         bagi_path,
-        cache_hit,
-        rustc_args,
+        llvm_ir_path: backend_out.llvm_ir_path,
+        backend,
+        cache_hit: backend_out.cache_hit,
+        rustc_args: backend_out.tool_args,
         rendered_diagnostics,
+    })
+}
+
+struct BackendBuildResult {
+    binary_path: Option<PathBuf>,
+    llvm_ir_path: Option<PathBuf>,
+    cache_hit: bool,
+    tool_args: Vec<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_with_rust_backend(
+    compile: &mut CompileResult,
+    opts: &BuildOptions,
+    manifest: Option<&BagManifest>,
+    effective_release: bool,
+    want_cranelift: bool,
+    output_is_ll: bool,
+    binary_path: &Path,
+    cache_dir: &Path,
+    pgo_mode: PgoCacheMode,
+) -> Result<BackendBuildResult, String> {
+    let mut cranelift_active = false;
+    if want_cranelift {
+        if effective_release {
+            compile.diagnostics.emit(Diagnostic::note(
+                "ignoring `--cranelift` because release/PGO optimization mode is active",
+            ));
+        } else {
+            match detect_cranelift_support() {
+                CraneliftStatus::Supported => cranelift_active = true,
+                CraneliftStatus::Unsupported { reason } => {
+                    compile.diagnostics.emit(
+                        Diagnostic::warning(format!(
+                            "Cranelift backend unavailable ({reason}); falling back to standard debug codegen (`-C opt-level=0`)"
+                        ))
+                        .with_help(
+                            "switch to a nightly toolchain and run `rustup component add rustc-codegen-cranelift-preview` to enable Cranelift",
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    let mut rustc_args = rustc_flags_for(effective_release, manifest);
+    match &pgo_mode {
+        PgoCacheMode::None => {}
+        PgoCacheMode::Generate { dir } => {
+            rustc_args.push("-C".to_owned());
+            rustc_args.push(format!("profile-generate={}", dir.display()));
+        }
+        PgoCacheMode::Use { profdata_path, .. } => {
+            rustc_args.push("-C".to_owned());
+            rustc_args.push(format!("profile-use={}", profdata_path.display()));
+            rustc_args.push("-C".to_owned());
+            rustc_args.push("llvm-args=-pgo-warn-missing-function".to_owned());
+        }
+    }
+    if cranelift_active {
+        rustc_args.push("-Z".to_owned());
+        rustc_args.push("codegen-backend=cranelift".to_owned());
+    }
+
+    if output_is_ll {
+        let ll_path = opts.output.clone().expect("checked output_is_ll");
+        rustc_args.push("--emit=llvm-ir".to_owned());
+        let key = BuildCacheKey {
+            source: &compile.codegen.rust_source,
+            tool_args: &rustc_args,
+            output_path: &ll_path,
+            backend: "rust",
+            cranelift: cranelift_active,
+            pgo: pgo_mode,
+            emit_llvm_ir: true,
+        };
+        let cache_hit = compile_rust_with_cache_key(
+            &key,
+            &ll_path,
+            None,
+            &compile.span_table,
+            &mut compile.diagnostics,
+            Some(cache_dir),
+            &opts.externs,
+        )?;
+        let final_ll = compile.ok().then_some(ll_path);
+        return Ok(BackendBuildResult {
+            binary_path: None,
+            llvm_ir_path: final_ll,
+            cache_hit,
+            tool_args: rustc_args,
+        });
+    }
+
+    if opts.emit_llvm_ir {
+        let ll_path = binary_path.with_extension("ll");
+        let ll_str = ll_path.to_string_lossy();
+        let separate_ir_pass = ll_str.contains(',');
+        if !separate_ir_pass {
+            rustc_args.push(format!("--emit=llvm-ir={ll_str}"));
+            rustc_args.push("--emit=link".to_owned());
+        }
+        let key = BuildCacheKey {
+            source: &compile.codegen.rust_source,
+            tool_args: &rustc_args,
+            output_path: binary_path,
+            backend: "rust",
+            cranelift: cranelift_active,
+            pgo: pgo_mode.clone(),
+            emit_llvm_ir: true,
+        };
+        let cache_hit = compile_rust_with_cache_key(
+            &key,
+            binary_path,
+            Some(&ll_path),
+            &compile.span_table,
+            &mut compile.diagnostics,
+            Some(cache_dir),
+            &opts.externs,
+        )?;
+        if separate_ir_pass && compile.ok() && !cache_hit {
+            let mut ir_args = rustc_args.clone();
+            ir_args.push("--emit=llvm-ir".to_owned());
+            let ir_key = BuildCacheKey {
+                source: &compile.codegen.rust_source,
+                tool_args: &ir_args,
+                output_path: &ll_path,
+                backend: "rust",
+                cranelift: cranelift_active,
+                pgo: pgo_mode,
+                emit_llvm_ir: true,
+            };
+            let _ = compile_rust_with_cache_key(
+                &ir_key,
+                &ll_path,
+                None,
+                &compile.span_table,
+                &mut compile.diagnostics,
+                Some(cache_dir),
+                &opts.externs,
+            )?;
+        }
+        let final_bin = compile.ok().then(|| binary_path.to_path_buf());
+        let final_ll = compile.ok().then_some(ll_path);
+        return Ok(BackendBuildResult {
+            binary_path: final_bin,
+            llvm_ir_path: final_ll,
+            cache_hit,
+            tool_args: rustc_args,
+        });
+    }
+
+    let key = BuildCacheKey {
+        source: &compile.codegen.rust_source,
+        tool_args: &rustc_args,
+        output_path: binary_path,
+        backend: "rust",
+        cranelift: cranelift_active,
+        pgo: pgo_mode,
+        emit_llvm_ir: false,
+    };
+    let cache_hit = compile_rust_with_cache_key(
+        &key,
+        binary_path,
+        None,
+        &compile.span_table,
+        &mut compile.diagnostics,
+        Some(cache_dir),
+        &opts.externs,
+    )?;
+    let final_bin = compile.ok().then(|| binary_path.to_path_buf());
+    Ok(BackendBuildResult {
+        binary_path: final_bin,
+        llvm_ir_path: None,
+        cache_hit,
+        tool_args: rustc_args,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_with_llvm_backend(
+    compile: &mut CompileResult,
+    opts: &BuildOptions,
+    manifest: Option<&BagManifest>,
+    effective_release: bool,
+    want_cranelift: bool,
+    output_is_ll: bool,
+    module_stem: &str,
+    artifact_dir: &Path,
+    binary_path: &Path,
+    cache_dir: &Path,
+    pgo_mode: PgoCacheMode,
+) -> Result<BackendBuildResult, String> {
+    if want_cranelift {
+        compile.diagnostics.emit(Diagnostic::note(
+            "ignoring `--cranelift` because `--backend llvm` is active",
+        ));
+    }
+
+    let opt_level: u8 = if effective_release {
+        manifest
+            .and_then(|m| m.profile.release.opt_level.parse::<u8>().ok())
+            .map(|n| n.min(3))
+            .unwrap_or(3)
+    } else {
+        0
+    };
+
+    let llvm_out = emit_llvm_ir(
+        &compile.bir,
+        &LlvmCodegenOptions {
+            target_triple: None,
+            opt_level,
+            emit_comments: !effective_release,
+        },
+    );
+    compile.diagnostics.extend(llvm_out.diagnostics);
+    if !compile.ok() {
+        return Ok(BackendBuildResult {
+            binary_path: None,
+            llvm_ir_path: None,
+            cache_hit: false,
+            tool_args: Vec::new(),
+        });
+    }
+
+    if let Err(errs) = verify_llvm_ir(&llvm_out.ir) {
+        compile.diagnostics.emit(Diagnostic::error(
+            codes::E0500,
+            format!("LLVM IR verification failed: {}", errs.join("; ")),
+        ));
+        return Ok(BackendBuildResult {
+            binary_path: None,
+            llvm_ir_path: None,
+            cache_hit: false,
+            tool_args: Vec::new(),
+        });
+    }
+
+    let ll_target_path = if output_is_ll {
+        opts.output.clone().expect("checked output_is_ll")
+    } else {
+        artifact_dir.join(format!("{module_stem}.ll"))
+    };
+
+    if output_is_ll {
+        fs::write(&ll_target_path, &llvm_out.ir).map_err(|e| {
+            format!(
+                "failed to write LLVM IR `{}`: {e}",
+                ll_target_path.display()
+            )
+        })?;
+        return Ok(BackendBuildResult {
+            binary_path: None,
+            llvm_ir_path: Some(ll_target_path),
+            cache_hit: false,
+            tool_args: Vec::new(),
+        });
+    }
+
+    let tools = discover_llvm_tools();
+    let Some(clang_path) = tools.clang.as_ref() else {
+        fs::write(&ll_target_path, &llvm_out.ir).map_err(|e| {
+            format!(
+                "failed to write LLVM IR `{}`: {e}",
+                ll_target_path.display()
+            )
+        })?;
+        compile.diagnostics.emit(
+            Diagnostic::note(format!(
+                "native LLVM tools (`clang`/`llc`/`opt`) not found on PATH; emitted verified LLVM IR to `{}`",
+                ll_target_path.display()
+            ))
+            .with_help(format!(
+                "compile manually with `clang \"{}\" -o \"{}\"` or use `--backend rust`",
+                ll_target_path.display(),
+                binary_path.display()
+            )),
+        );
+        return Ok(BackendBuildResult {
+            binary_path: None,
+            llvm_ir_path: Some(ll_target_path),
+            cache_hit: false,
+            tool_args: Vec::new(),
+        });
+    };
+
+    let mut clang_args = vec![format!("-O{opt_level}")];
+    match &pgo_mode {
+        PgoCacheMode::None => {}
+        PgoCacheMode::Generate { dir } => {
+            clang_args.push(format!("-fprofile-generate={}", dir.display()));
+        }
+        PgoCacheMode::Use { profdata_path, .. } => {
+            clang_args.push(format!("-fprofile-use={}", profdata_path.display()));
+        }
+    }
+
+    let cache = IncrementalCache::new(cache_dir);
+    let key = BuildCacheKey {
+        source: &llvm_out.ir,
+        tool_args: &clang_args,
+        output_path: binary_path,
+        backend: "llvm",
+        cranelift: false,
+        pgo: pgo_mode,
+        emit_llvm_ir: opts.emit_llvm_ir,
+    };
+    let build_hash = compute_build_hash_for_key(&key);
+
+    if opts.emit_llvm_ir {
+        fs::write(&ll_target_path, &llvm_out.ir).map_err(|e| {
+            format!(
+                "failed to write LLVM IR `{}`: {e}",
+                ll_target_path.display()
+            )
+        })?;
+    }
+
+    let extra_ir = opts.emit_llvm_ir.then_some(ll_target_path.as_path());
+    if cache.is_hit_with_extra(binary_path, build_hash, extra_ir) {
+        return Ok(BackendBuildResult {
+            binary_path: Some(binary_path.to_path_buf()),
+            llvm_ir_path: opts.emit_llvm_ir.then_some(ll_target_path),
+            cache_hit: true,
+            tool_args: clang_args,
+        });
+    }
+
+    fs::create_dir_all(cache_dir).map_err(|e| {
+        format!(
+            "failed to create cache dir `{}`: {e}",
+            cache_dir.display()
+        )
+    })?;
+    let temp_ll = cache_dir.join(format!("{module_stem}-{build_hash:016x}.ll"));
+    fs::write(&temp_ll, &llvm_out.ir)
+        .map_err(|e| format!("failed to write temp LLVM IR `{}`: {e}", temp_ll.display()))?;
+
+    let mut ll_to_compile = temp_ll.clone();
+    if let Some(opt_path) = tools.opt.as_ref().filter(|_| opt_level > 0) {
+        let opt_ll = cache_dir.join(format!("{module_stem}-{build_hash:016x}.opt.ll"));
+        let opt_out = Command::new(opt_path)
+            .arg(format!("-O{opt_level}"))
+            .arg("-S")
+            .arg(&temp_ll)
+            .arg("-o")
+            .arg(&opt_ll)
+            .output()
+            .map_err(|e| format!("failed to invoke `opt`: {e}"))?;
+        if !opt_out.status.success() {
+            compile.diagnostics.emit(Diagnostic::error(
+                codes::E0500,
+                format!(
+                    "`opt` failed with status {}: {}",
+                    opt_out.status,
+                    String::from_utf8_lossy(&opt_out.stderr).trim()
+                ),
+            ));
+            return Ok(BackendBuildResult {
+                binary_path: None,
+                llvm_ir_path: opts.emit_llvm_ir.then_some(ll_target_path),
+                cache_hit: false,
+                tool_args: clang_args,
+            });
+        }
+        ll_to_compile = opt_ll;
+    }
+
+    let clang_out = Command::new(clang_path)
+        .args(&clang_args)
+        .arg(&ll_to_compile)
+        .arg("-o")
+        .arg(binary_path)
+        .output()
+        .map_err(|e| format!("failed to invoke `clang`: {e}"))?;
+
+    if !clang_out.status.success() {
+        compile.diagnostics.emit(Diagnostic::error(
+            codes::E0500,
+            format!(
+                "`clang` failed with status {}: {}",
+                clang_out.status,
+                String::from_utf8_lossy(&clang_out.stderr).trim()
+            ),
+        ));
+        return Ok(BackendBuildResult {
+            binary_path: None,
+            llvm_ir_path: opts.emit_llvm_ir.then_some(ll_target_path),
+            cache_hit: false,
+            tool_args: clang_args,
+        });
+    }
+
+    let _ = cache.record(binary_path, build_hash);
+    Ok(BackendBuildResult {
+        binary_path: Some(binary_path.to_path_buf()),
+        llvm_ir_path: opts.emit_llvm_ir.then_some(ll_target_path),
+        cache_hit: false,
+        tool_args: clang_args,
     })
 }
 
@@ -588,6 +1205,12 @@ pub fn run_file(
     }
 
     let Some(bin) = &build.binary_path else {
+        if let Some(ll) = &build.llvm_ir_path {
+            return Err(format!(
+                "no executable binary was produced (LLVM IR emitted to `{}`; native `clang` is required to link `--backend llvm` binaries)",
+                ll.display()
+            ));
+        }
         return Err("build succeeded but produced no binary path".to_owned());
     };
 
@@ -860,14 +1483,18 @@ mod tests {
     use bag_bir::builder::{expr_binary, expr_local, expr_move, ModuleBuilder};
     use bag_bir::{BirBinOp, BirStmt, BirStmtKind, BirType, BorrowMode, GenericParam, TraitBound, TypeParamId};
     use bag_diag::Severity;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 
     fn unique_temp_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        env::temp_dir().join(format!("bag-driver-test-{label}-{nanos}"))
+        let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        env::temp_dir().join(format!("bag-driver-test-{label}-{nanos}-{seq}"))
     }
 
     #[test]
@@ -1082,5 +1709,280 @@ mod tests {
         assert!(explanation.contains("[borrow: &]"));
         assert!(explanation.contains("[borrow: &mut]"));
         assert!(explanation.contains("raises: str"));
+    }
+
+    fn recursion_fib_spec_path() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("tests")
+            .join("spec")
+            .join("m1_basics")
+            .join("recursion_fib.bag")
+    }
+
+    #[test]
+    fn build_rust_emit_llvm_ir_produces_real_ll_on_recursion_fib() {
+        let dir = unique_temp_dir("rust-llvm-ir");
+        let cache_dir = dir.join("cache");
+        let out_bin = dir.join("fib_out");
+        let fib_path = recursion_fib_spec_path();
+
+        let res = build_file(
+            &fib_path,
+            &BuildOptions {
+                emit_llvm_ir: true,
+                backend: Some(BackendKind::Rust),
+                output: Some(out_bin),
+                cache_dir: Some(cache_dir.clone()),
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert!(res.ok(), "diagnostics: {}", res.rendered_diagnostics);
+        assert_eq!(res.backend, BackendKind::Rust);
+        let ll_path = res.llvm_ir_path.as_ref().expect("expected .ll path");
+        assert!(ll_path.is_file(), "expected `{}` to exist", ll_path.display());
+        let ll_text = fs::read_to_string(ll_path).unwrap();
+        assert!(
+            ll_text.contains("define "),
+            "expected LLVM IR `define ` function definitions in {}",
+            ll_path.display()
+        );
+
+        let exe = res.binary_path.as_ref().expect("expected binary path");
+        let run = Command::new(exe).output().unwrap();
+        assert!(run.status.success());
+        let stdout = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+        assert_eq!(stdout, "0\n1\n55\n");
+
+        // Second identical build hits incremental cache while keeping .ll
+        let res2 = build_file(
+            &fib_path,
+            &BuildOptions {
+                emit_llvm_ir: true,
+                backend: Some(BackendKind::Rust),
+                output: Some(dir.join("fib_out")),
+                cache_dir: Some(cache_dir.clone()),
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(res2.cache_hit);
+
+        // Removing .ll triggers a cache miss and regenerates .ll
+        fs::remove_file(ll_path).unwrap();
+        let res3 = build_file(
+            &fib_path,
+            &BuildOptions {
+                emit_llvm_ir: true,
+                backend: Some(BackendKind::Rust),
+                output: Some(dir.join("fib_out")),
+                cache_dir: Some(cache_dir),
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(!res3.cache_hit);
+        assert!(ll_path.is_file());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_pgo_generate_creates_instrumented_binary_and_profraw() {
+        let dir = unique_temp_dir("pgo-gen");
+        let prof_dir = dir.join("pgo-raw");
+        let out_bin = dir.join("fib_pgo_gen");
+        let cache_dir = dir.join("cache");
+        let fib_path = recursion_fib_spec_path();
+
+        let res = build_file(
+            &fib_path,
+            &BuildOptions {
+                pgo_generate: Some(Some(prof_dir.clone())),
+                output: Some(out_bin),
+                cache_dir: Some(cache_dir),
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert!(res.ok(), "diagnostics: {}", res.rendered_diagnostics);
+        assert!(res.rustc_args.contains(&"opt-level=3".to_owned()));
+        assert!(res.rustc_args.contains(&"lto=fat".to_owned()));
+        assert!(res.rustc_args.contains(&"codegen-units=1".to_owned()));
+        assert!(res.rustc_args.contains(&"panic=abort".to_owned()));
+        assert!(res
+            .rustc_args
+            .iter()
+            .any(|a| a.starts_with("profile-generate=")));
+
+        let exe = res.binary_path.as_ref().unwrap();
+        let run = Command::new(exe).output().unwrap();
+        assert!(run.status.success());
+        let stdout = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
+        assert_eq!(stdout, "0\n1\n55\n");
+
+        let profraw_files = collect_profraw_files(&prof_dir).unwrap();
+        assert!(
+            !profraw_files.is_empty(),
+            "expected instrumented binary to write `.profraw` into `{}`",
+            prof_dir.display()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_cranelift_falls_back_gracefully_and_respects_manifest_dev_profile() {
+        let dir = unique_temp_dir("cranelift");
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("bag.toml"),
+            "[package]\nname = \"cl_demo\"\n\n[profile.dev]\ncodegen-backend = \"cranelift\"\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("src/main.bag"),
+            "def main():\n    print(42)\n",
+        )
+        .unwrap();
+
+        let res = build_file(
+            &dir,
+            &BuildOptions {
+                output: Some(dir.join("cl_bin")),
+                cache_dir: Some(dir.join("cache")),
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert!(res.ok(), "diagnostics: {}", res.rendered_diagnostics);
+        let exe = res.binary_path.as_ref().unwrap();
+        let out = Command::new(exe).output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+
+        if matches!(detect_cranelift_support(), CraneliftStatus::Unsupported { .. }) {
+            assert!(res.rustc_args.contains(&"opt-level=0".to_owned()));
+            assert!(
+                res.rendered_diagnostics.contains("Cranelift")
+                    && res.rendered_diagnostics.contains("falling back"),
+                "expected fallback note/warning, got:\n{}",
+                res.rendered_diagnostics
+            );
+        } else {
+            assert!(res
+                .rustc_args
+                .contains(&"codegen-backend=cranelift".to_owned()));
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_llvm_backend_emits_and_verifies_ir_with_or_without_native_tools() {
+        let dir = unique_temp_dir("llvm-backend");
+        let fib_path = recursion_fib_spec_path();
+        let ll_out = dir.join("custom_fib.ll");
+
+        let res = build_file(
+            &fib_path,
+            &BuildOptions {
+                backend: Some(BackendKind::Llvm),
+                emit_llvm_ir: true,
+                output: Some(ll_out.clone()),
+                cache_dir: Some(dir.join("cache")),
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert!(res.ok(), "diagnostics: {}", res.rendered_diagnostics);
+        assert_eq!(res.backend, BackendKind::Llvm);
+        assert_eq!(res.llvm_ir_path.as_ref(), Some(&ll_out));
+        assert!(ll_out.is_file());
+
+        // Without `-o *.ll`: writes `<stem>.ll` and either links with clang or emits actionable message
+        let res_no_ll_ext = build_file(
+            &fib_path,
+            &BuildOptions {
+                backend: Some(BackendKind::Llvm),
+                emit_llvm_ir: true,
+                output: Some(dir.join("bin_dir").join("fib_llvm")),
+                cache_dir: Some(dir.join("cache2")),
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(res_no_ll_ext.ok());
+        let emitted_ll = res_no_ll_ext.llvm_ir_path.as_ref().unwrap();
+        assert!(emitted_ll.is_file());
+        if discover_llvm_tools().clang.is_none() {
+            assert!(res_no_ll_ext.binary_path.is_none());
+            assert!(res_no_ll_ext
+                .rendered_diagnostics
+                .contains(&emitted_ll.display().to_string()));
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_pgo_preserves_profraw_and_guides_when_llvm_profdata_missing() {
+        let dir = unique_temp_dir("run-pgo");
+        let prof_dir = dir.join("profdata");
+        let fib_path = recursion_fib_spec_path();
+        let out_bin = dir.join("fib_pgo_final");
+
+        let res = run_pgo(
+            &fib_path,
+            &PgoOptions {
+                output: Some(out_bin.clone()),
+                cache_dir: Some(dir.join("cache")),
+                pgo_data_dir: Some(prof_dir.clone()),
+                ..PgoOptions::default()
+            },
+        );
+
+        if discover_llvm_profdata().is_none() {
+            let err = res.expect_err("expected error when llvm-profdata is absent");
+            assert!(
+                err.contains("rustup component add llvm-tools-preview"),
+                "unexpected error message: {err}"
+            );
+            let profraws = collect_profraw_files(&prof_dir).unwrap();
+            assert!(
+                !profraws.is_empty(),
+                "expected `.profraw` files to be preserved in `{}`",
+                prof_dir.display()
+            );
+        } else {
+            let pgo_out = res.expect("expected full PGO run to succeed");
+            assert!(pgo_out.profdata_path.is_file());
+            assert!(pgo_out.final_build.binary_path.unwrap().is_file());
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_pgo_use_errors_when_profdata_missing() {
+        let dir = unique_temp_dir("missing-profdata");
+        let fib_path = recursion_fib_spec_path();
+        let err = build_file(
+            &fib_path,
+            &BuildOptions {
+                pgo_use: Some(dir.join("does_not_exist.profdata")),
+                output: Some(dir.join("out")),
+                cache_dir: Some(dir.join("cache")),
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("not found"));
     }
 }

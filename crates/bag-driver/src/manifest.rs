@@ -1,9 +1,49 @@
 //! Zero-dependency `bag.toml` manifest parser and project discovery.
 
+use std::env;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use bag_token::BlockStyle;
+
+/// Codegen backend selected for compilation (`rust` or `llvm`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BackendKind {
+    #[default]
+    Rust,
+    Llvm,
+}
+
+impl BackendKind {
+    /// Returns `"rust"` or `"llvm"`.
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            BackendKind::Rust => "rust",
+            BackendKind::Llvm => "llvm",
+        }
+    }
+}
+
+impl fmt::Display for BackendKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for BackendKind {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim() {
+            "rust" => Ok(BackendKind::Rust),
+            "llvm" => Ok(BackendKind::Llvm),
+            _ => Err(()),
+        }
+    }
+}
 
 /// Parsed `bag.toml` project manifest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -62,10 +102,17 @@ impl Default for PackageConfig {
 /// `[profile]` container in `bag.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProfileConfig {
+    pub dev: DevProfile,
     pub release: ReleaseProfile,
 }
 
-/// `[profile.release]` configuration for `rustc` optimization flags.
+/// `[profile.dev]` configuration for debug builds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DevProfile {
+    pub codegen_backend: Option<String>,
+}
+
+/// `[profile.release]` configuration for `rustc` optimization flags and PGO.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReleaseProfile {
     pub opt_level: String,
@@ -73,6 +120,8 @@ pub struct ReleaseProfile {
     pub codegen_units: u32,
     pub panic: String,
     pub target_cpu: Option<String>,
+    pub pgo: bool,
+    pub backend: Option<BackendKind>,
 }
 
 impl Default for ReleaseProfile {
@@ -83,6 +132,8 @@ impl Default for ReleaseProfile {
             codegen_units: 1,
             panic: "abort".to_owned(),
             target_cpu: None,
+            pgo: false,
+            backend: None,
         }
     }
 }
@@ -207,6 +258,25 @@ pub fn parse_manifest(input: &str) -> Result<BagManifest, String> {
                 }
                 _ => {}
             },
+            "profile.dev" => match key.as_str() {
+                "codegen-backend" | "codegen_backend" => {
+                    let TomlValue::Str(backend) = val else {
+                        return Err(format!(
+                            "line {line_num}: `profile.dev.codegen-backend` must be a string"
+                        ));
+                    };
+                    if !matches!(
+                        backend.as_str(),
+                        "cranelift" | "llvm" | "rust" | "default"
+                    ) {
+                        return Err(format!(
+                            "line {line_num}: invalid `profile.dev.codegen-backend` `{backend}` (expected \"cranelift\", \"llvm\", \"rust\", or \"default\")"
+                        ));
+                    }
+                    manifest.profile.dev.codegen_backend = Some(backend);
+                }
+                _ => {}
+            },
             "profile.release" => match key.as_str() {
                 "opt-level" | "opt_level" => {
                     let s = val.as_str_like().ok_or_else(|| {
@@ -256,6 +326,27 @@ pub fn parse_manifest(input: &str) -> Result<BagManifest, String> {
                     };
                     manifest.profile.release.target_cpu = Some(cpu);
                 }
+                "pgo" => {
+                    let TomlValue::Bool(enabled) = val else {
+                        return Err(format!(
+                            "line {line_num}: `profile.release.pgo` must be a boolean (`true` or `false`)"
+                        ));
+                    };
+                    manifest.profile.release.pgo = enabled;
+                }
+                "backend" => {
+                    let TomlValue::Str(backend_str) = val else {
+                        return Err(format!(
+                            "line {line_num}: `profile.release.backend` must be \"rust\" or \"llvm\""
+                        ));
+                    };
+                    let parsed: BackendKind = backend_str.parse().map_err(|_| {
+                        format!(
+                            "line {line_num}: invalid `profile.release.backend` `{backend_str}` (expected \"rust\" or \"llvm\")"
+                        )
+                    })?;
+                    manifest.profile.release.backend = Some(parsed);
+                }
                 _ => {}
             },
             "" => {
@@ -283,7 +374,20 @@ pub fn load_manifest(path: &Path) -> Result<BagManifest, String> {
 
 /// Searches `start_dir` and its ancestors for `bag.toml`.
 pub fn find_manifest_upwards(start_dir: &Path) -> Option<PathBuf> {
-    for dir in start_dir.ancestors() {
+    let abs_start = if start_dir.is_relative() {
+        env::current_dir()
+            .map(|cwd| {
+                if start_dir == Path::new(".") || start_dir.as_os_str().is_empty() {
+                    cwd
+                } else {
+                    cwd.join(start_dir)
+                }
+            })
+            .unwrap_or_else(|_| start_dir.to_path_buf())
+    } else {
+        start_dir.to_path_buf()
+    };
+    for dir in abs_start.ancestors() {
         let candidate = dir.join("bag.toml");
         if candidate.is_file() {
             return Some(candidate);
@@ -477,5 +581,40 @@ target-cpu = "native"
 
         let missing_name = "[package]\nversion = \"0.1.0\"\n";
         assert!(parse_manifest(missing_name).is_err());
+    }
+
+    #[test]
+    fn parses_dev_cranelift_and_release_pgo_backend() {
+        let toml = r#"
+[package]
+name = "fast-bag"
+
+[profile.dev]
+codegen-backend = "cranelift"
+
+[profile.release]
+pgo = true
+backend = "llvm"
+"#;
+        let m = parse_manifest(toml).unwrap();
+        assert_eq!(
+            m.profile.dev.codegen_backend.as_deref(),
+            Some("cranelift")
+        );
+        assert!(m.profile.release.pgo);
+        assert_eq!(m.profile.release.backend, Some(BackendKind::Llvm));
+
+        let rust_backend = "[package]\nname = \"r\"\n[profile.release]\npgo = false\nbackend = \"rust\"\n";
+        let m2 = parse_manifest(rust_backend).unwrap();
+        assert!(!m2.profile.release.pgo);
+        assert_eq!(m2.profile.release.backend, Some(BackendKind::Rust));
+    }
+
+    #[test]
+    fn rejects_invalid_profile_dev_and_release_fields() {
+        assert!(parse_manifest("[profile.dev]\ncodegen-backend = \"gccjit\"\n").is_err());
+        assert!(parse_manifest("[profile.dev]\ncodegen-backend = 123\n").is_err());
+        assert!(parse_manifest("[profile.release]\npgo = \"yes\"\n").is_err());
+        assert!(parse_manifest("[profile.release]\nbackend = \"c\"\n").is_err());
     }
 }
