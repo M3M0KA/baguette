@@ -1,0 +1,27 @@
+[package]
+name = "bag-lsp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bag-lsp"
+path = "src/main.rs"
+
+[dependencies]
+bag-span.workspace = true
+bag-diag.workspace = true
+bag-token.workspace = true
+bag-ast.workspace = true
+bag-bir.workspace = true
+bag-lexer.workspace = true
+bag-parser.workspace = true
+bag-resolve.workspace = true
+bag-types.workspace = true
+bag-lower.workspace = true
+bag-ownership.workspace = true
+bag-fmt.workspace = true
+
+[lints]
+workspace = true

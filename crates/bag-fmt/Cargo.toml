@@ -1,0 +1,17 @@
+[package]
+name = "bag-fmt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+bag-span.workspace = true
+bag-diag.workspace = true
+bag-token.workspace = true
+bag-ast.workspace = true
+bag-lexer.workspace = true
+bag-parser.workspace = true
+
+[lints]
+workspace = true

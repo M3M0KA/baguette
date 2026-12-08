@@ -18,6 +18,10 @@ members = [
     "crates/bag-codegen-rust",
     "crates/bag-diagmap",
     "crates/bag-driver",
+    # M5 parallel lane crates
+    "crates/bag-fmt",
+    "crates/bag-lsp",
+    "crates/bag-codegen-llvm",
     # Runtime & testing harness
     "runtime/bag-std",
     "crates/bag-spec-runner",
@@ -45,6 +49,9 @@ bag-ownership = { path = "crates/bag-ownership" }
 bag-codegen-rust = { path = "crates/bag-codegen-rust" }
 bag-diagmap = { path = "crates/bag-diagmap" }
 bag-driver = { path = "crates/bag-driver" }
+bag-fmt = { path = "crates/bag-fmt" }
+bag-lsp = { path = "crates/bag-lsp" }
+bag-codegen-llvm = { path = "crates/bag-codegen-llvm" }
 bag-std = { path = "runtime/bag-std" }
 
 [workspace.lints.clippy]

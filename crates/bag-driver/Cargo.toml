@@ -23,6 +23,9 @@ bag-lower.workspace = true
 bag-ownership.workspace = true
 bag-codegen-rust.workspace = true
 bag-diagmap.workspace = true
+bag-fmt.workspace = true
+bag-lsp.workspace = true
+bag-codegen-llvm.workspace = true
 
 [lints]
 workspace = true
