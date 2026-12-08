@@ -1,0 +1,29 @@
+//! stdout: 200
+//! stdout: true
+//! stdout: Hello Baguette /hello
+//! stdout: Hello Baguette
+//! stdout: text/plain
+
+import std.http as http
+from std.http import Server, Response
+
+def main():
+    try:
+        server = Server.bind("127.0.0.1:0")
+        addr = server.local_addr()
+        greeting = "Hello Baguette"
+        server.get("/hello", |req| Response.ok(f"{greeting} {req.path}"))
+        h = spawn:
+            try:
+                server.serve_one()
+            except HttpError as e:
+                print(e.message)
+        resp = http.get(f"http://{addr}/hello")
+        print(resp.status)
+        print(resp.is_ok())
+        print(resp.body)
+        print(greeting)
+        print(resp.header("content-type").unwrap_or("none"))
+        h.join()
+    except HttpError as e:
+        print(e.message)

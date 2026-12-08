@@ -1,0 +1,29 @@
+//! stdout: 201
+//! stdout: true
+//! stdout: PUT:/items:bag lang:abc:payload
+//! stdout: plain-post
+
+import std.http as http
+from std.http import Server, Response
+
+def main():
+    try:
+        server = Server.bind("127.0.0.1:0")
+        addr = server.local_addr()
+        server.route("PUT", "/items", |req| { q = req.query_param("q").unwrap_or("none"); tok = req.header("x-token").unwrap_or("none"); return Response.text(201, f"{req.method}:{req.path}:{q}:{tok}:{req.body}") })
+        server.post("/plain", |req| Response.ok(req.body))
+        h = spawn:
+            try:
+                server.serve_n(2)
+            except HttpError as e:
+                print(e.message)
+        hdrs = {"X-Token": "abc"}
+        r1 = http.request("PUT", f"http://{addr}/items?q=bag+lang", "payload", hdrs)
+        print(r1.status)
+        print(r1.is_ok())
+        print(r1.body)
+        r2 = http.post(f"http://{addr}/plain", "plain-post")
+        print(r2.body)
+        h.join()
+    except HttpError as e:
+        print(e.message)

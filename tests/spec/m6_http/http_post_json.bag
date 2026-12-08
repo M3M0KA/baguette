@@ -1,0 +1,33 @@
+//! stdout: 200
+//! stdout: {"msg":"ping"}
+//! stdout: application/json
+//! stdout: application/json
+//! stdout: baguette
+//! stdout: 404
+//! stdout: false
+
+import std.http as http
+from std.http import Server, Response
+
+def main():
+    try:
+        server = Server.bind("127.0.0.1:0")
+        addr = server.local_addr()
+        server.post("/echo", |req| { ct = req.header("content-type").unwrap_or("missing"); return Response.json(req.body).with_header("X-Req-Content-Type", ct).with_header("X-Server", "baguette") })
+        h = spawn:
+            try:
+                server.serve_n(2)
+            except HttpError as e:
+                print(e.message)
+        r1 = http.post_json(f"http://{addr}/echo", "{\"msg\":\"ping\"}")
+        print(r1.status)
+        print(r1.body)
+        print(r1.header("Content-Type").unwrap_or("none"))
+        print(r1.header("x-req-content-type").unwrap_or("none"))
+        print(r1.header("X-Server").unwrap_or("none"))
+        r2 = http.get(f"http://{addr}/missing")
+        print(r2.status)
+        print(r2.is_ok())
+        h.join()
+    except HttpError as e:
+        print(e.message)
