@@ -1,0 +1,28 @@
+//! stdout: 42 2002000
+//! stdout: 2668667005
+//! stdout: 2001000 3000000000
+//! stdout: 512.25
+//! stdout: 0 25000000 13504500
+
+from std.parallel import par_reduce, par_map_reduce, par_sum_int, par_sum_f64, par_range_sum
+
+def main():
+    empty: List[int] = []
+    nums = [i for i in 1..2001]
+    print(par_reduce(empty, 42, |a, b| a + b), par_reduce(nums, 1000, |a, b| a + b))
+
+    init_acc: i64 = 5
+    sq_sum = par_map_reduce(nums, init_acc, |x| (x as i64) * (x as i64), |a, b| a + b)
+    print(sq_sum)
+
+    big_ints = [1000000 for i in 0..3000]
+    print(par_sum_int(nums), par_sum_int(big_ints))
+
+    floats = [0.25 for i in 0..2049]
+    print(par_sum_f64(floats))
+
+    scale: i64 = 3
+    r_empty = par_range_sum(10, 5, |i| i * 2)
+    r_basic = par_range_sum(0, 5000, |i| i * 2 + 1)
+    r_scaled = par_range_sum(1, 3001, |i| i * scale)
+    print(r_empty, r_basic, r_scaled)

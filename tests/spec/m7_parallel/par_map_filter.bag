@@ -1,0 +1,39 @@
+//! stdout: 0 0
+//! stdout: 15 20 25
+//! stdout: item:1 item:2000 2000
+//! stdout: still-live:item:
+//! stdout: 3 4 5
+//! stdout: true 1000
+
+import std.parallel
+from std.parallel import par_map, par_filter
+
+def main():
+    empty: List[int] = []
+    mapped_empty = par_map(empty, |x| x + 1)
+    filtered_empty = par_filter(empty, |x| x > 0)
+    print(mapped_empty.len(), filtered_empty.len())
+
+    offset = 10
+    small = par_map([5, 10, 15], |x| x + offset)
+    print(small[0], small[1], small[2])
+
+    # Exercise >= 1024 parallel path + capturing non-Copy String kept live after call
+    prefix = "item:"
+    nums = [i for i in 1..2001]
+    tagged = par_map(nums, |n| f"{prefix}{n}")
+    print(tagged[0], tagged[1999], tagged.len())
+    print(f"still-live:{prefix}")
+
+    threshold = 2
+    small_f = std.parallel.par_filter([1, 2, 3, 4, 5], |x| x > threshold)
+    print(small_f[0], small_f[1], small_f[2])
+
+    evens = par_filter(nums, |n| n % 2 == 0)
+    ordered_ok = true
+    i = 0
+    while i < evens.len():
+        if evens[i] != (i + 1) * 2:
+            ordered_ok = false
+        i += 1
+    print(ordered_ok, evens.len())
