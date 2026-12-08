@@ -14,7 +14,7 @@ use bag_bir::{
 };
 use bag_resolve::{DefId, DefKind, ImportTarget};
 use bag_span::Span;
-use bag_std_registry::StdRegistry;
+use bag_std_registry::{canonical_op_rust_path, StdOpKind, StdRegistry};
 
 use crate::{smart_ptr_of, Lowerer};
 
@@ -43,6 +43,7 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
 
         let name = lowerer.arena.resolve(decl.name).to_owned();
         let is_pub = sig.as_ref().map(|s| s.is_pub).unwrap_or(decl.vis.is_pub());
+        let is_async = sig.as_ref().map(|s| s.is_async).unwrap_or(decl.is_async);
 
         let generics = if let Some(s) = &sig {
             if !s.generics.is_empty() {
@@ -194,6 +195,7 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             id: fn_id,
             name,
             is_pub,
+            is_async,
             generics,
             params,
             ret_ty,
@@ -1543,14 +1545,32 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                 let ty = self.expr_type(expr_id).unwrap_or_else(|| inner.ty.clone());
                 match op {
                     UnaryOp::Pos => inner,
-                    UnaryOp::Neg => BirExpr::new(
-                        BirExprKind::Unary {
-                            op: BirUnaryOp::Neg,
-                            operand: Box::new(inner),
-                        },
-                        ty,
-                        span,
-                    ),
+                    UnaryOp::Neg => {
+                        let inner_ty = peel_ref_or_smart_ptr(&inner.ty);
+                        if let Some(spec) =
+                            StdRegistry::global().find_unary_op(StdOpKind::Neg, inner_ty)
+                        {
+                            return BirExpr::new(
+                                BirExprKind::Call {
+                                    callee: BirCallee::External(canonical_op_rust_path(
+                                        spec.rust_fn,
+                                    )),
+                                    type_args: Vec::new(),
+                                    args: vec![inner],
+                                },
+                                ty,
+                                span,
+                            );
+                        }
+                        BirExpr::new(
+                            BirExprKind::Unary {
+                                op: BirUnaryOp::Neg,
+                                operand: Box::new(inner),
+                            },
+                            ty,
+                            span,
+                        )
+                    }
                     UnaryOp::Not => BirExpr::new(
                         BirExprKind::Unary {
                             op: BirUnaryOp::Not,
@@ -1609,6 +1629,35 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                         )
                     }
                     _ => {
+                        let std_op = match op {
+                            BinaryOp::Add => Some(StdOpKind::Add),
+                            BinaryOp::Sub => Some(StdOpKind::Sub),
+                            BinaryOp::Mul => Some(StdOpKind::Mul),
+                            BinaryOp::Div => Some(StdOpKind::Div),
+                            _ => None,
+                        };
+                        if let Some(sop) = std_op {
+                            let l_ty = peel_ref_or_smart_ptr(&l.ty);
+                            let r_ty = peel_ref_or_smart_ptr(&r.ty);
+                            if let Some(spec) =
+                                StdRegistry::global().find_binary_op(sop, l_ty, r_ty)
+                            {
+                                let ty = self
+                                    .expr_type(expr_id)
+                                    .unwrap_or_else(|| spec.ret_ty.clone());
+                                return BirExpr::new(
+                                    BirExprKind::Call {
+                                        callee: BirCallee::External(canonical_op_rust_path(
+                                            spec.rust_fn,
+                                        )),
+                                        type_args: Vec::new(),
+                                        args: vec![l, r],
+                                    },
+                                    ty,
+                                    span,
+                                );
+                            }
+                        }
                         let bir_op = lower_bin_op(*op);
                         let ty = self.expr_type(expr_id).unwrap_or_else(|| {
                             if is_comparison_op(bir_op) {
@@ -1730,6 +1779,22 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             ExprKind::Index { object, index } => {
                 let base = self.lower_expr(*object);
                 let idx = self.lower_expr(*index);
+                let base_ty = peel_ref_or_smart_ptr(&base.ty);
+                let idx_ty = peel_ref_or_smart_ptr(&idx.ty);
+                if let Some(spec) = StdRegistry::global().find_index_op(base_ty, idx_ty) {
+                    let ty = self
+                        .expr_type(expr_id)
+                        .unwrap_or_else(|| spec.ret_ty.clone());
+                    return BirExpr::new(
+                        BirExprKind::Call {
+                            callee: BirCallee::External(canonical_op_rust_path(spec.rust_fn)),
+                            type_args: Vec::new(),
+                            args: vec![base, idx],
+                        },
+                        ty,
+                        span,
+                    );
+                }
                 let ty = self.expr_type(expr_id).unwrap_or_else(|| match &base.ty {
                     BirType::List(elem) => elem.as_ref().clone(),
                     BirType::Dict { value, .. } => value.as_ref().clone(),
@@ -1983,6 +2048,40 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     other => other.clone(),
                 });
                 BirExpr::new(BirExprKind::TryPropagate(Box::new(lowered_inner)), ty, span)
+            }
+
+            ExprKind::Await { expr } => {
+                let inner = self.lower_expr(*expr);
+                let ty = self.expr_type(expr_id).unwrap_or_else(|| match &inner.ty {
+                    BirType::Future(out) => match out.as_ref() {
+                        BirType::Result { ok, .. }
+                            if self.lowerer.typed.auto_try_exprs.contains(&expr_id) =>
+                        {
+                            ok.as_ref().clone()
+                        }
+                        other => other.clone(),
+                    },
+                    BirType::Named { name, type_args } => {
+                        if let Some(spec) = StdRegistry::global().find_type(name) {
+                            if let Some(out_bir) = &spec.future_output {
+                                return substitute_std_type_params(
+                                    out_bir,
+                                    &spec.type_params,
+                                    type_args,
+                                );
+                            }
+                        }
+                        BirType::Unit
+                    }
+                    _ => BirType::Unit,
+                });
+                BirExpr::new(
+                    BirExprKind::Await {
+                        inner: Box::new(inner),
+                    },
+                    ty,
+                    span,
+                )
             }
 
             ExprKind::Cast { expr, ty } => {
@@ -3243,6 +3342,15 @@ fn parse_float_lit(raw: &str) -> BirLit {
     BirLit::Float(clean.parse::<f64>().unwrap_or(0.0))
 }
 
+fn peel_ref_or_smart_ptr(mut ty: &BirType) -> &BirType {
+    loop {
+        match ty {
+            BirType::Ref { inner, .. } | BirType::SmartPtr { inner, .. } => ty = inner,
+            _ => return ty,
+        }
+    }
+}
+
 fn lower_bin_op(op: BinaryOp) -> BirBinOp {
     match op {
         BinaryOp::Add => BirBinOp::Add,
@@ -3443,6 +3551,9 @@ fn substitute_std_type_params(
         BirType::Option(inner) => {
             BirType::option(substitute_std_type_params(inner, param_names, type_args))
         }
+        BirType::Future(inner) => {
+            BirType::future(substitute_std_type_params(inner, param_names, type_args))
+        }
         BirType::List(inner) => {
             BirType::list(substitute_std_type_params(inner, param_names, type_args))
         }
@@ -3495,6 +3606,7 @@ fn collect_expr_locals(expr: &BirExpr, limit: u32, out: &mut BTreeSet<LocalId>) 
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => collect_expr_locals(e, limit, out),
         BirExprKind::Binary { lhs, rhs, .. }
         | BirExprKind::Index {

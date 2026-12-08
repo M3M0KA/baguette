@@ -447,6 +447,9 @@ fn format_bir_fn_sig(f: &BirFn) -> String {
     if f.is_pub {
         out.push_str("pub ");
     }
+    if f.is_async {
+        out.push_str("async ");
+    }
     out.push_str("def ");
     out.push_str(&f.name);
     if !f.generics.is_empty() {
@@ -484,6 +487,9 @@ fn format_typed_fn_sig(sig: &bag_types::FnSig) -> String {
     let mut out = String::new();
     if sig.is_pub {
         out.push_str("pub ");
+    }
+    if sig.is_async {
+        out.push_str("async ");
     }
     out.push_str("def ");
     out.push_str(&sig.name);

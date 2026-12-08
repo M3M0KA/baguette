@@ -284,6 +284,7 @@ mod tests {
 
     fn assert_fn_eq(a: &AstArena, fa: &FnDecl, b: &AstArena, fb: &FnDecl) {
         assert_eq!(fa.vis, fb.vis);
+        assert_eq!(fa.is_async, fb.is_async);
         assert_eq!(a.resolve(fa.name), b.resolve(fb.name));
         assert_generics_eq(a, &fa.generics, b, &fb.generics);
         assert_eq!(fa.self_param.is_some(), fb.self_param.is_some());
@@ -823,7 +824,8 @@ mod tests {
                 assert_expr_eq(a, *ta, b, *tb);
                 assert_expr_eq(a, *ea, b, *eb);
             }
-            (ExprKind::TryPropagate(xa), ExprKind::TryPropagate(xb)) => {
+            (ExprKind::TryPropagate(xa), ExprKind::TryPropagate(xb))
+            | (ExprKind::Await { expr: xa }, ExprKind::Await { expr: xb }) => {
                 assert_expr_eq(a, *xa, b, *xb);
             }
             (ExprKind::Cast { expr: xa, ty: ta }, ExprKind::Cast { expr: xb, ty: tb }) => {

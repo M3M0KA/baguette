@@ -35,9 +35,9 @@ use crate::cache::{
 };
 use crate::manifest::{find_manifest_upwards, load_manifest, BagManifest};
 
-pub use bag_codegen_rust::{CodegenConfig, CodegenOptions};
+pub use bag_codegen_rust::{AsyncRuntime, CodegenConfig, CodegenOptions};
 pub use fmt::{collect_bag_files, format_paths, FmtCliOptions, FmtReport};
-pub use manifest::{BackendKind, DependencySpec};
+pub use manifest::{AsyncConfig, BackendKind, DependencySpec};
 pub use pgo::{run_pgo, PgoOptions, PgoOutput};
 pub use std_rlib::{default_std_cache_dir, ensure_bag_std_rlib, find_bag_std_src_dir};
 pub use toolchain::{
@@ -637,6 +637,11 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
 
     let mut codegen_cfg = opts.codegen;
     codegen_cfg.link_extern_bag_std = use_extern_bag_std;
+    if codegen_cfg.async_runtime == AsyncRuntime::Builtin {
+        if let Some(m) = &manifest {
+            codegen_cfg.async_runtime = m.async_config.runtime;
+        }
+    }
 
     let compile_opts = CompileOptions {
         strict: opts.strict,
@@ -1314,6 +1319,7 @@ pub fn format_fn_explanation(bir: &BirModule, fn_name: &str) -> Result<String, S
 
     let mut out = String::new();
     let vis = if func.is_pub { "pub " } else { "" };
+    let async_kw = if func.is_async { "async " } else { "" };
     let generics = if func.generics.is_empty() {
         String::new()
     } else {
@@ -1341,7 +1347,7 @@ pub fn format_fn_explanation(bir: &BirModule, fn_name: &str) -> Result<String, S
     };
 
     out.push_str(&format!(
-        "{vis}def {}{}({}) -> {}{raises}\n",
+        "{vis}{async_kw}def {}{}({}) -> {}{raises}\n",
         func.name,
         generics,
         params.join(", "),

@@ -101,6 +101,12 @@ impl fmt::Display for BagPath {
     }
 }
 
+/// Declarative `/` operator helper for `Path / str` (Python `pathlib` style).
+#[inline]
+pub fn path_join_op(base: &BagPath, part: &str) -> BagPath {
+    base.join(part)
+}
+
 /// Extended filesystem operations for `std.fs`.
 pub mod fs {
     use std::io::Write;
@@ -462,6 +468,46 @@ pub mod time {
     impl fmt::Display for BagDuration {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             write!(f, "{}ms", self.as_millis())
+        }
+    }
+
+    /// Adds two durations (`Duration + Duration`).
+    #[inline]
+    pub fn duration_add(lhs: BagDuration, rhs: BagDuration) -> BagDuration {
+        BagDuration {
+            inner: lhs.inner.saturating_add(rhs.inner),
+        }
+    }
+
+    /// Subtracts two durations with saturation at zero (`Duration - Duration`).
+    #[inline]
+    pub fn duration_sub(lhs: BagDuration, rhs: BagDuration) -> BagDuration {
+        BagDuration {
+            inner: lhs.inner.saturating_sub(rhs.inner),
+        }
+    }
+
+    /// Scales a duration by a non-negative integer (`Duration * i32`).
+    #[inline]
+    pub fn duration_mul(lhs: BagDuration, rhs: i32) -> BagDuration {
+        BagDuration {
+            inner: lhs.inner.saturating_mul(u32::try_from(rhs).unwrap_or(0)),
+        }
+    }
+
+    /// Reverse scalar scaling of a duration (`i32 * Duration`).
+    #[inline]
+    pub fn duration_rmul(lhs: i32, rhs: BagDuration) -> BagDuration {
+        duration_mul(rhs, lhs)
+    }
+
+    /// Divides a duration by a positive integer (`Duration / i32`).
+    #[inline]
+    pub fn duration_div(lhs: BagDuration, rhs: i32) -> BagDuration {
+        let d = u32::try_from(rhs).unwrap_or(0);
+        assert!(d > 0, "duration division by non-positive integer {rhs}");
+        BagDuration {
+            inner: lhs.inner / d,
         }
     }
 

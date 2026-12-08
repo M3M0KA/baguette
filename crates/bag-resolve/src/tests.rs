@@ -123,6 +123,7 @@ fn resolves_builtins_and_hello_world() {
     let main_item = b.arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Public,
+            is_async: false,
             name: main_sym,
             generics: vec![],
             self_param: None,
@@ -168,6 +169,7 @@ fn resolves_forward_references_and_mutual_recursion() {
     let fn1 = b.arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: fn1_sym,
             generics: vec![],
             self_param: None,
@@ -199,6 +201,7 @@ fn resolves_forward_references_and_mutual_recursion() {
     let fn2 = b.arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: fn2_sym,
             generics: vec![],
             self_param: None,
@@ -290,6 +293,7 @@ fn distinguishes_first_assignment_from_reassignment() {
     let fn_item = b.arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: fn_sym,
             generics: vec![],
             self_param: None,
@@ -370,6 +374,7 @@ fn resolves_struct_enum_methods_patterns_try_with() {
             }],
             methods: vec![FnDecl {
                 vis: Visibility::Public,
+                is_async: false,
                 name: m_sym,
                 generics: vec![],
                 self_param: Some(SelfParam { span: self_param_sp }),
@@ -459,6 +464,7 @@ fn resolves_struct_enum_methods_patterns_try_with() {
     let test_item = b.arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: test_sym,
             generics: vec![],
             self_param: None,
@@ -512,6 +518,7 @@ fn reports_undefined_duplicate_self_and_break_errors() {
     let fn1 = b.arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: bad_sym,
             generics: vec![],
             self_param: None,
@@ -528,6 +535,7 @@ fn reports_undefined_duplicate_self_and_break_errors() {
     let fn2 = b.arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: bad_sym,
             generics: vec![],
             self_param: None,
@@ -604,6 +612,7 @@ fn resolves_impl_protocol_type_alias_const_import_and_or_patterns() {
             super_protocols: vec![],
             methods: vec![FnDecl {
                 vis: Visibility::Public,
+                is_async: false,
                 name: show_m_sym,
                 generics: vec![],
                 self_param: Some(SelfParam { span: proto_self_sp }),
@@ -660,6 +669,7 @@ fn resolves_impl_protocol_type_alias_const_import_and_or_patterns() {
             target: impl_target_ty,
             methods: vec![FnDecl {
                 vis: Visibility::Public,
+                is_async: false,
                 name: show_m_sym,
                 generics: vec![],
                 self_param: Some(SelfParam { span: impl_self_sp }),
@@ -697,6 +707,7 @@ fn resolves_impl_protocol_type_alias_const_import_and_or_patterns() {
     let fn_item = b.arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: fn_sym,
             generics: vec![],
             self_param: None,
@@ -779,6 +790,7 @@ fn resolves_dotted_module_import_root() {
     let main_item = b.arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: main_sym,
             generics: vec![],
             self_param: None,

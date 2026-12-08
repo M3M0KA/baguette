@@ -350,6 +350,9 @@ impl<'a> Formatter<'a> {
     fn format_fn_decl(&mut self, decl: &FnDecl) {
         let header_indent = self.trivia.line_indent(self.source, decl.span.start);
         self.format_visibility(decl.vis);
+        if decl.is_async {
+            self.w.push_str("async ");
+        }
         self.w.push_str("def ");
         self.push_sym(decl.name);
         self.format_generic_params(&decl.generics);
@@ -1748,6 +1751,10 @@ impl<'a> Formatter<'a> {
                 self.format_expr_prec(*inner, 30);
                 self.w.push_char('?');
             }
+            ExprKind::Await { expr: inner } => {
+                self.w.push_str("await ");
+                self.format_expr_prec(*inner, 29);
+            }
             ExprKind::Cast { expr: inner, ty } => {
                 self.format_expr_prec(*inner, 28);
                 self.w.push_str(" as ");
@@ -2040,6 +2047,7 @@ fn expr_precedence(kind: &ExprKind) -> u8 {
         },
         ExprKind::Range { .. } => 10,
         ExprKind::Cast { .. } => 28,
+        ExprKind::Await { .. } => 29,
         ExprKind::Call { .. }
         | ExprKind::Field { .. }
         | ExprKind::Index { .. }

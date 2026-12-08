@@ -187,6 +187,7 @@ pub struct BirFn {
     pub id: FnId,
     pub name: String,
     pub is_pub: bool,
+    pub is_async: bool,
     pub generics: Vec<GenericParam>,
     pub params: Vec<BirParam>,
     pub ret_ty: BirType,
@@ -535,6 +536,10 @@ pub enum BirExprKind {
     Err(Box<BirExpr>),
     /// Fallible error propagation (`?`).
     TryPropagate(Box<BirExpr>),
+    /// Asynchronous suspension point (`await expr` -> `(inner).await`).
+    Await {
+        inner: Box<BirExpr>,
+    },
     /// Expression-form raise (`Err(expr)` early return).
     Raise(Box<BirExpr>),
     Range {

@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+pub use bag_codegen_rust::AsyncRuntime;
 use bag_token::BlockStyle;
 
 /// Codegen backend selected for compilation (`rust` or `llvm`).
@@ -150,11 +151,18 @@ impl DependencySpec {
     }
 }
 
+/// `[async]` section of `bag.toml`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AsyncConfig {
+    pub runtime: AsyncRuntime,
+}
+
 /// Parsed `bag.toml` project manifest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BagManifest {
     pub package: PackageConfig,
     pub profile: ProfileConfig,
+    pub async_config: AsyncConfig,
     pub dependencies: BTreeMap<String, DependencySpec>,
     pub dev_dependencies: BTreeMap<String, DependencySpec>,
 }
@@ -459,6 +467,25 @@ pub fn parse_manifest(input: &str) -> Result<BagManifest, String> {
                 }
                 _ => {}
             },
+            "async" => {
+                if key.as_str() == "runtime" {
+                    let TomlValue::Str(rt_str) = val else {
+                        return Err(format!(
+                            "line {line_num}: `async.runtime` must be \"builtin\" or \"tokio\""
+                        ));
+                    };
+                    let runtime = match rt_str.trim() {
+                        "builtin" => AsyncRuntime::Builtin,
+                        "tokio" => AsyncRuntime::Tokio,
+                        other => {
+                            return Err(format!(
+                                "line {line_num}: invalid `async.runtime` `{other}` (expected \"builtin\" or \"tokio\")"
+                            ));
+                        }
+                    };
+                    manifest.async_config.runtime = runtime;
+                }
+            }
             "dependencies" => {
                 let spec = parse_dependency_value(&key, val)
                     .map_err(|e| format!("line {line_num}: {e}"))?;

@@ -10,6 +10,16 @@ use bag_bir::BirModule;
 use bag_diag::DiagnosticBag;
 use bag_span::Span;
 
+/// Async runtime target for `async def main()` code generation.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AsyncRuntime {
+    /// Built-in zero-dependency executor (`bag_std::async_rt::block_on`).
+    #[default]
+    Builtin,
+    /// Tokio runtime (`#[tokio::main] async fn main()`).
+    Tokio,
+}
+
 /// Configuration for Rust code emission.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodegenConfig {
@@ -20,6 +30,8 @@ pub struct CodegenConfig {
     /// Link against an externally compiled `libbag_std.rlib` (`extern crate bag_std; use bag_std::prelude::*;`)
     /// instead of inlining `bag_std::EMBEDDED_PRELUDE`.
     pub link_extern_bag_std: bool,
+    /// Async runtime used to drive `async def main()`.
+    pub async_runtime: AsyncRuntime,
 }
 
 /// Alias for [`CodegenConfig`].
@@ -267,5 +279,64 @@ mod tests {
         assert!(out.rust_source.contains("(|| -> Result<(), i32> {"));
         assert!(out.rust_source.contains("return Result::Err(7);"));
         assert!(out.rust_source.contains("Result::Ok(())"));
+    }
+
+    #[test]
+    fn emits_async_fn_await_and_builtin_vs_tokio_main() {
+        use bag_bir::BirCallee;
+
+        let mut mb = ModuleBuilder::new("async_demo", FileId(0));
+
+        // pub async def helper(x: i32) -> i32 { return x; }
+        let mut h = mb.start_fn("helper", BirType::I32).set_pub(true).set_async(true);
+        let x = h.add_param("x", BirType::I32, BorrowMode::Owned);
+        h.stmt_return(Some(expr_copy(expr_local(x, BirType::I32))));
+        let helper_id = mb.push_fn(h.build());
+
+        // async def main() { let v = await helper(42); }
+        let mut m = mb.start_fn("main", BirType::Unit).set_async(true);
+        let v = m.add_local("v", BirType::I32, false);
+        let call = BirExpr::new(
+            BirExprKind::Call {
+                callee: BirCallee::Fn(helper_id, "helper".into()),
+                type_args: vec![],
+                args: vec![expr_i32(42)],
+            },
+            BirType::future(BirType::I32),
+            Span::dummy(),
+        );
+        m.stmt_let(v, expr_await(call, BirType::I32));
+        mb.push_fn(m.build());
+
+        let module = mb.build();
+
+        // 1. Default Builtin runtime
+        let mut diags = DiagnosticBag::new();
+        let builtin_cfg = CodegenConfig {
+            link_extern_bag_std: true,
+            async_runtime: AsyncRuntime::Builtin,
+            ..CodegenConfig::default()
+        };
+        let out_builtin = emit_rust(&module, &builtin_cfg, &mut diags);
+        assert!(!diags.has_errors());
+        assert!(out_builtin.rust_source.contains("pub async fn helper(x: i32) -> i32"));
+        assert!(out_builtin.rust_source.contains("(helper(42)).await"));
+        assert!(out_builtin.rust_source.contains("fn main() {"));
+        assert!(out_builtin
+            .rust_source
+            .contains("bag_std::async_rt::block_on(async move {"));
+        assert!(!out_builtin.rust_source.contains("#[tokio::main]"));
+
+        // 2. Tokio runtime
+        let tokio_cfg = CodegenConfig {
+            link_extern_bag_std: true,
+            async_runtime: AsyncRuntime::Tokio,
+            ..CodegenConfig::default()
+        };
+        let out_tokio = emit_rust(&module, &tokio_cfg, &mut diags);
+        assert!(!diags.has_errors());
+        assert!(out_tokio.rust_source.contains("#[tokio::main]"));
+        assert!(out_tokio.rust_source.contains("async fn main() {"));
+        assert!(!out_tokio.rust_source.contains("bag_std::async_rt::block_on"));
     }
 }

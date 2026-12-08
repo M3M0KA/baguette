@@ -947,6 +947,7 @@ fn rewrite_bir_type(ty: &mut BirType, idx: &ExternalBirIndex<'_>) {
         }
         BirType::Option(inner)
         | BirType::List(inner)
+        | BirType::Future(inner)
         | BirType::SmartPtr { inner, .. }
         | BirType::Ref { inner, .. } => rewrite_bir_type(inner, idx),
         BirType::Result { ok, err } => {
@@ -1120,6 +1121,7 @@ fn collect_defined_in_expr(expr: &BirExpr, out: &mut HashSet<LocalId>) {
         | BirExprKind::Ok(operand)
         | BirExprKind::Err(operand)
         | BirExprKind::TryPropagate(operand)
+        | BirExprKind::Await { inner: operand }
         | BirExprKind::Raise(operand)
         | BirExprKind::Move(operand)
         | BirExprKind::Copy(operand)
@@ -1454,6 +1456,7 @@ fn rewrite_bir_expr(
         | BirExprKind::Ok(operand)
         | BirExprKind::Err(operand)
         | BirExprKind::TryPropagate(operand)
+        | BirExprKind::Await { inner: operand }
         | BirExprKind::Raise(operand)
         | BirExprKind::Move(operand)
         | BirExprKind::Copy(operand)
@@ -2070,6 +2073,7 @@ fn adapt_expr_borrows(
         | BirExprKind::Ok(operand)
         | BirExprKind::Err(operand)
         | BirExprKind::TryPropagate(operand)
+        | BirExprKind::Await { inner: operand }
         | BirExprKind::Raise(operand)
         | BirExprKind::Move(operand)
         | BirExprKind::Copy(operand)

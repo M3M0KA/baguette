@@ -90,6 +90,7 @@ mod tests {
         let fn_item = arena.alloc_item(Item {
             kind: ItemKind::Fn(FnDecl {
                 vis: Visibility::Public,
+                is_async: false,
                 name: fn_name,
                 generics: vec![],
                 self_param: None,

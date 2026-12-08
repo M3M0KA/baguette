@@ -105,3 +105,46 @@ If a lane discovers a missing token, AST node, BIR variant, or diagnostic code:
   to `StdRoot`, `StdModule`, `StdItem`, `RustRoot`, `RustCrate`, `RustItem`, `LocalModule`, or `LocalItem`.
 - `bag-codegen-rust`: `CodegenConfig::link_extern_bag_std: bool` (links cached `libbag_std.rlib`
   when `true`; preserves `EMBEDDED_PRELUDE` fallback when `false`).
+
+---
+
+## v0.3.0 — Phase M7-0 Async/Await, Declarative Operator Overloading & Tokio Hook
+
+### `bag-diag` v0.3.0 (Additive)
+- `codes::E0308`: `await` used outside of an `async def` function.
+
+### `bag-token` v0.3.0 (Additive)
+- `TokenKind::KwAsync` (`"async"`) and `TokenKind::KwAwait` (`"await"`), registered in
+  `TokenKind::lookup_keyword`, `TokenKind::is_keyword`, `TokenKind::as_str`, and `bag-lexer`'s
+  zero-collision keyword hash table.
+
+### `bag-ast` v0.3.0 (Additive)
+- `FnDecl::is_async: bool` for `async def` functions and methods (both indent and `{}` brace styles).
+- `ExprKind::Await { expr: ExprId }` for prefix `await <expr>` expressions.
+
+### `bag-bir` v0.3.0 (Additive)
+- `BirFn::is_async: bool` and `FnBuilder::set_async(bool)`.
+- `BirType::Future(Box<BirType>)` and `BirType::future(output)`.
+- `BirExprKind::Await { inner: Box<BirExpr> }` and `builder::expr_await(inner, output_ty)`.
+- `BagiFn::is_async: bool` emitting `pub async def ...` in `.bagi` interfaces.
+
+### `bag-std-registry` v0.2.0 (Additive)
+- `StdOpKind::{Add, Sub, Mul, Div, Neg, Index}` and `StdOpSpec` (`op`, `rhs_ty`, `ret_ty`,
+  `rust_fn`, `lhs_mode`, `rhs_mode`, `reverse`) for zero-collision declarative operator overloading
+  (forward `Self op rhs`, reverse `rhs op Self`, unary `-Self`, and `Self[idx]`).
+- `StdTypeSpec::ops: Vec<StdOpSpec>` and `StdTypeSpec::future_output: Option<BirType>` (enabling
+  `await` on custom stdlib futures such as `Task[T]` / `JoinHandle[T]`).
+- `StdRegistry` lookup helpers `find_binary_op`, `find_unary_op`, `find_index_op`,
+  `find_op_by_rust_path`, and `canonical_op_rust_path`.
+- Pre-split isolated M7 domain modules (`async_rt.rs`, `ndarray.rs`, `dataframe.rs`, `parallel.rs`)
+  in both `bag-std-registry` and `runtime/bag-std`.
+
+### Cross-Lane M7 Handoff Contracts
+- `bag-types`: `FnSig::is_async: bool`; calling an `async def` returns `Future[T]` (or
+  `Future[Result[T, E]]`); `await` unwraps `Future[U]` / `future_output` and auto-propagates
+  `raises E` (`auto_try_exprs`) or reports `E0304`/`E0308`/`E0300`.
+- `bag-codegen-rust`: `AsyncRuntime::{Builtin, Tokio}` in `CodegenConfig` (default `Builtin`);
+  `async def main()` lowers to `bag_std::async_rt::block_on(async move { ... })` under `Builtin`
+  and `#[tokio::main] async fn main()` under `Tokio`.
+- `bag-driver`: `[async] runtime = "builtin" | "tokio"` in `bag.toml`, routing `Tokio` builds
+  through `cargo_bridge` with automatic `tokio = { version = "1", features = ["full"] }` injection.

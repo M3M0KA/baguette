@@ -1,0 +1,8 @@
+//! error: E0308
+
+async def compute() -> int:
+    return 42
+
+def main():
+    x = await compute()
+    print(x)

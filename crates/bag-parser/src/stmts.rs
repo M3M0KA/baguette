@@ -66,6 +66,7 @@ impl Parser<'_, '_, '_> {
             TokenKind::KwSpawn => self.parse_spawn_stmt(),
             TokenKind::KwUnsafe => self.parse_unsafe_stmt(),
             TokenKind::KwPub
+            | TokenKind::KwAsync
             | TokenKind::KwDef
             | TokenKind::KwStruct
             | TokenKind::KwEnum

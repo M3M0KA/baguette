@@ -68,6 +68,7 @@ const TYPE_BUILTINS: &[&str] = &[
     "Fn",
     "FnMut",
     "FnOnce",
+    "Future",
 ];
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -1446,7 +1447,7 @@ impl<'a> Resolver<'a> {
                 self.resolve_block(block);
                 self.loop_depth = saved_loop;
             }
-            ExprKind::TryPropagate(inner) => {
+            ExprKind::TryPropagate(inner) | ExprKind::Await { expr: inner } => {
                 self.resolve_expr(*inner);
             }
             ExprKind::Cast { expr, ty } => {

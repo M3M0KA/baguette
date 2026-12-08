@@ -566,6 +566,7 @@ fn rewrite_expr_for_box_fields(
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => rewrite_expr_for_box_fields(e, sfields, efields),
         BirExprKind::Binary { lhs, rhs, .. }
         | BirExprKind::Index {
@@ -913,6 +914,7 @@ fn populate_expr_spawn_captures(expr: &mut BirExpr, declared: &HashSet<LocalId>)
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => populate_expr_spawn_captures(e, declared),
         BirExprKind::Binary { lhs, rhs, .. }
         | BirExprKind::Index {
@@ -1123,6 +1125,7 @@ fn collect_expr_outer_locals(
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => collect_expr_outer_locals(e, outer, out),
         BirExprKind::Binary { lhs, rhs, .. }
         | BirExprKind::Index {
@@ -1518,6 +1521,7 @@ fn scan_expr_spawn_stats(
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => {
             scan_expr_spawn_stats(
                 e,
@@ -2289,6 +2293,7 @@ fn scan_expr_single_thread(
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => {
             let child_consuming = matches!(
                 expr.kind,
@@ -2296,6 +2301,7 @@ fn scan_expr_single_thread(
                     | BirExprKind::Some(_)
                     | BirExprKind::Ok(_)
                     | BirExprKind::Err(_)
+                    | BirExprKind::Await { .. }
                     | BirExprKind::WrapPtr { .. }
             );
             scan_expr_single_thread(e, child_consuming, module, stats);
@@ -2811,6 +2817,7 @@ fn rewrite_expr_for_wrapped_locals(
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => {
             rewrite_expr_for_wrapped_locals(
                 e,
@@ -3112,6 +3119,7 @@ fn rewrite_expr_for_rc_fields(
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => rewrite_expr_for_rc_fields(e, slots),
         BirExprKind::Binary { lhs, rhs, .. }
         | BirExprKind::Index {

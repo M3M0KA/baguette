@@ -6,12 +6,16 @@
 //! Also exposes [`EMBEDDED_PRELUDE`] so standalone `rustc` invocations can compile generated
 //! `.rs` files directly without needing a Cargo manifest.
 
+pub mod async_rt;
 pub mod collections;
 pub mod data;
+pub mod dataframe;
 pub mod errors;
 pub mod http;
 pub mod json_traits;
+pub mod ndarray;
 pub mod os_fs;
+pub mod parallel;
 pub mod sync_net;
 pub mod text_util;
 
@@ -265,6 +269,25 @@ pub mod prelude {
 
         pub const PI: f64 = std::f64::consts::PI;
         pub const E: f64 = std::f64::consts::E;
+    }
+
+    pub mod async_rt {
+        struct __BagThreadWaker(std::thread::Thread);
+        impl std::task::Wake for __BagThreadWaker {
+            fn wake(self: std::sync::Arc<Self>) { self.0.unpark(); }
+            fn wake_by_ref(self: &std::sync::Arc<Self>) { self.0.unpark(); }
+        }
+        pub fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+            let waker = std::task::Waker::from(std::sync::Arc::new(__BagThreadWaker(std::thread::current())));
+            let mut cx = std::task::Context::from_waker(&waker);
+            let mut fut = std::pin::pin!(fut);
+            loop {
+                match fut.as_mut().poll(&mut cx) {
+                    std::task::Poll::Ready(val) => return val,
+                    std::task::Poll::Pending => std::thread::park(),
+                }
+            }
+        }
     }
 }
 
@@ -541,6 +564,25 @@ mod __bag_rt {
 
         pub const PI: f64 = std::f64::consts::PI;
         pub const E: f64 = std::f64::consts::E;
+    }
+
+    pub mod async_rt {
+        struct __BagThreadWaker(std::thread::Thread);
+        impl std::task::Wake for __BagThreadWaker {
+            fn wake(self: std::sync::Arc<Self>) { self.0.unpark(); }
+            fn wake_by_ref(self: &std::sync::Arc<Self>) { self.0.unpark(); }
+        }
+        pub fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+            let waker = std::task::Waker::from(std::sync::Arc::new(__BagThreadWaker(std::thread::current())));
+            let mut cx = std::task::Context::from_waker(&waker);
+            let mut fut = std::pin::pin!(fut);
+            loop {
+                match fut.as_mut().poll(&mut cx) {
+                    std::task::Poll::Ready(val) => return val,
+                    std::task::Poll::Pending => std::thread::park(),
+                }
+            }
+        }
     }
 }
 #[allow(unused_imports)]

@@ -190,6 +190,7 @@ impl TypeContext {
                 self.record_type_uses(value);
             }
             BirType::Option(inner)
+            | BirType::Future(inner)
             | BirType::SmartPtr { inner, .. }
             | BirType::Ref { inner, .. } => {
                 self.record_type_uses(inner);
@@ -258,6 +259,7 @@ impl TypeContext {
             BirType::Enum { name, .. } => enum_llvm_name(name),
             BirType::TypeParam { .. } => "i64".to_owned(),
             BirType::FnPtr { .. }
+            | BirType::Future(_)
             | BirType::SmartPtr { .. }
             | BirType::Ref { .. }
             | BirType::Named { .. }
@@ -339,6 +341,7 @@ impl TypeContext {
             | BirType::Str
             | BirType::TypeParam { .. }
             | BirType::FnPtr { .. }
+            | BirType::Future(_)
             | BirType::SmartPtr { .. }
             | BirType::Ref { .. }
             | BirType::Named { .. }
@@ -393,6 +396,7 @@ impl TypeContext {
             | BirType::Dict { .. }
             | BirType::TypeParam { .. }
             | BirType::FnPtr { .. }
+            | BirType::Future(_)
             | BirType::SmartPtr { .. }
             | BirType::Ref { .. }
             | BirType::Named { .. }

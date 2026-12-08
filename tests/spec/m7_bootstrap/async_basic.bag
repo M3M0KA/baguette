@@ -1,0 +1,41 @@
+//! stdout: 42
+//! stdout: 22
+//! stdout: hello, baguette
+//! stdout: 100
+//! stdout: caught: simulated io error
+//! bagi-contains: pub async def add_async
+
+pub async def add_async(a: int, b: int) -> int:
+    return a + b
+
+async def greet_async(name: str) -> str:
+    return f"hello, {name}"
+
+async def fallible_fetch(ok: bool) -> int raises IoError:
+    if ok:
+        base = await add_async(40, 60)
+        return base
+    raise IoError.new("simulated io error")
+
+async def main():
+    x = await add_async(19, 23)
+    print(x)
+
+    y = 10 + await add_async(5, 7)
+    print(y)
+
+    fut = greet_async("baguette")
+    msg = await fut
+    print(msg)
+
+    try:
+        v = await fallible_fetch(true)
+        print(v)
+    except IoError as e:
+        print(f"unexpected: {e.message}")
+
+    try:
+        _ = await fallible_fetch(false)
+        print("unreachable")
+    except IoError as e:
+        print(f"caught: {e.message}")

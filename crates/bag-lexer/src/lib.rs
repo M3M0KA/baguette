@@ -1253,7 +1253,7 @@ impl<'a, 'd> Lexer<'a, 'd> {
 
         if (*flags & FLAG_AT_STMT_START) != 0 {
             match kind {
-                TokenKind::KwPub => {
+                TokenKind::KwPub | TokenKind::KwAsync => {
                     *flags &= !FLAG_CAN_END_EXPR;
                     return;
                 }
@@ -1355,6 +1355,7 @@ impl<'a, 'd> Lexer<'a, 'd> {
                 TokenKind::KwAnd
                 | TokenKind::KwOr
                 | TokenKind::KwNot
+                | TokenKind::KwAwait
                 | TokenKind::KwIs
                 | TokenKind::KwIn
                 | TokenKind::KwIf

@@ -1,0 +1,8 @@
+//! error: E0304
+
+async def risky() -> int raises IoError:
+    raise IoError.new("boom")
+
+async def main():
+    x = await risky()
+    print(x)

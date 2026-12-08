@@ -240,6 +240,8 @@ pub enum BirType {
         name: String,
         type_args: Vec<BirType>,
     },
+    /// Asynchronous computation yielding `Output` (`Future<T>`).
+    Future(Box<BirType>),
     /// Opaque external Rust or `bag-std` type name.
     Opaque(String),
 }
@@ -314,6 +316,10 @@ impl BirType {
             params,
             ret: Box::new(ret),
         }
+    }
+
+    pub fn future(output: BirType) -> Self {
+        BirType::Future(Box::new(output))
     }
 
     /// Returns `true` for trivially copyable primitive scalar types.

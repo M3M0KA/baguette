@@ -2212,6 +2212,15 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
             BirExprKind::Ok(inner) => self.lower_result_ctor(true, inner, &expr.ty),
             BirExprKind::Err(inner) => self.lower_result_ctor(false, inner, &expr.ty),
             BirExprKind::TryPropagate(inner) => self.lower_try_propagate(inner, &expr.ty),
+            BirExprKind::Await { inner } => {
+                let _ = self.lower_expr(inner);
+                let llvm_ty = self.m.types.llvm_value_type(&expr.ty);
+                LoweredVal {
+                    llvm_ty,
+                    operand: "zeroinitializer".to_owned(),
+                    bir_ty: expr.ty.clone(),
+                }
+            }
             BirExprKind::Raise(inner) => {
                 self.lower_raise(inner);
                 let llvm_ty = self.m.types.llvm_value_type(&expr.ty);
@@ -4463,6 +4472,7 @@ fn scan_expr_types(expr: &BirExpr, types: &mut TypeContext) {
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => scan_expr_types(e, types),
         BirExprKind::Binary { lhs, rhs, .. } | BirExprKind::Index { base: lhs, index: rhs } => {
             scan_expr_types(lhs, types);

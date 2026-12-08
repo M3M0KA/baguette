@@ -211,6 +211,7 @@ impl AstBuilder {
         self.arena.alloc_item(Item {
             kind: ItemKind::Fn(FnDecl {
                 vis,
+                is_async: false,
                 name: n,
                 generics: vec![],
                 self_param: None,
@@ -759,6 +760,7 @@ fn structs_inferred_fields_methods_enums_and_match() {
             ],
             methods: vec![FnDecl {
                 vis: Visibility::Public,
+                is_async: false,
                 name: m_sym,
                 generics: vec![],
                 self_param: Some(SelfParam { span: self_sp }),

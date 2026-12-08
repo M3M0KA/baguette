@@ -1,0 +1,5 @@
+//! error: E0300
+
+async def main():
+    x = await 42
+    print(x)

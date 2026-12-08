@@ -190,6 +190,7 @@ fn fn_sig_to_bagi_fn(sig: &FnSig) -> BagiFn {
     }
     BagiFn {
         name: sig.name.clone(),
+        is_async: sig.is_async,
         generics: sig.generics.clone(),
         params,
         ret_ty: sig.ret_ty.clone(),
@@ -359,6 +360,7 @@ fn tag_external_bir_type(ty: &mut BirType) {
         }
         BirType::Option(inner)
         | BirType::List(inner)
+        | BirType::Future(inner)
         | BirType::SmartPtr { inner, .. }
         | BirType::Ref { inner, .. } => tag_external_bir_type(inner),
         BirType::Result { ok, err } => {
@@ -500,7 +502,7 @@ fn bir_type_satisfies_trait(ty: &BirType, trait_name: &str) -> bool {
         BirType::SmartPtr { inner, .. } | BirType::Ref { inner, .. } => {
             bir_type_satisfies_trait(inner, trait_name)
         }
-        BirType::FnPtr { .. } => false,
+        BirType::FnPtr { .. } | BirType::Future(_) => false,
     }
 }
 
@@ -968,6 +970,7 @@ impl<'a> PhantomSynth<'a> {
                 let item_id = self.arena.alloc_item(Item {
                     kind: ItemKind::Fn(FnDecl {
                         vis: Visibility::Private,
+                        is_async: f.is_async,
                         name: fsym,
                         generics: ast_generics,
                         self_param: None,
@@ -1056,6 +1059,7 @@ impl<'a> PhantomSynth<'a> {
         (
             FnDecl {
                 vis: Visibility::Private,
+                is_async: m.is_async,
                 name: msym,
                 generics: ast_generics,
                 self_param,
@@ -1270,6 +1274,17 @@ impl<'a> PhantomSynth<'a> {
                         })
                     }
                 }
+            }
+            BirType::Future(inner) => {
+                let i = self.bir_to_ast_type(inner, cur_mod_path, tp_map);
+                let sym = self.arena.intern("Future");
+                self.arena.alloc_type(TypeExpr {
+                    kind: TypeKind::Named {
+                        path: vec![sym],
+                        args: vec![i],
+                    },
+                    span,
+                })
             }
             BirType::Ref { inner, .. } => self.bir_to_ast_type(inner, cur_mod_path, tp_map),
             BirType::Named { name, type_args } => {
@@ -1607,7 +1622,9 @@ impl ShadowRebinder<'_> {
                     self.rebind_expr(a.value);
                 }
             }
-            ExprKind::Unary { operand, .. } | ExprKind::TryPropagate(operand) => {
+            ExprKind::Unary { operand, .. }
+            | ExprKind::TryPropagate(operand)
+            | ExprKind::Await { expr: operand } => {
                 self.rebind_expr(*operand);
             }
             ExprKind::Binary { lhs, rhs, .. } => {
@@ -1913,6 +1930,7 @@ mod tests {
         let main_fn = arena.alloc_item(Item {
             kind: ItemKind::Fn(FnDecl {
                 vis: Visibility::Private,
+                is_async: false,
                 name: main_sym,
                 generics: vec![],
                 self_param: None,
@@ -1983,6 +2001,7 @@ mod tests {
             functions: vec![
                 BagiFn {
                     name: "add".to_owned(),
+                    is_async: false,
                     generics: vec![GenericParam {
                         id: TypeParamId(0),
                         name: "T".to_owned(),
@@ -1997,6 +2016,7 @@ mod tests {
                 },
                 BagiFn {
                     name: "double".to_owned(),
+                    is_async: false,
                     generics: vec![],
                     params: vec![("x".to_owned(), BorrowMode::Owned, BirType::I32, false)],
                     ret_ty: BirType::I32,
@@ -2073,6 +2093,7 @@ mod tests {
             let mfn = arena.alloc_item(Item {
                 kind: ItemKind::Fn(FnDecl {
                     vis: Visibility::Private,
+                    is_async: false,
                     name: main_sym,
                     generics: vec![],
                     self_param: None,

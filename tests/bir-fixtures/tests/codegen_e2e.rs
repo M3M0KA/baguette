@@ -93,6 +93,7 @@ fn e2e_struct_methods_and_deduplication() {
         emit_line_directives: true,
         pretty: false,
         link_extern_bag_std: false,
+        ..CodegenConfig::default()
     };
     let (out, stdout) = compile_and_run("struct_methods", &module, &cfg);
     assert_eq!(stdout.trim_end(), "42");

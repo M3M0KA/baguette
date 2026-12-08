@@ -135,6 +135,7 @@ pub(crate) enum Ty {
         kind: SmartPtrKind,
         inner: Box<Ty>,
     },
+    Future(Box<Ty>),
     Named {
         name: String,
         args: Vec<Ty>,
@@ -205,6 +206,10 @@ impl Ty {
         }
     }
 
+    pub(crate) fn future(output: Ty) -> Self {
+        Ty::Future(Box::new(output))
+    }
+
     /// Human-readable display name for diagnostics.
     pub(crate) fn display_name(&self) -> String {
         match self {
@@ -261,6 +266,7 @@ impl Ty {
                 }
             }
             Ty::SmartPtr { kind, inner } => format!("{}<{}>", kind.as_str(), inner.display_name()),
+            Ty::Future(inner) => format!("Future[{}]", inner.display_name()),
             Ty::Named { name, args } => {
                 if args.is_empty() {
                     name.clone()
@@ -396,6 +402,7 @@ impl Unifier {
                 err: err.map(|e| Box::new(self.resolve_deep(&e))),
             },
             Ty::SmartPtr { kind, inner } => Ty::smart_ptr(kind, self.resolve_deep(&inner)),
+            Ty::Future(inner) => Ty::future(self.resolve_deep(&inner)),
             Ty::Named { name, args } => Ty::Named {
                 name,
                 args: args.iter().map(|a| self.resolve_deep(a)).collect(),
@@ -416,6 +423,7 @@ impl Unifier {
             Ty::Option(inner)
             | Ty::List(inner)
             | Ty::Range(inner)
+            | Ty::Future(inner)
             | Ty::SmartPtr { inner, .. } => self.collect_free_vars(&inner, out),
             Ty::Result { ok, err } => {
                 self.collect_free_vars(&ok, out);
@@ -509,6 +517,7 @@ impl Unifier {
             Ty::SmartPtr { kind, inner } => {
                 Ty::smart_ptr(kind, self.substitute_vars(&inner, subst))
             }
+            Ty::Future(inner) => Ty::future(self.substitute_vars(&inner, subst)),
             Ty::Named { name, args } => Ty::Named {
                 name,
                 args: args
@@ -582,6 +591,7 @@ impl Unifier {
             Ty::SmartPtr { kind, inner } => {
                 Ty::smart_ptr(kind, self.substitute_type_params(&inner, subst))
             }
+            Ty::Future(inner) => Ty::future(self.substitute_type_params(&inner, subst)),
             Ty::Named { name, args } => Ty::Named {
                 name,
                 args: args
@@ -599,6 +609,7 @@ impl Unifier {
             Ty::Option(inner)
             | Ty::List(inner)
             | Ty::Range(inner)
+            | Ty::Future(inner)
             | Ty::SmartPtr { inner, .. } => self.occurs_in(needle, &inner),
             Ty::Result { ok, err } => self.occurs_in(needle, &ok) || self.occurs_in(needle, &err),
             Ty::Dict { key, value } => {
@@ -635,6 +646,7 @@ impl Unifier {
             (Ty::Var(va), Ty::Var(vb)) => self.unify_vars(va, vb),
             (Ty::Var(v), other) | (other, Ty::Var(v)) => self.bind_var(v, other),
             (Ty::Option(a), Ty::Option(b)) => self.unify(&a, &b),
+            (Ty::Future(a), Ty::Future(b)) => self.unify(&a, &b),
             (Ty::List(a), Ty::List(b)) => self.unify(&a, &b),
             (Ty::Range(a), Ty::Range(b)) => self.unify(&a, &b),
             (Ty::Dict { key: k1, value: v1 }, Ty::Dict { key: k2, value: v2 }) => {
@@ -874,6 +886,7 @@ impl Unifier {
                 }
             }
             Ty::SmartPtr { kind, inner } => BirType::smart_ptr(kind, self.lower_to_bir(&inner)),
+            Ty::Future(inner) => BirType::future(self.lower_to_bir(&inner)),
             Ty::Named { name, args } => BirType::Named {
                 name,
                 type_args: args.iter().map(|a| self.lower_to_bir(a)).collect(),

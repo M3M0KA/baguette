@@ -17,7 +17,7 @@ use bag_bir::{
 use bag_diag::{codes, Diagnostic, DiagnosticBag, LintKind};
 use bag_resolve::{DefId, DefKind, ImportTarget, ResolvedModule};
 use bag_span::Span;
-use bag_std_registry::{StdFnSpec, StdMethodSpec, StdRegistry};
+use bag_std_registry::{StdFnSpec, StdMethodSpec, StdOpKind, StdOpSpec, StdRegistry};
 
 use crate::infer::{
     concrete_satisfies_trait, int_fits_type, parse_float_suffix, parse_int_literal, Constraint,
@@ -125,6 +125,7 @@ struct CallInstantiation {
 struct FnMeta {
     name: String,
     is_pub: bool,
+    is_async: bool,
     span: Span,
     source: FnSource,
     /// Generic params inherited from an enclosing `struct`/`enum`/`impl`.
@@ -194,6 +195,7 @@ pub(crate) struct TypeChecker<'a> {
     /// Active context while checking a function body.
     current_scc: HashSet<DefId>,
     current_fn: Option<DefId>,
+    current_is_async: bool,
     current_ret_ty: Option<Ty>,
     current_err_ty: Option<Ty>,
     current_self_ty: Option<Ty>,
@@ -241,6 +243,7 @@ impl<'a> TypeChecker<'a> {
             auto_try_exprs: HashSet::new(),
             current_scc: HashSet::new(),
             current_fn: None,
+            current_is_async: false,
             current_ret_ty: None,
             current_err_ty: None,
             current_self_ty: None,
@@ -844,6 +847,7 @@ impl<'a> TypeChecker<'a> {
             FnMeta {
                 name: self.arena.resolve(decl.name).to_owned(),
                 is_pub: decl.vis.is_pub(),
+                is_async: decl.is_async,
                 span: decl.span,
                 source,
                 owner_generics,
@@ -1107,6 +1111,14 @@ impl<'a> TypeChecker<'a> {
                 };
                 Ty::smart_ptr(SmartPtrKind::Arc, inner)
             }
+            "Future" => {
+                let inner = if !args.is_empty() {
+                    args.remove(0)
+                } else {
+                    self.unifier.fresh()
+                };
+                Ty::future(inner)
+            }
             other => {
                 if let Some(spec) = StdRegistry::global().find_type(other) {
                     let expected = spec.type_params.len();
@@ -1255,6 +1267,7 @@ impl<'a> TypeChecker<'a> {
             let self_ty = self.fns[&fn_id].self_param.as_ref().map(|(_, t)| t.clone());
 
             self.current_fn = Some(fn_id);
+            self.current_is_async = self.fns[&fn_id].is_async;
             self.current_ret_ty = Some(ret_ty.clone());
             self.current_err_ty = err_ty;
             self.current_self_ty = self_ty;
@@ -1323,6 +1336,7 @@ impl<'a> TypeChecker<'a> {
 
         self.current_scc.clear();
         self.current_fn = None;
+        self.current_is_async = false;
         self.current_ret_ty = None;
         self.current_err_ty = None;
         self.current_self_ty = None;
@@ -1726,6 +1740,14 @@ impl<'a> TypeChecker<'a> {
             Ty::SmartPtr { kind, inner } => {
                 Ty::smart_ptr(kind, self.resolve_for_caller_comparison(&inner))
             }
+            Ty::Future(inner) => Ty::future(self.resolve_for_caller_comparison(&inner)),
+            Ty::Named { name, args } => Ty::Named {
+                name,
+                args: args
+                    .iter()
+                    .map(|a| self.resolve_for_caller_comparison(a))
+                    .collect(),
+            },
             other => other,
         }
     }
@@ -1842,6 +1864,7 @@ impl<'a> TypeChecker<'a> {
             }
             ExprKind::Unary { operand, .. }
             | ExprKind::TryPropagate(operand)
+            | ExprKind::Await { expr: operand }
             | ExprKind::Cast { expr: operand, .. } => self.default_expr_literals(*operand),
             ExprKind::Field { object, .. } => self.default_expr_literals(*object),
             ExprKind::Index { object, index } => {
@@ -2124,9 +2147,14 @@ impl<'a> TypeChecker<'a> {
                 }
                 self.check_block(body, None).1
             }
-            StmtKind::Spawn { body } | StmtKind::Unsafe { body } => {
-                self.check_block(body, None).1
+            StmtKind::Spawn { body } => {
+                let saved_async = self.current_is_async;
+                self.current_is_async = false;
+                let r = self.check_block(body, None).1;
+                self.current_is_async = saved_async;
+                r
             }
+            StmtKind::Unsafe { body } => self.check_block(body, None).1,
             StmtKind::Item(item_id) => {
                 if let ItemKind::Fn(nested_decl) = &self.arena.item(*item_id).kind {
                     if let Some(&nested_def) = self.resolved.item_defs.get(item_id) {
@@ -2142,6 +2170,7 @@ impl<'a> TypeChecker<'a> {
                         }
                         // Typecheck nested function immediately.
                         let saved_fn = self.current_fn;
+                        let saved_async = self.current_is_async;
                         let saved_ret = self.current_ret_ty.clone();
                         let saved_err = self.current_err_ty.clone();
                         let saved_self = self.current_self_ty.clone();
@@ -2149,6 +2178,7 @@ impl<'a> TypeChecker<'a> {
                         let saved_def = std::mem::take(&mut self.current_deferred);
                         self.infer_scc(&[nested_def]);
                         self.current_fn = saved_fn;
+                        self.current_is_async = saved_async;
                         self.current_ret_ty = saved_ret;
                         self.current_err_ty = saved_err;
                         self.current_self_ty = saved_self;
@@ -2333,10 +2363,14 @@ impl<'a> TypeChecker<'a> {
             }
             ExprKind::Block(b) | ExprKind::Unsafe(b) => self.check_block(b, expected).0,
             ExprKind::Spawn(b) => {
+                let saved_async = self.current_is_async;
+                self.current_is_async = false;
                 self.check_block(b, None);
+                self.current_is_async = saved_async;
                 Ty::Opaque("JoinHandle".to_owned())
             }
             ExprKind::TryPropagate(inner) => self.check_try_propagate(*inner, span),
+            ExprKind::Await { expr: inner } => self.check_await(expr_id, *inner, span),
             ExprKind::Cast { expr: inner, ty } => {
                 let _from = self.check_expr(*inner, None);
                 self.resolve_current_ast_type(*ty)
@@ -2505,7 +2539,7 @@ impl<'a> TypeChecker<'a> {
                 if let Some(&idx) = self.int_lit_expr_index.get(&operand) {
                     self.unifier.pending_int_lits[idx].negated = true;
                 }
-                let resolved = self.unifier.resolve_shallow(&op_ty);
+                let resolved = self.auto_deref(&op_ty);
                 match resolved {
                     Ty::Var(_) | Ty::Error | Ty::Never => {
                         self.unifier
@@ -2514,6 +2548,29 @@ impl<'a> TypeChecker<'a> {
                     }
                     Ty::TypeParam { .. } => op_ty,
                     ref t if t.is_signed_int() || t.is_float() => op_ty,
+                    Ty::Named { name, args } => {
+                        if let Some(tspec) = StdRegistry::global().find_type(&name) {
+                            if let Some(spec) = tspec
+                                .ops
+                                .iter()
+                                .find(|s| s.op == StdOpKind::Neg && !s.reverse)
+                            {
+                                let mut tp_map = HashMap::new();
+                                for (tp, arg) in tspec.type_params.iter().zip(args.iter()) {
+                                    tp_map.insert(tp.clone(), arg.clone());
+                                }
+                                return self.bir_type_to_ty(&spec.ret_ty, &tp_map);
+                            }
+                        }
+                        self.diags.emit(
+                            Diagnostic::error(
+                                codes::E0300,
+                                format!("cannot apply unary `-` to type `{name}`"),
+                            )
+                            .with_primary_label(span, "expected signed integer or float"),
+                        );
+                        Ty::Error
+                    }
                     other => {
                         self.diags.emit(
                             Diagnostic::error(
@@ -2577,13 +2634,117 @@ impl<'a> TypeChecker<'a> {
 
     fn check_binary(&mut self, op: BinaryOp, lhs: ExprId, rhs: ExprId, span: Span) -> Ty {
         let lhs_ty = self.check_expr(lhs, None);
+        let lhs_resolved = self.auto_deref(&lhs_ty);
         let rhs_hint = match op {
             BinaryOp::And | BinaryOp::Or => Some(Ty::Bool),
             BinaryOp::In | BinaryOp::NotIn => None,
+            _ if matches!(lhs_resolved, Ty::Named { .. }) => None,
             _ => Some(lhs_ty.clone()),
         };
         let rhs_ty = self.check_expr(rhs, rhs_hint.as_ref());
         self.check_binary_op(op, &lhs_ty, &rhs_ty, span)
+    }
+
+    fn ty_matches_concrete_bir(&self, ty: &Ty, expected: &Ty) -> bool {
+        match (
+            self.unifier.resolve_shallow(ty),
+            self.unifier.resolve_shallow(expected),
+        ) {
+            (Ty::Named { name: n1, args: a1 }, Ty::Named { name: n2, args: a2 }) => {
+                n1 == n2 && a1.len() == a2.len()
+            }
+            (Ty::List(e1), Ty::List(e2)) => self.ty_matches_concrete_bir(&e1, &e2),
+            (Ty::Option(e1), Ty::Option(e2)) => self.ty_matches_concrete_bir(&e1, &e2),
+            (Ty::Tuple(es1), Ty::Tuple(es2)) => {
+                es1.len() == es2.len()
+                    && es1
+                        .iter()
+                        .zip(es2.iter())
+                        .all(|(x, y)| self.ty_matches_concrete_bir(x, y))
+            }
+            (a, b) if !matches!(a, Ty::Var(_)) && !matches!(b, Ty::Var(_)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// Tries to match a `StdOpSpec` on `self_name` for `(op, reverse)` against `other_ty`.
+    /// Returns `(had_candidates, Option<result_ty>)`.
+    fn try_match_std_op(
+        &mut self,
+        self_name: &str,
+        self_args: &[Ty],
+        op: StdOpKind,
+        reverse: bool,
+        other_ty: &Ty,
+        span: Span,
+    ) -> (bool, Option<Ty>) {
+        let Some(tspec) = StdRegistry::global().find_type(self_name) else {
+            return (false, None);
+        };
+        let candidates: Vec<&StdOpSpec> = tspec
+            .ops
+            .iter()
+            .filter(|s| s.op == op && s.reverse == reverse && s.rhs_ty.is_some())
+            .collect();
+        if candidates.is_empty() {
+            return (false, None);
+        }
+        let mut tp_map = HashMap::new();
+        for (tp, arg) in tspec.type_params.iter().zip(self_args.iter()) {
+            tp_map.insert(tp.clone(), arg.clone());
+        }
+
+        let other_resolved = self.auto_deref(other_ty);
+        let mut cand_tys: Vec<(&StdOpSpec, Ty)> = Vec::with_capacity(candidates.len());
+        for spec in &candidates {
+            if let Some(rhs_bir) = &spec.rhs_ty {
+                cand_tys.push((*spec, self.bir_type_to_ty(rhs_bir, &tp_map)));
+            }
+        }
+
+        // Pass 1: exact concrete match.
+        for &(spec, ref expected_other) in &cand_tys {
+            if self.ty_matches_concrete_bir(&other_resolved, expected_other) {
+                self.check_assignable(other_ty, expected_other, span);
+                return (true, Some(self.bir_type_to_ty(&spec.ret_ty, &tp_map)));
+            }
+        }
+
+        // Pass 2: integer/float literal variable match (prefer i32/f64 default if multiple).
+        if let Ty::Var(v) = other_resolved {
+            match self.unifier.var_kind(v) {
+                VarKind::IntLit => {
+                    let chosen = cand_tys
+                        .iter()
+                        .find(|(_, t)| matches!(t, Ty::I32))
+                        .or_else(|| cand_tys.iter().find(|(_, t)| t.is_integer()));
+                    if let Some((spec, expected_other)) = chosen {
+                        self.unify_or_error(other_ty, expected_other, span);
+                        return (true, Some(self.bir_type_to_ty(&spec.ret_ty, &tp_map)));
+                    }
+                }
+                VarKind::FloatLit => {
+                    let chosen = cand_tys
+                        .iter()
+                        .find(|(_, t)| matches!(t, Ty::F64))
+                        .or_else(|| cand_tys.iter().find(|(_, t)| t.is_float()));
+                    if let Some((spec, expected_other)) = chosen {
+                        self.unify_or_error(other_ty, expected_other, span);
+                        return (true, Some(self.bir_type_to_ty(&spec.ret_ty, &tp_map)));
+                    }
+                }
+                VarKind::General => {
+                    if let Some((spec, expected_other)) = cand_tys.first() {
+                        self.unify_or_error(other_ty, expected_other, span);
+                        return (true, Some(self.bir_type_to_ty(&spec.ret_ty, &tp_map)));
+                    }
+                }
+            }
+        } else if matches!(other_resolved, Ty::Error | Ty::Never) {
+            return (true, Some(Ty::Error));
+        }
+
+        (true, None)
     }
 
     fn check_binary_op(&mut self, op: BinaryOp, lhs: &Ty, rhs: &Ty, span: Span) -> Ty {
@@ -2678,6 +2839,50 @@ impl<'a> TypeChecker<'a> {
             | BinaryOp::BitXor
             | BinaryOp::Shl
             | BinaryOp::Shr => {
+                // Declarative `StdOpSpec` operator overloading on stdlib `Ty::Named` types
+                // (supports both forward `Self op rhs` and reverse `lhs op Self`).
+                let std_op = match op {
+                    BinaryOp::Add => Some(StdOpKind::Add),
+                    BinaryOp::Sub => Some(StdOpKind::Sub),
+                    BinaryOp::Mul => Some(StdOpKind::Mul),
+                    BinaryOp::Div => Some(StdOpKind::Div),
+                    _ => None,
+                };
+                if let Some(sop) = std_op {
+                    let rl = self.auto_deref(lhs);
+                    let rr = self.auto_deref(rhs);
+                    let mut had_std_candidates = false;
+                    if let Ty::Named { ref name, ref args } = rl {
+                        let (had, matched) =
+                            self.try_match_std_op(name, args, sop, false, rhs, span);
+                        if let Some(ret) = matched {
+                            return ret;
+                        }
+                        had_std_candidates |= had;
+                    }
+                    if let Ty::Named { ref name, ref args } = rr {
+                        let (had, matched) =
+                            self.try_match_std_op(name, args, sop, true, lhs, span);
+                        if let Some(ret) = matched {
+                            return ret;
+                        }
+                        had_std_candidates |= had;
+                    }
+                    if had_std_candidates {
+                        self.diags.emit(
+                            Diagnostic::error(
+                                codes::E0300,
+                                format!(
+                                    "cannot apply binary operator to `{}` and `{}`",
+                                    rl.display_name(),
+                                    rr.display_name()
+                                ),
+                            )
+                            .with_primary_label(span, "incompatible operand types"),
+                        );
+                        return Ty::Error;
+                    }
+                }
                 self.unify_or_error(lhs, rhs, span);
                 let trait_name = match op {
                     BinaryOp::Add => "Add",
@@ -3046,6 +3251,16 @@ impl<'a> TypeChecker<'a> {
             }
         }
 
+        // Calling an `async def` yields `Future[T]` (or `Future[Result[T, E]]` if fallible);
+        // fallible propagation is checked at the `await` point rather than the call itself.
+        if meta.is_async {
+            let out = match inst_err {
+                Some(err_ty) => Ty::result(inst_ret, err_ty),
+                None => inst_ret,
+            };
+            return Ty::future(out);
+        }
+
         // Handle fallible `raises E` propagation or error.
         if let Some(err_ty) = inst_err {
             self.handle_fallible_call(call_expr, &meta.name, &err_ty, span);
@@ -3180,6 +3395,95 @@ impl<'a> TypeChecker<'a> {
             }
         }
         false
+    }
+
+    fn check_await(&mut self, expr_id: ExprId, inner: ExprId, span: Span) -> Ty {
+        if !self.current_is_async {
+            self.diags.emit(
+                Diagnostic::error(
+                    codes::E0308,
+                    "`await` is only allowed inside an `async def` function",
+                )
+                .with_primary_label(span, "`await` used outside `async def`"),
+            );
+        }
+        let inner_ty = self.check_expr(inner, None);
+        let resolved = self.auto_deref(&inner_ty);
+        let output_ty = match resolved {
+            Ty::Future(out) => *out,
+            Ty::Named { name, args } => {
+                if let Some(tspec) = StdRegistry::global().find_type(&name) {
+                    if let Some(out_bir) = &tspec.future_output {
+                        let mut tp_map = HashMap::new();
+                        for (tp, arg) in tspec.type_params.iter().zip(args.iter()) {
+                            tp_map.insert(tp.clone(), arg.clone());
+                        }
+                        self.bir_type_to_ty(out_bir, &tp_map)
+                    } else {
+                        self.diags.emit(
+                            Diagnostic::error(
+                                codes::E0300,
+                                format!("cannot `await` non-future type `{name}`"),
+                            )
+                            .with_primary_label(span, "expected a `Future` or awaitable type"),
+                        );
+                        return Ty::Error;
+                    }
+                } else {
+                    self.diags.emit(
+                        Diagnostic::error(
+                            codes::E0300,
+                            format!("cannot `await` non-future type `{name}`"),
+                        )
+                        .with_primary_label(span, "expected a `Future` or awaitable type"),
+                    );
+                    return Ty::Error;
+                }
+            }
+            Ty::Var(v) => match self.unifier.var_kind(v) {
+                VarKind::IntLit | VarKind::FloatLit => {
+                    let ty_name = if self.unifier.var_kind(v) == VarKind::IntLit {
+                        "i32"
+                    } else {
+                        "f64"
+                    };
+                    self.diags.emit(
+                        Diagnostic::error(
+                            codes::E0300,
+                            format!("cannot `await` non-future type `{ty_name}`"),
+                        )
+                        .with_primary_label(span, "expected a `Future` or awaitable type"),
+                    );
+                    return Ty::Error;
+                }
+                VarKind::General => {
+                    let out = self.unifier.fresh();
+                    self.unify_or_error(&inner_ty, &Ty::future(out.clone()), span);
+                    out
+                }
+            },
+            Ty::Error => return Ty::Error,
+            other => {
+                self.diags.emit(
+                    Diagnostic::error(
+                        codes::E0300,
+                        format!("cannot `await` non-future type `{}`", other.display_name()),
+                    )
+                    .with_primary_label(span, "expected a `Future` or awaitable type"),
+                );
+                return Ty::Error;
+            }
+        };
+
+        // If awaiting a fallible future (`Future[Result[T, E]]`), unwrap `Result` and enforce
+        // `raises E` / `try` handling at the `await` point.
+        match self.unifier.resolve_shallow(&output_ty) {
+            Ty::Result { ok, err } => {
+                self.handle_fallible_call(expr_id, "await", &err, span);
+                *ok
+            }
+            _ => output_ty,
+        }
     }
 
     fn check_try_propagate(&mut self, inner: ExprId, span: Span) -> Ty {
@@ -4029,6 +4333,15 @@ impl<'a> TypeChecker<'a> {
             }
         }
 
+        if meta.is_async {
+            let out = match inst_err {
+                Some(err_ty) => Ty::result(inst_ret, err_ty),
+                None => inst_ret,
+            };
+            self.unify_or_error(result, &Ty::future(out), span);
+            return;
+        }
+
         if let Some(err_ty) = inst_err {
             self.handle_fallible_call(call_expr, &meta.name, &err_ty, span);
         }
@@ -4225,6 +4538,32 @@ impl<'a> TypeChecker<'a> {
                 self.unify_or_error(&idx_ty, &iv, self.arena.expr(index).span);
                 Ty::Char
             }
+            Ty::Named { name, args } => {
+                let (had, matched) = self.try_match_std_op(
+                    &name,
+                    &args,
+                    StdOpKind::Index,
+                    false,
+                    &idx_ty,
+                    span,
+                );
+                if let Some(ret) = matched {
+                    return ret;
+                }
+                let msg = if had {
+                    format!(
+                        "invalid index type `{}` for `{name}`",
+                        self.unifier.resolve_deep(&idx_ty).display_name()
+                    )
+                } else {
+                    format!("cannot index into type `{name}`")
+                };
+                self.diags.emit(
+                    Diagnostic::error(codes::E0300, msg)
+                        .with_primary_label(span, "invalid indexing operation"),
+                );
+                Ty::Error
+            }
             Ty::Var(_) => {
                 self.unifier
                     .add_constraint(&obj_ty, Constraint::Trait("Index".to_owned()));
@@ -4342,11 +4681,14 @@ impl<'a> TypeChecker<'a> {
 
         let prev_ret = self.current_ret_ty.replace(lambda_ret.clone());
         let prev_err = self.current_err_ty.take();
+        let prev_async = self.current_is_async;
+        self.current_is_async = false;
 
         let body_ty = self.check_expr(body, Some(&lambda_ret));
 
         self.current_ret_ty = prev_ret;
         self.current_err_ty = prev_err;
+        self.current_is_async = prev_async;
 
         let is_return_block = matches!(
             &self.arena.expr(body).kind,
@@ -4425,6 +4767,7 @@ impl<'a> TypeChecker<'a> {
             BirType::SmartPtr { kind, inner } => {
                 Ty::smart_ptr(*kind, self.bir_type_to_ty(inner, tp_map))
             }
+            BirType::Future(inner) => Ty::future(self.bir_type_to_ty(inner, tp_map)),
             BirType::Ref { inner, .. } => self.bir_type_to_ty(inner, tp_map),
             BirType::Named { name, type_args } => Ty::Named {
                 name: name.clone(),
@@ -4557,6 +4900,11 @@ impl<'a> TypeChecker<'a> {
         for arg in args.iter().skip(spec.params.len()) {
             self.check_expr(arg.value, None);
         }
+        if let (BirType::Future(inner_bir), Some(err_bir)) = (&spec.ret_ty, &spec.err_ty) {
+            let ok_ty = self.bir_type_to_ty(inner_bir, &tp_map);
+            let err_ty = self.bir_type_to_ty(err_bir, &tp_map);
+            return Ty::future(Ty::result(ok_ty, err_ty));
+        }
         if let Some(err_bir) = &spec.err_ty {
             let err_ty = self.bir_type_to_ty(err_bir, &tp_map);
             self.handle_fallible_call(call_expr, &spec.name, &err_ty, span);
@@ -4615,6 +4963,11 @@ impl<'a> TypeChecker<'a> {
         for arg in args.iter().skip(spec.params.len()) {
             self.check_expr(arg.value, None);
         }
+        if let (BirType::Future(inner_bir), Some(err_bir)) = (&spec.ret_ty, &spec.err_ty) {
+            let ok_ty = self.bir_type_to_ty(inner_bir, &tp_map);
+            let err_ty = self.bir_type_to_ty(err_bir, &tp_map);
+            return Ty::future(Ty::result(ok_ty, err_ty));
+        }
         if let Some(err_bir) = &spec.err_ty {
             let err_ty = self.bir_type_to_ty(err_bir, &tp_map);
             self.handle_fallible_call(call_expr, &spec.name, &err_ty, span);
@@ -4659,6 +5012,13 @@ impl<'a> TypeChecker<'a> {
         for ((_, aty, aspan), pspec) in args.iter().zip(spec.params.iter()) {
             let expected_ty = self.bir_type_to_ty(&pspec.ty, &tp_map);
             self.check_assignable(aty, &expected_ty, *aspan);
+        }
+        if let (BirType::Future(inner_bir), Some(err_bir)) = (&spec.ret_ty, &spec.err_ty) {
+            let ok_ty = self.bir_type_to_ty(inner_bir, &tp_map);
+            let err_ty = self.bir_type_to_ty(err_bir, &tp_map);
+            let fut_ty = Ty::future(Ty::result(ok_ty, err_ty));
+            self.unify_or_error(result, &fut_ty, span);
+            return;
         }
         if let Some(err_bir) = &spec.err_ty {
             let err_ty = self.bir_type_to_ty(err_bir, &tp_map);
@@ -5545,6 +5905,7 @@ impl<'a> TypeChecker<'a> {
                     def_id: fdef,
                     name: f.name.clone(),
                     is_pub: f.is_pub,
+                    is_async: f.is_async,
                     generics,
                     self_param,
                     params,
@@ -5677,6 +6038,7 @@ fn fn_sig_to_bagi(sig: &FnSig) -> BagiFn {
     }
     BagiFn {
         name: sig.name.clone(),
+        is_async: sig.is_async,
         generics: sig.generics.clone(),
         params,
         ret_ty: sig.ret_ty.clone(),
@@ -5873,6 +6235,9 @@ fn bir_type_supports_derive(
                 _ => false,
             }
         }
-        BirType::FnPtr { .. } | BirType::Ref { .. } | BirType::Opaque(_) => false,
+        BirType::FnPtr { .. }
+        | BirType::Future(_)
+        | BirType::Ref { .. }
+        | BirType::Opaque(_) => false,
     }
 }

@@ -1032,6 +1032,9 @@ impl<'a> Lowerer<'a> {
                         "Arc" if lowered_args.len() == 1 => {
                             return BirType::smart_ptr(SmartPtrKind::Arc, lowered_args[0].clone());
                         }
+                        "Future" if lowered_args.len() == 1 => {
+                            return BirType::future(lowered_args[0].clone());
+                        }
                         _ => {}
                     }
                     if let Some(&sid) = self.name_to_struct.get(name) {
@@ -1199,6 +1202,7 @@ impl<'a> Lowerer<'a> {
             BirType::SmartPtr { kind, inner } => {
                 BirType::smart_ptr(*kind, self.remap_type(inner))
             }
+            BirType::Future(inner) => BirType::future(self.remap_type(inner)),
             BirType::Ref { mode, inner } => BirType::borrowed(*mode, self.remap_type(inner)),
             BirType::Named { name, type_args } => BirType::Named {
                 name: name.clone(),

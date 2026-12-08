@@ -265,7 +265,7 @@ fn type_supports(
             }
         }
 
-        BirType::Opaque(_) => false,
+        BirType::Opaque(_) | BirType::Future(_) => false,
 
         BirType::FnPtr { params, .. } => match query {
             TraitQuery::Clone => true,
@@ -401,6 +401,7 @@ fn type_supports_default(ty: &BirType, struct_defaults: &HashMap<StructId, bool>
         BirType::Never
         | BirType::Result { .. }
         | BirType::FnPtr { .. }
+        | BirType::Future(_)
         | BirType::Ref { .. }
         | BirType::Enum { .. }
         | BirType::Named { .. }

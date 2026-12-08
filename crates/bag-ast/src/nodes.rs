@@ -81,10 +81,11 @@ pub enum ItemKind {
     Error,
 }
 
-/// Function or method declaration (`def name[T](...) -> R raises E: ...`).
+/// Function or method declaration (`[async] def name[T](...) -> R raises E: ...`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FnDecl {
     pub vis: Visibility,
+    pub is_async: bool,
     pub name: Symbol,
     pub generics: Vec<GenericParam>,
     pub self_param: Option<SelfParam>,
@@ -581,6 +582,9 @@ pub enum ExprKind {
     },
     Block(Block),
     TryPropagate(ExprId),
+    Await {
+        expr: ExprId,
+    },
     Cast {
         expr: ExprId,
         ty: TypeId,

@@ -160,6 +160,9 @@ impl ModuleSigTable {
                 .is_some_and(|g| g.bounds.iter().any(|b| b.trait_name == "Copy")),
             BirType::Struct { id, .. } => self.copy_structs.contains(id),
             BirType::Enum { id, .. } => self.copy_enums.contains(id),
+            BirType::Named { name, .. } => bag_std_registry::StdRegistry::global()
+                .find_type(name)
+                .is_some_and(|t| t.is_copy),
             _ => false,
         }
     }
@@ -1277,7 +1280,7 @@ impl<'a> FnRewriter<'a> {
                 self.wrap_rvalue_if_borrowed(expr, expected);
             }
 
-            BirExprKind::TryPropagate(inner) => {
+            BirExprKind::TryPropagate(inner) | BirExprKind::Await { inner } => {
                 self.rewrite_expr(inner, BorrowMode::Owned, live, hoisted);
                 self.wrap_rvalue_if_borrowed(expr, expected);
             }
@@ -1849,6 +1852,7 @@ fn collect_expr_reads(expr: &BirExpr, out: &mut HashSet<LocalId>) {
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => collect_expr_reads(e, out),
         BirExprKind::Binary { lhs, rhs, .. }
         | BirExprKind::Index {
@@ -2026,6 +2030,7 @@ fn remap_expr_locals(expr: &mut BirExpr, map: &HashMap<LocalId, LocalId>) {
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => remap_expr_locals(e, map),
         BirExprKind::Binary { lhs, rhs, .. }
         | BirExprKind::Index {

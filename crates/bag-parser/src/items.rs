@@ -42,7 +42,15 @@ impl Parser<'_, '_, '_> {
 
         match self.peek_kind() {
             TokenKind::KwDef => {
-                let decl = self.parse_fn_decl(vis, start);
+                let decl = self.parse_fn_decl(vis, false, start);
+                let span = decl.span;
+                self.arena.alloc_item(Item {
+                    kind: ItemKind::Fn(decl),
+                    span,
+                })
+            }
+            TokenKind::KwAsync => {
+                let decl = self.parse_fn_decl(vis, true, start);
                 let span = decl.span;
                 self.arena.alloc_item(Item {
                     kind: ItemKind::Fn(decl),
@@ -188,7 +196,10 @@ impl Parser<'_, '_, '_> {
         params
     }
 
-    fn parse_fn_decl(&mut self, vis: Visibility, start: Span) -> FnDecl {
+    fn parse_fn_decl(&mut self, vis: Visibility, is_async: bool, start: Span) -> FnDecl {
+        if is_async {
+            self.expect(TokenKind::KwAsync);
+        }
         self.expect(TokenKind::KwDef);
         let name = self
             .expect_ident()
@@ -270,6 +281,7 @@ impl Parser<'_, '_, '_> {
 
         FnDecl {
             vis,
+            is_async,
             name,
             generics,
             self_param,
@@ -331,7 +343,9 @@ impl Parser<'_, '_, '_> {
                 Visibility::Private
             };
             if self.at(TokenKind::KwDef) {
-                methods.push(self.parse_fn_decl(m_vis, m_start));
+                methods.push(self.parse_fn_decl(m_vis, false, m_start));
+            } else if self.at(TokenKind::KwAsync) {
+                methods.push(self.parse_fn_decl(m_vis, true, m_start));
             } else if self.at(TokenKind::Ident) {
                 let (f_name, f_sp) = self.expect_ident().unwrap();
                 let mut f_end = f_sp;
@@ -427,7 +441,9 @@ impl Parser<'_, '_, '_> {
                 Visibility::Private
             };
             if self.at(TokenKind::KwDef) {
-                methods.push(self.parse_fn_decl(m_vis, m_start));
+                methods.push(self.parse_fn_decl(m_vis, false, m_start));
+            } else if self.at(TokenKind::KwAsync) {
+                methods.push(self.parse_fn_decl(m_vis, true, m_start));
             } else if self.at(TokenKind::Ident) {
                 let (v_name, v_sp) = self.expect_ident().unwrap();
                 let mut v_end = v_sp;
@@ -587,7 +603,9 @@ impl Parser<'_, '_, '_> {
                 Visibility::Private
             };
             if self.at(TokenKind::KwDef) {
-                methods.push(self.parse_fn_decl(m_vis, m_start));
+                methods.push(self.parse_fn_decl(m_vis, false, m_start));
+            } else if self.at(TokenKind::KwAsync) {
+                methods.push(self.parse_fn_decl(m_vis, true, m_start));
             } else {
                 let tok = self.peek();
                 self.error(
@@ -658,7 +676,9 @@ impl Parser<'_, '_, '_> {
                 Visibility::Private
             };
             if self.at(TokenKind::KwDef) {
-                methods.push(self.parse_fn_decl(m_vis, m_start));
+                methods.push(self.parse_fn_decl(m_vis, false, m_start));
+            } else if self.at(TokenKind::KwAsync) {
+                methods.push(self.parse_fn_decl(m_vis, true, m_start));
             } else {
                 let tok = self.peek();
                 self.error(
@@ -730,21 +750,12 @@ impl Parser<'_, '_, '_> {
         let start = self.current_span();
         let mut path = Vec::new();
         let mut end = start;
-        let first = if self.at(TokenKind::KwRust) {
-            let tok = self.advance();
-            Some((self.arena.intern("rust"), tok.span))
-        } else {
-            self.expect_ident()
-        };
+        let first = self.expect_ident_or_path_kw();
         if let Some((seg, sp)) = first {
             path.push(seg);
             end = sp;
             while self.eat(TokenKind::Dot).is_some() {
-                if self.at(TokenKind::KwRust) {
-                    let tok = self.advance();
-                    path.push(self.arena.intern("rust"));
-                    end = tok.span;
-                } else if let Some((next, nsp)) = self.expect_ident() {
+                if let Some((next, nsp)) = self.expect_ident_or_path_kw() {
                     path.push(next);
                     end = nsp;
                 } else {

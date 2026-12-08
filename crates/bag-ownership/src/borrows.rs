@@ -35,9 +35,10 @@ pub(crate) fn infer_borrow_modes(module: &mut BirModule) {
         let mut fmodes = Vec::with_capacity(func.params.len());
         let mut fcopy = Vec::with_capacity(func.params.len());
         for p in &func.params {
-            let copy_val = !p.is_self && is_copy_type(&p.ty, module, &func.generics);
-            fcopy.push(copy_val);
-            if copy_val {
+            let force_owned = !p.is_self
+                && (func.is_async || is_copy_type(&p.ty, module, &func.generics));
+            fcopy.push(force_owned);
+            if force_owned {
                 fmodes.push(BorrowMode::Owned);
             } else {
                 fmodes.push(BorrowMode::SharedRef);
@@ -494,6 +495,17 @@ fn analyze_expr_for_borrows(
         }
         BirExprKind::TryPropagate(inner) => {
             analyze_expr_for_borrows(inner, expected, func, module, modes, param_idx, observed);
+        }
+        BirExprKind::Await { inner } => {
+            analyze_expr_for_borrows(
+                inner,
+                BorrowMode::Owned,
+                func,
+                module,
+                modes,
+                param_idx,
+                observed,
+            );
         }
         BirExprKind::Unary { operand, .. } => {
             let op_mode = if matches!(operand.ty, BirType::TypeParam { .. }) {
@@ -1190,6 +1202,7 @@ fn collect_expr_mutated_locals(
         | BirExprKind::Ok(e)
         | BirExprKind::Err(e)
         | BirExprKind::TryPropagate(e)
+        | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => {
             collect_expr_mutated_locals(e, func, module, fn_modes, mutated);
         }

@@ -156,6 +156,8 @@ pub enum TokenKind {
     KwSelf,
     KwSelfType,
     KwLet,
+    KwAsync,
+    KwAwait,
 
     // --- Operators ---
     Plus,         // +
@@ -263,6 +265,8 @@ impl TokenKind {
             "self" => TokenKind::KwSelf,
             "Self" => TokenKind::KwSelfType,
             "let" => TokenKind::KwLet,
+            "async" => TokenKind::KwAsync,
+            "await" => TokenKind::KwAwait,
             _ => return None,
         })
     }
@@ -312,6 +316,8 @@ impl TokenKind {
                 | TokenKind::KwSelf
                 | TokenKind::KwSelfType
                 | TokenKind::KwLet
+                | TokenKind::KwAsync
+                | TokenKind::KwAwait
         )
     }
 
@@ -377,6 +383,8 @@ impl TokenKind {
             TokenKind::KwSelf => "self",
             TokenKind::KwSelfType => "Self",
             TokenKind::KwLet => "let",
+            TokenKind::KwAsync => "async",
+            TokenKind::KwAwait => "await",
             TokenKind::Plus => "+",
             TokenKind::Minus => "-",
             TokenKind::Star => "*",
@@ -460,6 +468,7 @@ mod tests {
         let keywords = [
             "def", "struct", "enum", "protocol", "pub", "raises", "raise", "try", "except",
             "match", "with", "spawn", "unsafe", "rust", "None", "self", "Self", "true", "false",
+            "async", "await",
         ];
         for kw in keywords {
             let kind = TokenKind::lookup_keyword(kw).expect(kw);

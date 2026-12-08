@@ -148,6 +148,15 @@ impl Parser<'_, '_, '_> {
 
     fn parse_prefix(&mut self) -> ExprId {
         match self.peek_kind() {
+            TokenKind::KwAwait => {
+                let op_tok = self.advance();
+                let operand = self.parse_expr_bp(29);
+                let span = op_tok.span.merge(self.arena.expr(operand).span);
+                self.arena.alloc_expr(Expr {
+                    kind: ExprKind::Await { expr: operand },
+                    span,
+                })
+            }
             TokenKind::KwNot => {
                 let op_tok = self.advance();
                 let operand = self.parse_expr_bp(6);
@@ -238,10 +247,10 @@ impl Parser<'_, '_, '_> {
                         span,
                     });
                 }
-                // Field access: `obj.field`
+                // Field access: `obj.field` (also accepts `std.async` module paths)
                 TokenKind::Dot => {
                     self.advance();
-                    if let Some((field, sp)) = self.expect_ident() {
+                    if let Some((field, sp)) = self.expect_ident_or_path_kw() {
                         let span = self.arena.expr(expr).span.merge(sp);
                         expr = self.arena.alloc_expr(Expr {
                             kind: ExprKind::Field {
@@ -940,6 +949,7 @@ impl Parser<'_, '_, '_> {
                 | TokenKind::KwTrue
                 | TokenKind::KwFalse
                 | TokenKind::KwNone
+                | TokenKind::KwAwait
                 | TokenKind::Ident
                 | TokenKind::KwSelf
                 | TokenKind::LParen

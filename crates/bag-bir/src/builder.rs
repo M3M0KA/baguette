@@ -135,6 +135,7 @@ impl FnBuilder {
                 id,
                 name: name.into(),
                 is_pub: false,
+                is_async: false,
                 generics: Vec::new(),
                 params: Vec::new(),
                 ret_ty,
@@ -148,6 +149,11 @@ impl FnBuilder {
 
     pub fn set_pub(mut self, is_pub: bool) -> Self {
         self.func.is_pub = is_pub;
+        self
+    }
+
+    pub fn set_async(mut self, is_async: bool) -> Self {
+        self.func.is_async = is_async;
         self
     }
 
@@ -303,6 +309,16 @@ pub fn expr_call_builtin(name: impl Into<String>, args: Vec<BirExpr>, ret_ty: Bi
             args,
         },
         ret_ty,
+        Span::dummy(),
+    )
+}
+
+pub fn expr_await(inner: BirExpr, output_ty: BirType) -> BirExpr {
+    BirExpr::new(
+        BirExprKind::Await {
+            inner: Box::new(inner),
+        },
+        output_ty,
         Span::dummy(),
     )
 }

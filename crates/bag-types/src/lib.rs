@@ -16,6 +16,7 @@ pub struct FnSig {
     pub def_id: DefId,
     pub name: String,
     pub is_pub: bool,
+    pub is_async: bool,
     pub generics: Vec<GenericParam>,
     /// Present for methods: `(self_param_def_id, receiver_type)`.
     pub self_param: Option<(DefId, BirType)>,

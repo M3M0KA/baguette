@@ -673,7 +673,9 @@ impl WildcardBinder<'_> {
                 self.bind_expr(*lhs);
                 self.bind_expr(*rhs);
             }
-            ExprKind::Unary { operand, .. } | ExprKind::TryPropagate(operand) => {
+            ExprKind::Unary { operand, .. }
+            | ExprKind::TryPropagate(operand)
+            | ExprKind::Await { expr: operand } => {
                 self.bind_expr(*operand);
             }
             ExprKind::Cast { expr, ty } => {
@@ -1107,7 +1109,9 @@ impl VisibilityChecker<'_> {
                     self.check_expr(a.value);
                 }
             }
-            ExprKind::Unary { operand, .. } | ExprKind::TryPropagate(operand) => {
+            ExprKind::Unary { operand, .. }
+            | ExprKind::TryPropagate(operand)
+            | ExprKind::Await { expr: operand } => {
                 self.check_expr(*operand);
             }
             ExprKind::Binary { lhs, rhs, .. } => {
@@ -1435,6 +1439,7 @@ mod tests {
         let main_fn = arena.alloc_item(Item {
             kind: ItemKind::Fn(FnDecl {
                 vis: Visibility::Private,
+                is_async: false,
                 name: main_sym,
                 generics: vec![],
                 self_param: None,

@@ -266,6 +266,7 @@ fn visit_expr(
         }
         ExprKind::Unary { operand, .. }
         | ExprKind::TryPropagate(operand)
+        | ExprKind::Await { expr: operand }
         | ExprKind::Cast { expr: operand, .. } => {
             visit_expr(arena, resolved, *operand, methods_by_name, callees);
         }

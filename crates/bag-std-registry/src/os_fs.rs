@@ -4,7 +4,8 @@
 use bag_bir::{BirType, BorrowMode};
 
 use crate::{
-    ty_named, StdFieldSpec, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec,
+    ty_named, StdFieldSpec, StdFnSpec, StdMethodSpec, StdModuleSpec, StdOpKind, StdOpSpec,
+    StdParamSpec, StdTypeSpec,
 };
 
 /// Returns domain module specifications owned by Lane 1 (`stdlib-os-fs`).
@@ -107,10 +108,19 @@ fn register_path() -> StdModuleSpec {
         method_spec(
             "with_extension",
             vec![StdParamSpec::shared("ext", BirType::Str)],
-            path_ty,
+            path_ty.clone(),
             None,
         ),
     ];
+    path_spec.ops = vec![StdOpSpec {
+        op: StdOpKind::Div,
+        rhs_ty: Some(BirType::Str),
+        ret_ty: path_ty,
+        rust_fn: "os_fs::path_join_op",
+        lhs_mode: BorrowMode::SharedRef,
+        rhs_mode: BorrowMode::SharedRef,
+        reverse: false,
+    }];
 
     StdModuleSpec {
         name: "path".to_owned(),
@@ -428,6 +438,53 @@ fn register_time() -> StdModuleSpec {
     duration_spec.methods = vec![
         method_spec("as_millis", vec![], BirType::I64, None),
         method_spec("as_secs_f64", vec![], BirType::F64, None),
+    ];
+    duration_spec.ops = vec![
+        StdOpSpec {
+            op: StdOpKind::Add,
+            rhs_ty: Some(duration_ty.clone()),
+            ret_ty: duration_ty.clone(),
+            rust_fn: "os_fs::time::duration_add",
+            lhs_mode: BorrowMode::Owned,
+            rhs_mode: BorrowMode::Owned,
+            reverse: false,
+        },
+        StdOpSpec {
+            op: StdOpKind::Sub,
+            rhs_ty: Some(duration_ty.clone()),
+            ret_ty: duration_ty.clone(),
+            rust_fn: "os_fs::time::duration_sub",
+            lhs_mode: BorrowMode::Owned,
+            rhs_mode: BorrowMode::Owned,
+            reverse: false,
+        },
+        StdOpSpec {
+            op: StdOpKind::Mul,
+            rhs_ty: Some(BirType::I32),
+            ret_ty: duration_ty.clone(),
+            rust_fn: "os_fs::time::duration_mul",
+            lhs_mode: BorrowMode::Owned,
+            rhs_mode: BorrowMode::Owned,
+            reverse: false,
+        },
+        StdOpSpec {
+            op: StdOpKind::Mul,
+            rhs_ty: Some(BirType::I32),
+            ret_ty: duration_ty.clone(),
+            rust_fn: "os_fs::time::duration_rmul",
+            lhs_mode: BorrowMode::Owned,
+            rhs_mode: BorrowMode::Owned,
+            reverse: true,
+        },
+        StdOpSpec {
+            op: StdOpKind::Div,
+            rhs_ty: Some(BirType::I32),
+            ret_ty: duration_ty.clone(),
+            rust_fn: "os_fs::time::duration_div",
+            lhs_mode: BorrowMode::Owned,
+            rhs_mode: BorrowMode::Owned,
+            reverse: false,
+        },
     ];
 
     let mut instant_spec = StdTypeSpec::new("Instant", "bag_std::os_fs::time::BagInstant");

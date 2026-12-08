@@ -100,9 +100,10 @@ fn emit_stored_ref_error(owner: &str, field_name: &str, span: Span, diags: &mut 
 pub(crate) fn contains_borrowed_ref(ty: &BirType) -> bool {
     match ty {
         BirType::Ref { .. } => true,
-        BirType::Option(inner) | BirType::List(inner) | BirType::SmartPtr { inner, .. } => {
-            contains_borrowed_ref(inner)
-        }
+        BirType::Option(inner)
+        | BirType::List(inner)
+        | BirType::Future(inner)
+        | BirType::SmartPtr { inner, .. } => contains_borrowed_ref(inner),
         BirType::Result { ok, err } => contains_borrowed_ref(ok) || contains_borrowed_ref(err),
         BirType::Dict { key, value } => contains_borrowed_ref(key) || contains_borrowed_ref(value),
         BirType::Tuple(elems) => elems.iter().any(contains_borrowed_ref),
@@ -150,6 +151,7 @@ pub(crate) fn is_copy_type(ty: &BirType, module: &BirModule, generics: &[Generic
         | BirType::List(_)
         | BirType::Dict { .. }
         | BirType::SmartPtr { .. }
+        | BirType::Future(_)
         | BirType::Opaque(_) => false,
         _ => false,
     }
@@ -204,7 +206,7 @@ pub(crate) fn is_clone_type(ty: &BirType, module: &BirModule, generics: &[Generi
         BirType::Named { name, .. } => bag_std_registry::StdRegistry::global()
             .find_type(name)
             .is_some_and(|t| t.is_clone),
-        BirType::Opaque(_) => false,
+        BirType::Opaque(_) | BirType::Future(_) => false,
         _ => false,
     }
 }
@@ -398,6 +400,15 @@ pub(crate) fn stdlib_external_arg_modes(path: &str, num_args: usize) -> Vec<Borr
                     .get(i)
                     .map(|p| p.mode)
                     .unwrap_or(BorrowMode::Owned)
+            })
+            .collect();
+    }
+    if let Some(spec) = reg.find_op_by_rust_path(path) {
+        return (0..num_args)
+            .map(|i| match i {
+                0 => spec.lhs_mode,
+                1 => spec.rhs_mode,
+                _ => BorrowMode::Owned,
             })
             .collect();
     }
@@ -666,7 +677,7 @@ fn ty_supports_derive(
                 _ => false,
             }
         }
-        BirType::Opaque(_) => false,
+        BirType::Opaque(_) | BirType::Future(_) => false,
         _ => true,
     }
 }

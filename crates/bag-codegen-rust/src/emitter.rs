@@ -11,7 +11,7 @@ use bag_diag::DiagnosticBag;
 use bag_span::Span;
 use bag_std_registry::StdRegistry;
 
-use crate::{CodegenConfig, CodegenOutput, GeneratedSpan};
+use crate::{AsyncRuntime, CodegenConfig, CodegenOutput, GeneratedSpan};
 
 /// Pre-sized buffer + source-map tracker for direct BIR-to-Rust emission.
 struct Emitter<'a> {
@@ -29,6 +29,7 @@ struct FnCtx<'a> {
     func: &'a BirFn,
     local_names: HashMap<LocalId, String>,
     has_err: bool,
+    in_async_try: bool,
 }
 
 impl<'a> FnCtx<'a> {
@@ -61,6 +62,7 @@ impl<'a> FnCtx<'a> {
             func,
             local_names,
             has_err: func.err_ty.is_some(),
+            in_async_try: false,
         }
     }
 
@@ -375,6 +377,7 @@ impl<'a> Emitter<'a> {
                 id: FnId(u32::MAX),
                 name: String::new(),
                 is_pub: false,
+                is_async: false,
                 generics: Vec::new(),
                 params: Vec::new(),
                 ret_ty: c.ty.clone(),
@@ -605,10 +608,132 @@ impl<'a> Emitter<'a> {
     fn emit_fn(&mut self, func: &BirFn, in_trait_or_trait_impl: bool) {
         let ctx = FnCtx::new(func);
         self.maybe_line_directive(func.span);
+
+        // Special-case `async def main()`: dispatch to either the builtin zero-dependency
+        // executor (`bag_std::async_rt::block_on(async move { ... })`) or `#[tokio::main]`.
+        if func.is_async && func.name == "main" && !in_trait_or_trait_impl {
+            match self.config.async_runtime {
+                AsyncRuntime::Tokio => {
+                    self.write_indent();
+                    self.writeln("#[tokio::main]");
+                    self.write_indent();
+                    self.record_span(func.span);
+                    if func.is_pub {
+                        self.write("pub ");
+                    }
+                    self.write("async fn main(");
+                    for (i, p) in func.params.iter().enumerate() {
+                        if i > 0 {
+                            self.write(", ");
+                        }
+                        self.emit_param(p, Some(&ctx), false);
+                    }
+                    self.write(")");
+                    self.emit_ret_sig(&func.ret_ty, func.err_ty.as_ref(), false);
+                    self.writeln(" {");
+                    self.indent += 1;
+                    for stmt in &func.body {
+                        self.emit_stmt(stmt, &ctx);
+                    }
+                    if func.err_ty.is_some()
+                        && func.ret_ty == BirType::Unit
+                        && !matches!(
+                            func.body.last().map(|s| &s.kind),
+                            Some(BirStmtKind::Return(_) | BirStmtKind::Raise(_))
+                        )
+                    {
+                        self.write_indent();
+                        self.writeln("Result::Ok(())");
+                    }
+                    self.indent -= 1;
+                    self.write_indent();
+                    self.writeln("}");
+                }
+                AsyncRuntime::Builtin => {
+                    self.write_indent();
+                    self.record_span(func.span);
+                    if func.is_pub {
+                        self.write("pub ");
+                    }
+                    self.write("fn main(");
+                    for (i, p) in func.params.iter().enumerate() {
+                        if i > 0 {
+                            self.write(", ");
+                        }
+                        self.emit_param(p, Some(&ctx), false);
+                    }
+                    self.write(")");
+                    self.emit_ret_sig(&func.ret_ty, func.err_ty.as_ref(), false);
+                    self.writeln(" {");
+                    self.indent += 1;
+                    self.write_indent();
+                    let block_on_path = self.map_bag_std_path("bag_std::async_rt::block_on");
+                    self.write(&block_on_path);
+                    self.writeln("(async move {");
+                    self.indent += 1;
+                    if stmts_have_direct_return_or_raise(&func.body) {
+                        // Rust forbids `return` directly inside an `async` block (E0267);
+                        // delegate to a local `async fn __bag_main` inside `async move { ... }`.
+                        self.write_indent();
+                        self.write("async fn __bag_main()");
+                        self.emit_ret_sig(&func.ret_ty, func.err_ty.as_ref(), false);
+                        self.writeln(" {");
+                        self.indent += 1;
+                        for stmt in &func.body {
+                            self.emit_stmt(stmt, &ctx);
+                        }
+                        if func.err_ty.is_some()
+                            && func.ret_ty == BirType::Unit
+                            && !matches!(
+                                func.body.last().map(|s| &s.kind),
+                                Some(BirStmtKind::Return(_) | BirStmtKind::Raise(_))
+                            )
+                        {
+                            self.write_indent();
+                            self.writeln("Result::Ok(())");
+                        }
+                        self.indent -= 1;
+                        self.write_indent();
+                        self.writeln("}");
+                        self.write_indent();
+                        self.writeln("__bag_main().await");
+                    } else {
+                        for stmt in &func.body {
+                            self.emit_stmt(stmt, &ctx);
+                        }
+                        if func.err_ty.is_some()
+                            && func.ret_ty == BirType::Unit
+                            && !matches!(
+                                func.body.last().map(|s| &s.kind),
+                                Some(BirStmtKind::Return(_) | BirStmtKind::Raise(_))
+                            )
+                        {
+                            self.write_indent();
+                            self.writeln("Result::Ok(())");
+                        }
+                    }
+                    self.indent -= 1;
+                    self.write_indent();
+                    if func.err_ty.is_some() || func.ret_ty != BirType::Unit {
+                        self.writeln("})");
+                    } else {
+                        self.writeln("});");
+                    }
+                    self.indent -= 1;
+                    self.write_indent();
+                    self.writeln("}");
+                }
+            }
+            return;
+        }
+
         self.write_indent();
         self.record_span(func.span);
         if func.is_pub && !in_trait_or_trait_impl {
             self.write("pub ");
+        }
+        if func.is_async {
+            self.write("async ");
         }
         self.write("fn ");
         self.write(&sanitize_ident(&func.name));
@@ -929,6 +1054,11 @@ impl<'a> Emitter<'a> {
                 }
             },
             BirType::Ref { mode, inner } => self.emit_borrowed_type(*mode, inner),
+            BirType::Future(inner) => {
+                self.write("impl std::future::Future<Output = ");
+                self.emit_type(inner);
+                self.write(">");
+            }
             BirType::Named { name, type_args } => {
                 if let Some(spec) = StdRegistry::global().find_type(name) {
                     let mapped = self.map_bag_std_path(&spec.rust_path);
@@ -974,6 +1104,7 @@ impl<'a> Emitter<'a> {
                 self.write(&ctx.local_name(*local));
                 if let Some(ty) = ctx.local_ty(*local) {
                     if !matches!(ty, BirType::FnPtr { .. })
+                        && !contains_future_type(ty)
                         && !matches!(ty, BirType::Opaque(s) if s.is_empty() || s == "_")
                     {
                         self.write(": ");
@@ -1115,9 +1246,15 @@ impl<'a> Emitter<'a> {
             BirStmtKind::Raise(expr) => {
                 self.write_indent();
                 self.record_span(stmt.span);
-                self.write("return Result::Err(");
-                self.emit_expr(expr, ctx, 0);
-                self.writeln(");");
+                if ctx.in_async_try {
+                    self.write("Result::Err::<(), _>(");
+                    self.emit_expr(expr, ctx, 0);
+                    self.writeln(")?;");
+                } else {
+                    self.write("return Result::Err(");
+                    self.emit_expr(expr, ctx, 0);
+                    self.writeln(");");
+                }
             }
             BirStmtKind::If {
                 cond,
@@ -2052,10 +2189,21 @@ impl<'a> Emitter<'a> {
                 self.emit_receiver(inner, ctx);
                 self.write("?");
             }
-            BirExprKind::Raise(inner) => {
-                self.write("return Result::Err(");
+            BirExprKind::Await { inner } => {
+                self.write("(");
                 self.emit_expr(inner, ctx, 0);
-                self.write(")");
+                self.write(").await");
+            }
+            BirExprKind::Raise(inner) => {
+                if ctx.in_async_try {
+                    self.write("match Result::Err::<std::convert::Infallible, _>(");
+                    self.emit_expr(inner, ctx, 0);
+                    self.write(")? {}");
+                } else {
+                    self.write("return Result::Err(");
+                    self.emit_expr(inner, ctx, 0);
+                    self.write(")");
+                }
             }
             BirExprKind::Range {
                 start,
@@ -2099,29 +2247,65 @@ impl<'a> Emitter<'a> {
                     return;
                 }
                 if matches!(expr.ty, BirType::Result { .. }) {
-                    // Emit Result-typed blocks (e.g. `try:` bodies) as an IIFE closure so
-                    // `?` and `return Result::Err(...)` exit the block and are caught by an
-                    // enclosing `match`, while still borrowing outer locals without `move`.
-                    self.write("(|| -> ");
-                    self.emit_type(&expr.ty);
-                    self.writeln(" {");
-                    let block_ctx = FnCtx {
-                        func: ctx.func,
-                        local_names: ctx.local_names.clone(),
-                        has_err: true,
-                    };
-                    self.indent += 1;
-                    for s in stmts {
-                        self.emit_stmt(s, &block_ctx);
-                    }
-                    if let Some(t) = tail {
+                    if ctx.func.is_async {
+                        // Inside an `async fn`, emit Result-typed blocks (e.g. `try:` bodies) as
+                        // an awaited `async { ... }` block so `.await` and `?` both work while
+                        // still borrowing outer locals without `move`.
+                        self.writeln("{");
+                        self.indent += 1;
                         self.write_indent();
-                        self.emit_expr(t, &block_ctx, 0);
-                        self.write("\n");
+                        self.write("let __bag_try_res: ");
+                        self.emit_type(&expr.ty);
+                        self.writeln(" = async {");
+                        let block_ctx = FnCtx {
+                            func: ctx.func,
+                            local_names: ctx.local_names.clone(),
+                            has_err: true,
+                            in_async_try: true,
+                        };
+                        self.indent += 1;
+                        for s in stmts {
+                            self.emit_stmt(s, &block_ctx);
+                        }
+                        if let Some(t) = tail {
+                            self.write_indent();
+                            self.emit_expr(t, &block_ctx, 0);
+                            self.write("\n");
+                        }
+                        self.indent -= 1;
+                        self.write_indent();
+                        self.writeln("}.await;");
+                        self.write_indent();
+                        self.writeln("__bag_try_res");
+                        self.indent -= 1;
+                        self.write_indent();
+                        self.write("}");
+                    } else {
+                        // Emit Result-typed blocks (e.g. `try:` bodies) as an IIFE closure so
+                        // `?` and `return Result::Err(...)` exit the block and are caught by an
+                        // enclosing `match`, while still borrowing outer locals without `move`.
+                        self.write("(|| -> ");
+                        self.emit_type(&expr.ty);
+                        self.writeln(" {");
+                        let block_ctx = FnCtx {
+                            func: ctx.func,
+                            local_names: ctx.local_names.clone(),
+                            has_err: true,
+                            in_async_try: false,
+                        };
+                        self.indent += 1;
+                        for s in stmts {
+                            self.emit_stmt(s, &block_ctx);
+                        }
+                        if let Some(t) = tail {
+                            self.write_indent();
+                            self.emit_expr(t, &block_ctx, 0);
+                            self.write("\n");
+                        }
+                        self.indent -= 1;
+                        self.write_indent();
+                        self.write("})()");
                     }
-                    self.indent -= 1;
-                    self.write_indent();
-                    self.write("})()");
                 } else {
                     self.writeln("{");
                     self.indent += 1;
@@ -2191,6 +2375,7 @@ impl<'a> Emitter<'a> {
                     func: ctx.func,
                     local_names: ctx.local_names.clone(),
                     has_err: matches!(ret_ty, BirType::Result { .. }),
+                    in_async_try: false,
                 };
                 self.write(" { ");
                 if let BirExprKind::Block { stmts, tail } = &body.kind {
@@ -2383,6 +2568,7 @@ impl<'a> Emitter<'a> {
                         reg.find_static_method_by_rust_path(path)
                             .map(|m| m.params.as_slice())
                     });
+                let op_spec = reg.find_op_by_rust_path(path);
                 let legacy_str_ref =
                     matches!(path.as_str(), "fs::read" | "fs::write" | "fs::exists")
                         || path.ends_with("::from_json");
@@ -2390,9 +2576,23 @@ impl<'a> Emitter<'a> {
                     if i > 0 {
                         self.write(", ");
                     }
+                    let op_want_str_ref = op_spec.is_some_and(|os| match i {
+                        0 => {
+                            os.lhs_mode == BorrowMode::SharedRef
+                                && os.reverse
+                                && os.rhs_ty == Some(BirType::Str)
+                        }
+                        1 => {
+                            os.rhs_mode == BorrowMode::SharedRef
+                                && !os.reverse
+                                && os.rhs_ty == Some(BirType::Str)
+                        }
+                        _ => false,
+                    });
                     let want_str_ref = std_params
                         .and_then(|ps| ps.get(i))
                         .is_some_and(|p| p.ty == BirType::Str && p.mode == BorrowMode::SharedRef)
+                        || op_want_str_ref
                         || legacy_str_ref;
                     if want_str_ref {
                         self.emit_as_str_ref(a, ctx);
@@ -2934,7 +3134,9 @@ fn expr_local_id(expr: &BirExpr) -> Option<LocalId> {
 
 fn expr_has_control_flow(expr: &BirExpr) -> bool {
     match &expr.kind {
-        BirExprKind::TryPropagate(_) | BirExprKind::Raise(_) => true,
+        BirExprKind::TryPropagate(_)
+        | BirExprKind::Await { .. }
+        | BirExprKind::Raise(_) => true,
         BirExprKind::Unary { operand, .. }
         | BirExprKind::Cast { expr: operand, .. }
         | BirExprKind::Field { base: operand, .. }
@@ -3023,6 +3225,9 @@ impl Emitter<'_> {
         }
         if let Some(rest) = path.strip_prefix("bag_std::errors::") {
             return format!("__bag_rt::{rest}");
+        }
+        if let Some(rest) = path.strip_prefix("bag_std::async_rt::") {
+            return format!("__bag_rt::async_rt::{rest}");
         }
         path.to_owned()
     }
@@ -3428,6 +3633,45 @@ fn is_bir_enum_json_compatible(en: &BirEnum, module: &BirModule) -> bool {
         v.fields
             .iter()
             .all(|f| is_bir_type_json_compatible(&f.ty, module, &mut visited))
+    })
+}
+
+fn contains_future_type(ty: &BirType) -> bool {
+    match ty {
+        BirType::Future(_) => true,
+        BirType::Option(inner)
+        | BirType::List(inner)
+        | BirType::SmartPtr { inner, .. }
+        | BirType::Ref { inner, .. } => contains_future_type(inner),
+        BirType::Result { ok, err } => contains_future_type(ok) || contains_future_type(err),
+        BirType::Dict { key, value } => contains_future_type(key) || contains_future_type(value),
+        BirType::Tuple(elems) => elems.iter().any(contains_future_type),
+        BirType::Struct { type_args, .. }
+        | BirType::Enum { type_args, .. }
+        | BirType::Named { type_args, .. } => type_args.iter().any(contains_future_type),
+        _ => false,
+    }
+}
+
+fn stmts_have_direct_return_or_raise(stmts: &[BirStmt]) -> bool {
+    stmts.iter().any(|s| match &s.kind {
+        BirStmtKind::Return(_) | BirStmtKind::Raise(_) => true,
+        BirStmtKind::If {
+            then_body,
+            else_body,
+            ..
+        } => {
+            stmts_have_direct_return_or_raise(then_body)
+                || stmts_have_direct_return_or_raise(else_body)
+        }
+        BirStmtKind::While { body, .. }
+        | BirStmtKind::For { body, .. }
+        | BirStmtKind::WithScope { body, .. }
+        | BirStmtKind::UnsafeBlock { body } => stmts_have_direct_return_or_raise(body),
+        BirStmtKind::Match { arms, .. } => arms
+            .iter()
+            .any(|a| stmts_have_direct_return_or_raise(&a.body)),
+        _ => false,
     })
 }
 

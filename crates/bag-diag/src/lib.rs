@@ -171,6 +171,8 @@ pub mod codes {
     pub const E0306: DiagCode = DiagCode("E0306");
     /// Stored reference inside a struct is not supported in v1.
     pub const E0307: DiagCode = DiagCode("E0307");
+    /// `await` used outside of an `async def` function.
+    pub const E0308: DiagCode = DiagCode("E0308");
 
     // --- Ownership & lowering errors (E0400-E0499) ---
     /// General ownership or borrow inference error.

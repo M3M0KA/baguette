@@ -68,6 +68,7 @@ fn lowers_hello_with_preserved_spans() {
     let main_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Public,
+            is_async: false,
             name: main_sym,
             generics: vec![],
             self_param: None,
@@ -91,6 +92,7 @@ fn lowers_hello_with_preserved_spans() {
             def_id: main_def,
             name: "main".into(),
             is_pub: true,
+            is_async: false,
             generics: vec![],
             self_param: None,
             params: vec![],
@@ -245,6 +247,7 @@ fn lowers_recursive_fib() {
     let fib_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Public,
+            is_async: false,
             name: fib_sym,
             generics: vec![],
             self_param: None,
@@ -263,6 +266,7 @@ fn lowers_recursive_fib() {
             def_id: fib_def,
             name: "fib".into(),
             is_pub: true,
+            is_async: false,
             generics: vec![],
             self_param: None,
             params: vec![(n_def, "n".into(), BirType::I32)],
@@ -345,6 +349,7 @@ fn lowers_structs_methods_and_auto_derives() {
             def_id: scale_def,
             name: "scale".into(),
             is_pub: true,
+            is_async: false,
             generics: vec![],
             self_param: Some((self_def, unmapped_point_ty.clone())),
             params: vec![(k_def, "k".into(), BirType::F64)],
@@ -379,6 +384,7 @@ fn lowers_structs_methods_and_auto_derives() {
             ],
             methods: vec![FnDecl {
                 vis: Visibility::Public,
+                is_async: false,
                 name: scale_sym,
                 generics: vec![],
                 self_param: Some(SelfParam { span: sp(50, 54) }),
@@ -443,6 +449,7 @@ fn lowers_structs_methods_and_auto_derives() {
     let main_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Public,
+            is_async: false,
             name: main_sym,
             generics: vec![],
             self_param: None,
@@ -633,6 +640,7 @@ fn lowers_enums_and_match_without_enum_default_derive() {
     let area_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Public,
+            is_async: false,
             name: area_sym,
             generics: vec![],
             self_param: None,
@@ -651,6 +659,7 @@ fn lowers_enums_and_match_without_enum_default_derive() {
             def_id: area_def,
             name: "area".into(),
             is_pub: true,
+            is_async: false,
             generics: vec![],
             self_param: None,
             params: vec![(s_def, "s".into(), shape_ty)],
@@ -739,6 +748,7 @@ fn lowers_assign_let_vs_reassign_via_introduces_local() {
     let f_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: f_sym,
             generics: vec![],
             self_param: None,
@@ -757,6 +767,7 @@ fn lowers_assign_let_vs_reassign_via_introduces_local() {
             def_id: f_def,
             name: "counter".into(),
             is_pub: false,
+            is_async: false,
             generics: vec![],
             self_param: None,
             params: vec![],
@@ -805,6 +816,7 @@ fn lowers_raises_auto_try_and_try_except() {
     let read_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: read_sym,
             generics: vec![],
             self_param: None,
@@ -823,6 +835,7 @@ fn lowers_raises_auto_try_and_try_except() {
             def_id: read_def,
             name: "read".into(),
             is_pub: false,
+            is_async: false,
             generics: vec![],
             self_param: None,
             params: vec![],
@@ -845,6 +858,7 @@ fn lowers_raises_auto_try_and_try_except() {
     let wrap_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: wrap_sym,
             generics: vec![],
             self_param: None,
@@ -863,6 +877,7 @@ fn lowers_raises_auto_try_and_try_except() {
             def_id: wrap_def,
             name: "wrap".into(),
             is_pub: false,
+            is_async: false,
             generics: vec![],
             self_param: None,
             params: vec![],
@@ -903,6 +918,7 @@ fn lowers_raises_auto_try_and_try_except() {
     let run_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Public,
+            is_async: false,
             name: run_sym,
             generics: vec![],
             self_param: None,
@@ -1074,6 +1090,7 @@ fn lowers_comprehensions_fstrings_consts_and_advanced_stmts() {
     let demo_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Public,
+            is_async: false,
             name: demo_sym,
             generics: vec![],
             self_param: None,
@@ -1222,6 +1239,7 @@ fn lowers_optional_box_shared_and_dict_comp() {
     let f_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: f_sym,
             generics: vec![],
             self_param: None,
@@ -1330,6 +1348,7 @@ fn lowers_protocols_impls_if_elif_while_with_and_tuple_let() {
             super_protocols: vec![],
             methods: vec![FnDecl {
                 vis: Visibility::Public,
+                is_async: false,
                 name: fmt_sym,
                 generics: vec![],
                 self_param: Some(SelfParam { span: sp(60, 64) }),
@@ -1357,6 +1376,7 @@ fn lowers_protocols_impls_if_elif_while_with_and_tuple_let() {
             target: t_bag,
             methods: vec![FnDecl {
                 vis: Visibility::Private,
+                is_async: false,
                 name: fmt_sym,
                 generics: vec![],
                 self_param: Some(SelfParam { span: sp(82, 86) }),
@@ -1427,6 +1447,7 @@ fn lowers_protocols_impls_if_elif_while_with_and_tuple_let() {
     let run_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Private,
+            is_async: false,
             name: run_sym,
             generics: vec![],
             self_param: None,
@@ -1687,6 +1708,7 @@ fn lowers_positional_args_and_patterns_on_named_enum_variants() {
     let fn_item = arena.alloc_item(Item {
         kind: ItemKind::Fn(FnDecl {
             vis: Visibility::Public,
+            is_async: false,
             name: make_sym,
             generics: vec![],
             self_param: None,

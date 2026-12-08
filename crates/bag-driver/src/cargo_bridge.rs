@@ -18,7 +18,9 @@ use bag_diagmap::json::{parse_json, JsonValue};
 use bag_diagmap::map_rustc_json;
 
 use crate::cache::{fnv1a_64, IncrementalCache};
-use crate::manifest::{format_toml_string, normalize_path_for_toml, BagManifest, ReleaseProfile};
+use crate::manifest::{
+    format_toml_string, normalize_path_for_toml, AsyncRuntime, BagManifest, ReleaseProfile,
+};
 use crate::std_rlib::find_bag_std_src_dir;
 use crate::{BuildOptions, CompileResult};
 
@@ -62,6 +64,7 @@ pub struct BagiShimEnum {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BagiShimFn {
     pub name: String,
+    pub is_async: bool,
     pub generics: String,
     pub params: Vec<(String, String)>,
     pub ret_ty: String,
@@ -83,9 +86,12 @@ impl BagiShim {
     }
 }
 
-/// Returns `true` when `manifest` declares external Rust crate dependencies requiring the Cargo bridge.
+/// Returns `true` when `manifest` declares external Rust crate dependencies or selects
+/// `[async] runtime = "tokio"`, requiring the Cargo bridge.
 pub fn should_use_cargo_bridge(manifest: Option<&BagManifest>) -> bool {
-    manifest.is_some_and(|m| !m.dependencies.is_empty())
+    manifest.is_some_and(|m| {
+        !m.dependencies.is_empty() || m.async_config.runtime == AsyncRuntime::Tokio
+    })
 }
 
 /// Discovers and parses optional `.bagi` type shims for all dependencies in `manifest`.
@@ -231,8 +237,12 @@ pub fn parse_bagi_shim(crate_name: &str, path: PathBuf, input: &str) -> Result<B
 
         let decl = trimmed.strip_prefix("pub ").unwrap_or(trimmed).trim();
 
-        if let Some(rest) = decl.strip_prefix("def ") {
-            let func = parse_bagi_fn_line(rest, doc)
+        if let Some(rest) = decl.strip_prefix("async def ") {
+            let func = parse_bagi_fn_line(rest, true, doc)
+                .map_err(|e| format!("{}:{line_num}: {e}", path.display()))?;
+            shim.functions.push(func);
+        } else if let Some(rest) = decl.strip_prefix("def ") {
+            let func = parse_bagi_fn_line(rest, false, doc)
                 .map_err(|e| format!("{}:{line_num}: {e}", path.display()))?;
             shim.functions.push(func);
         } else if let Some(rest) = decl.strip_prefix("struct ") {
@@ -295,7 +305,11 @@ fn split_name_and_generics(header: &str) -> (&str, &str) {
     (header.trim(), "")
 }
 
-fn parse_bagi_fn_line(rest: &str, doc: Option<String>) -> Result<BagiShimFn, String> {
+fn parse_bagi_fn_line(
+    rest: &str,
+    is_async: bool,
+    doc: Option<String>,
+) -> Result<BagiShimFn, String> {
     let Some(open_paren) = rest.find('(') else {
         return Err(format!("expected `(` in function declaration `{rest}`"));
     };
@@ -341,6 +355,7 @@ fn parse_bagi_fn_line(rest: &str, doc: Option<String>) -> Result<BagiShimFn, Str
 
     Ok(BagiShimFn {
         name: name.to_owned(),
+        is_async,
         generics: generics.to_owned(),
         params,
         ret_ty,
@@ -404,6 +419,11 @@ pub fn synthesize_cargo_toml(
     for (dep_name, dep_spec) in &manifest.dependencies {
         out.push_str(&dep_spec.to_cargo_toml_line(dep_name, Some(project_root)));
         out.push('\n');
+    }
+    if manifest.async_config.runtime == AsyncRuntime::Tokio
+        && !manifest.dependencies.contains_key("tokio")
+    {
+        out.push_str("tokio = { version = \"1\", features = [\"full\"] }\n");
     }
 
     if !manifest.dev_dependencies.is_empty() {
@@ -913,6 +933,66 @@ mod tests {
         let with_dep =
             parse_manifest("[package]\nname = \"ext\"\n[dependencies]\nserde = \"1.0\"\n").unwrap();
         assert!(should_use_cargo_bridge(Some(&with_dep)));
+
+        let with_tokio =
+            parse_manifest("[package]\nname = \"async_app\"\n[async]\nruntime = \"tokio\"\n")
+                .unwrap();
+        assert_eq!(with_tokio.async_config.runtime, AsyncRuntime::Tokio);
+        assert!(should_use_cargo_bridge(Some(&with_tokio)));
+
+        let with_builtin =
+            parse_manifest("[package]\nname = \"async_app\"\n[async]\nruntime = \"builtin\"\n")
+                .unwrap();
+        assert_eq!(with_builtin.async_config.runtime, AsyncRuntime::Builtin);
+        assert!(!should_use_cargo_bridge(Some(&with_builtin)));
+
+        assert!(
+            parse_manifest("[package]\nname = \"bad\"\n[async]\nruntime = \"invalid\"\n").is_err()
+        );
+    }
+
+    #[test]
+    fn synthesize_cargo_toml_injects_tokio_when_async_runtime_is_tokio() {
+        let root = temp_workspace("tokio-manifest");
+        let manifest = parse_manifest(
+            r#"
+[package]
+name = "tokio-demo"
+
+[async]
+runtime = "tokio"
+"#,
+        )
+        .unwrap();
+        let toml = synthesize_cargo_toml(&manifest, &root, None);
+        assert!(
+            toml.contains("tokio = { version = \"1\", features = [\"full\"] }"),
+            "expected synthesized Cargo.toml to include default tokio dep:\n{toml}"
+        );
+
+        // If user explicitly specifies tokio in [dependencies], do not duplicate it.
+        let custom = parse_manifest(
+            r#"
+[package]
+name = "tokio-custom"
+
+[async]
+runtime = "tokio"
+
+[dependencies]
+tokio = { version = "1.40", features = ["rt-multi-thread", "macros"] }
+"#,
+        )
+        .unwrap();
+        let custom_toml = synthesize_cargo_toml(&custom, &root, None);
+        assert_eq!(
+            custom_toml.matches("tokio =").count(),
+            1,
+            "expected explicit tokio dep not to be duplicated:\n{custom_toml}"
+        );
+        assert!(custom_toml.contains("version = \"1.40\""));
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

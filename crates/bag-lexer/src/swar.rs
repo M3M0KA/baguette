@@ -304,7 +304,7 @@ const fn kw_hash(b0: u8, b1: u8, blast: u8, len: usize) -> usize {
 
 const KW_TABLE: [KwEntry; 128] = {
     let mut table = [EMPTY_KW; 128];
-    let entries: [(&[u8], TokenKind); 41] = [
+    let entries: [(&[u8], TokenKind); 43] = [
         (b"def", TokenKind::KwDef),
         (b"struct", TokenKind::KwStruct),
         (b"enum", TokenKind::KwEnum),
@@ -346,6 +346,8 @@ const KW_TABLE: [KwEntry; 128] = {
         (b"self", TokenKind::KwSelf),
         (b"Self", TokenKind::KwSelfType),
         (b"let", TokenKind::KwLet),
+        (b"async", TokenKind::KwAsync),
+        (b"await", TokenKind::KwAwait),
     ];
     let mut i = 0;
     while i < entries.len() {
@@ -469,7 +471,7 @@ mod tests {
             "as", "if", "elif", "else", "while", "for", "in", "match", "break", "continue",
             "return", "pass", "raises", "raise", "try", "except", "finally", "with", "spawn",
             "unsafe", "rust", "and", "or", "not", "is", "true", "false", "None", "self", "Self",
-            "let",
+            "let", "async", "await",
         ];
         for kw in all_keywords {
             assert_eq!(

@@ -83,6 +83,7 @@ pub fn format_type(ty: &BirType) -> String {
                 format!("{name}[{}]", args.join(", "))
             }
         }
+        BirType::Future(output) => format!("Future[{}]", format_type(output)),
         BirType::Opaque(name) => name.clone(),
     }
 }
@@ -261,7 +262,8 @@ impl Printer {
     fn write_fn(&mut self, func: &BirFn) {
         self.pad();
         let vis = if func.is_pub { "pub " } else { "" };
-        let _ = write!(self.out, "{vis}fn {}", func.name);
+        let async_kw = if func.is_async { "async " } else { "" };
+        let _ = write!(self.out, "{vis}{async_kw}fn {}", func.name);
         if !func.generics.is_empty() {
             let _ = write!(self.out, "[{}]", format_generics(&func.generics));
         }
@@ -682,6 +684,7 @@ pub fn format_expr(expr: &BirExpr) -> String {
         BirExprKind::Ok(inner) => format!("Ok({})", format_expr(inner)),
         BirExprKind::Err(inner) => format!("Err({})", format_expr(inner)),
         BirExprKind::TryPropagate(inner) => format!("try?({})", format_expr(inner)),
+        BirExprKind::Await { inner } => format!("await({})", format_expr(inner)),
         BirExprKind::Raise(inner) => format!("raise({})", format_expr(inner)),
         BirExprKind::Range {
             start,

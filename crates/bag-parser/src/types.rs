@@ -178,7 +178,7 @@ impl Parser<'_, '_, '_> {
                 while self.eat(TokenKind::Dot).is_some()
                     || self.eat(TokenKind::ColonColon).is_some()
                 {
-                    if let Some((seg, sp)) = self.expect_ident() {
+                    if let Some((seg, sp)) = self.expect_ident_or_path_kw() {
                         path.push(seg);
                         end = sp;
                     } else {

@@ -1,0 +1,33 @@
+//! strict
+//! stdout: true
+//! stdout: true
+//! stdout: 350
+//! stdout: 150
+//! stdout: 500
+//! stdout: 750
+//! stdout: 125
+
+from std.path import Path
+from std.time import Duration
+
+def main():
+    # Non-Copy Path borrowed across two `/` operations with ZERO clones (strict mode)
+    base = Path.new("workspace")
+    p1 = base / "src"
+    p2 = base / "tests"
+    print(p1.as_str().ends_with("src"))
+    print(p2.as_str().ends_with("tests"))
+
+    # Copy Duration supporting +, -, *, reverse int * Duration, and /
+    d1 = Duration.from_millis(250)
+    d2 = Duration.from_millis(100)
+    sum_d = d1 + d2
+    diff_d = d1 - d2
+    scaled_r = d1 * 2
+    scaled_l = 3 * d1
+    half_d = d1 / 2
+    print(sum_d.as_millis())
+    print(diff_d.as_millis())
+    print(scaled_r.as_millis())
+    print(scaled_l.as_millis())
+    print(half_d.as_millis())

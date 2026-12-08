@@ -44,6 +44,7 @@ pub struct BagiProtocol {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BagiFn {
     pub name: String,
+    pub is_async: bool,
     pub generics: Vec<GenericParam>,
     pub params: Vec<(String, BorrowMode, BirType, bool)>,
     pub ret_ty: BirType,
@@ -104,6 +105,7 @@ impl BagiInterface {
                     .iter()
                     .map(|m| BagiFn {
                         name: m.name.clone(),
+                        is_async: false,
                         generics: m.generics.clone(),
                         params: m
                             .params
@@ -130,6 +132,7 @@ impl BagiInterface {
             .filter(|f| f.is_pub)
             .map(|f| BagiFn {
                 name: f.name.clone(),
+                is_async: f.is_async,
                 generics: f.generics.clone(),
                 params: f
                     .params
@@ -152,7 +155,8 @@ impl BagiInterface {
 }
 
 fn fmt_bagi_fn(f: &mut fmt::Formatter<'_>, func: &BagiFn, prefix: &str) -> fmt::Result {
-    write!(f, "{prefix}def {}", func.name)?;
+    let async_kw = if func.is_async { "async " } else { "" };
+    write!(f, "{prefix}{async_kw}def {}", func.name)?;
     if !func.generics.is_empty() {
         write!(f, "[{}]", format_generics(&func.generics))?;
     }

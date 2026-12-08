@@ -151,6 +151,28 @@ impl<'src, 'tok, 'diag> Parser<'src, 'tok, 'diag> {
         }
     }
 
+    /// Accepts an identifier or a contextual module/member keyword (`rust`, `async`) in
+    /// dotted module paths (`std.async`), member chains (`std.async.sleep_ms`), and qualified
+    /// type paths (`std.async.Task[int]`).
+    pub fn expect_ident_or_path_kw(&mut self) -> Option<(Symbol, Span)> {
+        match self.peek_kind() {
+            TokenKind::Ident => {
+                let tok = self.advance();
+                let sym = self.intern_span(tok.span);
+                Some((sym, tok.span))
+            }
+            TokenKind::KwRust => {
+                let tok = self.advance();
+                Some((self.arena.intern("rust"), tok.span))
+            }
+            TokenKind::KwAsync => {
+                let tok = self.advance();
+                Some((self.arena.intern("async"), tok.span))
+            }
+            _ => self.expect_ident(),
+        }
+    }
+
     #[inline]
     pub fn slice(&self, span: Span) -> &'src str {
         let start = (span.start as usize).min(self.source.len());
@@ -202,6 +224,7 @@ impl<'src, 'tok, 'diag> Parser<'src, 'tok, 'diag> {
         matches!(
             self.peek_kind(),
             TokenKind::KwPub
+                | TokenKind::KwAsync
                 | TokenKind::KwDef
                 | TokenKind::KwStruct
                 | TokenKind::KwEnum

@@ -4,11 +4,15 @@
 //! `bag-codegen-rust`) consult [`StdRegistry::global()`] so library domains can add modules,
 //! types, methods, functions, and constants in isolated domain files without editing the compiler.
 
+pub mod async_rt;
 pub mod collections;
 pub mod core;
 pub mod data;
+pub mod dataframe;
 pub mod http;
+pub mod ndarray;
 pub mod os_fs;
+pub mod parallel;
 pub mod sync_net;
 pub mod text_util;
 
@@ -121,6 +125,54 @@ pub struct StdConstSpec {
     pub ty: BirType,
 }
 
+/// Operator kinds supported for declarative stdlib operator overloading (M7-0).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum StdOpKind {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Neg,
+    Index,
+}
+
+/// Declarative specification of a binary, unary, or index operator on a stdlib type.
+///
+/// Argument passing convention (always in source-expression order):
+/// - Binary forward (`reverse == false`): `Self op rhs_ty` invokes `rust_fn(lhs: Self, rhs: rhs_ty)`
+///   with borrow modes `(lhs_mode, rhs_mode)`.
+/// - Binary reverse (`reverse == true`): `rhs_ty op Self` invokes `rust_fn(lhs: rhs_ty, rhs: Self)`
+///   with borrow modes `(lhs_mode, rhs_mode)` (so `2.0 - arr` passes `(2.0, &arr)` cleanly!).
+/// - Unary (`StdOpKind::Neg`, `rhs_ty == None`): `-Self` invokes `rust_fn(operand: Self)` with
+///   borrow mode `lhs_mode`.
+/// - Index (`StdOpKind::Index`): `Self[rhs_ty]` invokes `rust_fn(base: Self, index: rhs_ty)` with
+///   borrow modes `(lhs_mode, rhs_mode)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StdOpSpec {
+    pub op: StdOpKind,
+    pub rhs_ty: Option<BirType>,
+    pub ret_ty: BirType,
+    /// Rust function path relative to `bag_std::` (e.g. `"ndarray::add"`) or fully qualified
+    /// (e.g. `"bag_std::ndarray::add"`). Normalized via [`canonical_op_rust_path`].
+    pub rust_fn: &'static str,
+    pub lhs_mode: BorrowMode,
+    pub rhs_mode: BorrowMode,
+    /// When `true`, matches `rhs_ty op Self` (e.g. `2.0 * arr` in addition to `arr * 2.0`).
+    pub reverse: bool,
+}
+
+/// Normalizes a [`StdOpSpec::rust_fn`] path into a canonical `bag_std::...` Rust path.
+pub fn canonical_op_rust_path(rust_fn: &str) -> String {
+    if rust_fn.starts_with("bag_std::")
+        || rust_fn.starts_with("::")
+        || rust_fn.starts_with("std::")
+    {
+        rust_fn.to_owned()
+    } else {
+        format!("bag_std::{rust_fn}")
+    }
+}
+
 /// Specification of a type exported by a `std.<module>` namespace (or builtin extension methods).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StdTypeSpec {
@@ -136,6 +188,10 @@ pub struct StdTypeSpec {
     pub iter_elem: Option<BirType>,
     /// Element type accepted by `x in value` / `x not in value` (defaults to `iter_elem` if `None`).
     pub contains_elem: Option<BirType>,
+    /// Output type when this type is awaited via `await value` (e.g. `Task[T]` -> `Some(T)`).
+    pub future_output: Option<BirType>,
+    /// Declarative operator overloads (`+`, `-`, `*`, `/`, unary `-`, `a[i]`).
+    pub ops: Vec<StdOpSpec>,
     pub methods: Vec<StdMethodSpec>,
     pub static_methods: Vec<StdMethodSpec>,
     pub fields: Vec<StdFieldSpec>,
@@ -143,7 +199,7 @@ pub struct StdTypeSpec {
 
 impl StdTypeSpec {
     /// Creates a `StdTypeSpec` with standard defaults (`is_copy: false`, `is_clone: true`,
-    /// `is_debug: true`, `is_send: true`, non-iterable).
+    /// `is_debug: true`, `is_send: true`, non-iterable, non-awaitable, no operator overloads).
     pub fn new(name: impl Into<String>, rust_path: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -155,6 +211,8 @@ impl StdTypeSpec {
             is_send: true,
             iter_elem: None,
             contains_elem: None,
+            future_output: None,
+            ops: Vec::new(),
             methods: Vec::new(),
             static_methods: Vec::new(),
             fields: Vec::new(),
@@ -203,6 +261,8 @@ pub fn error_type_spec(name: &str) -> StdTypeSpec {
         is_send: true,
         iter_elem: None,
         contains_elem: None,
+        future_output: None,
+        ops: Vec::new(),
         fields: vec![StdFieldSpec::new("message", BirType::Str)],
         static_methods: vec![StdMethodSpec {
             name: "new".to_owned(),
@@ -236,6 +296,8 @@ pub struct StdRegistry {
     fn_by_rust_path: BTreeMap<String, (String, String)>,
     /// Index of canonical `Type::method` or `rust_path::method` -> `(type_name, static_method_name)`.
     static_by_rust_path: BTreeMap<String, (String, String)>,
+    /// Index of canonical operator `rust_fn` -> `(type_name, op_index)` for ownership/codegen lookup.
+    op_by_rust_path: BTreeMap<String, (String, usize)>,
 }
 
 impl StdRegistry {
@@ -255,6 +317,10 @@ impl StdRegistry {
         all_specs.extend(data::register());
         all_specs.extend(text_util::register());
         all_specs.extend(http::register());
+        all_specs.extend(async_rt::register());
+        all_specs.extend(ndarray::register());
+        all_specs.extend(dataframe::register());
+        all_specs.extend(parallel::register());
         Self::from_modules(all_specs)
     }
 
@@ -313,6 +379,7 @@ impl StdRegistry {
         self.type_modules.clear();
         self.fn_by_rust_path.clear();
         self.static_by_rust_path.clear();
+        self.op_by_rust_path.clear();
 
         for (mod_name, module) in &self.modules {
             for f in &module.functions {
@@ -352,6 +419,12 @@ impl StdRegistry {
                     format!("{ty_name}::{}", sm.name),
                     (ty_name.clone(), sm.name.clone()),
                 );
+            }
+            for (idx, op) in ty.ops.iter().enumerate() {
+                self.op_by_rust_path
+                    .insert(op.rust_fn.to_owned(), (ty_name.clone(), idx));
+                self.op_by_rust_path
+                    .insert(canonical_op_rust_path(op.rust_fn), (ty_name.clone(), idx));
             }
         }
     }
@@ -447,11 +520,139 @@ impl StdRegistry {
         Some((ty, method))
     }
 
+    /// Looks up a binary operator (`Add`, `Sub`, `Mul`, `Div`) matching `lhs_ty op rhs_ty`.
+    ///
+    /// Checks forward (`reverse: false`) specs on `lhs_ty` first, then reverse (`reverse: true`)
+    /// specs on `rhs_ty`.
+    pub fn find_binary_op(
+        &self,
+        op: StdOpKind,
+        lhs_ty: &BirType,
+        rhs_ty: &BirType,
+    ) -> Option<&StdOpSpec> {
+        let lhs = peel_bir_type(lhs_ty);
+        let rhs = peel_bir_type(rhs_ty);
+        if let BirType::Named { name, .. } = lhs {
+            if let Some(spec) = self.types.get(name) {
+                if let Some(found) = spec.ops.iter().find(|o| {
+                    o.op == op
+                        && !o.reverse
+                        && o.rhs_ty
+                            .as_ref()
+                            .is_some_and(|pat| bir_type_matches_pattern(pat, rhs))
+                }) {
+                    return Some(found);
+                }
+            }
+        }
+        if let BirType::Named { name, .. } = rhs {
+            if let Some(spec) = self.types.get(name) {
+                if let Some(found) = spec.ops.iter().find(|o| {
+                    o.op == op
+                        && o.reverse
+                        && o.rhs_ty
+                            .as_ref()
+                            .is_some_and(|pat| bir_type_matches_pattern(pat, lhs))
+                }) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    /// Looks up a unary operator (`Neg`) registered on `operand_ty`.
+    pub fn find_unary_op(&self, op: StdOpKind, operand_ty: &BirType) -> Option<&StdOpSpec> {
+        let BirType::Named { name, .. } = peel_bir_type(operand_ty) else {
+            return None;
+        };
+        self.types
+            .get(name)?
+            .ops
+            .iter()
+            .find(|o| o.op == op && o.rhs_ty.is_none())
+    }
+
+    /// Looks up an index operator (`base_ty[index_ty]`) registered on `base_ty`.
+    pub fn find_index_op(&self, base_ty: &BirType, index_ty: &BirType) -> Option<&StdOpSpec> {
+        let BirType::Named { name, .. } = peel_bir_type(base_ty) else {
+            return None;
+        };
+        let idx = peel_bir_type(index_ty);
+        self.types.get(name)?.ops.iter().find(|o| {
+            o.op == StdOpKind::Index
+                && !o.reverse
+                && o.rhs_ty
+                    .as_ref()
+                    .is_some_and(|pat| bir_type_matches_pattern(pat, idx))
+        })
+    }
+
+    /// Looks up a [`StdOpSpec`] by its short or canonical Rust function path.
+    pub fn find_op_by_rust_path(&self, path: &str) -> Option<&StdOpSpec> {
+        let (ty_name, idx) = self.op_by_rust_path.get(path)?;
+        self.types.get(ty_name)?.ops.get(*idx)
+    }
+
     /// Returns the list of all standard error type names registered in `std.errors`.
     pub fn standard_error_names(&self) -> Vec<&str> {
         self.get_module("errors")
             .map(|m| m.types.iter().map(|t| t.name.as_str()).collect())
             .unwrap_or_default()
+    }
+}
+
+fn peel_bir_type(mut ty: &BirType) -> &BirType {
+    loop {
+        match ty {
+            BirType::Ref { inner, .. } | BirType::SmartPtr { inner, .. } => ty = inner,
+            _ => return ty,
+        }
+    }
+}
+
+fn bir_type_matches_pattern(pattern: &BirType, actual: &BirType) -> bool {
+    match (pattern, actual) {
+        (BirType::TypeParam { .. }, _) => true,
+        (
+            BirType::Named {
+                name: pn,
+                type_args: pa,
+            },
+            BirType::Named {
+                name: an,
+                type_args: aa,
+            },
+        ) => {
+            pn == an
+                && pa.len() == aa.len()
+                && pa
+                    .iter()
+                    .zip(aa.iter())
+                    .all(|(p, a)| bir_type_matches_pattern(p, a))
+        }
+        (BirType::Option(p), BirType::Option(a)) | (BirType::List(p), BirType::List(a)) => {
+            bir_type_matches_pattern(p, a)
+        }
+        (BirType::Future(p), BirType::Future(a)) => bir_type_matches_pattern(p, a),
+        (
+            BirType::Dict {
+                key: pk,
+                value: pv,
+            },
+            BirType::Dict {
+                key: ak,
+                value: av,
+            },
+        ) => bir_type_matches_pattern(pk, ak) && bir_type_matches_pattern(pv, av),
+        (BirType::Tuple(ps), BirType::Tuple(as_)) => {
+            ps.len() == as_.len()
+                && ps
+                    .iter()
+                    .zip(as_.iter())
+                    .all(|(p, a)| bir_type_matches_pattern(p, a))
+        }
+        _ => pattern == actual,
     }
 }
 
@@ -467,6 +668,20 @@ fn merge_type_spec(existing: &mut StdTypeSpec, incoming: StdTypeSpec) {
     }
     if existing.contains_elem.is_none() && incoming.contains_elem.is_some() {
         existing.contains_elem = incoming.contains_elem;
+    }
+    if existing.future_output.is_none() && incoming.future_output.is_some() {
+        existing.future_output = incoming.future_output;
+    }
+    for op in incoming.ops {
+        if let Some(eo) = existing
+            .ops
+            .iter_mut()
+            .find(|x| x.op == op.op && x.rhs_ty == op.rhs_ty && x.reverse == op.reverse)
+        {
+            *eo = op;
+        } else {
+            existing.ops.push(op);
+        }
     }
     for m in incoming.methods {
         if let Some(em) = existing.methods.iter_mut().find(|x| x.name == m.name) {
@@ -548,6 +763,8 @@ mod tests {
                 is_send: true,
                 iter_elem: None,
                 contains_elem: None,
+                future_output: None,
+                ops: vec![],
                 methods: vec![StdMethodSpec {
                     name: "as_str".into(),
                     rust_name: "as_str".into(),
@@ -583,6 +800,8 @@ mod tests {
                 is_send: true,
                 iter_elem: None,
                 contains_elem: None,
+                future_output: None,
+                ops: vec![],
                 methods: vec![StdMethodSpec {
                     name: "exists".into(),
                     rust_name: "exists".into(),
@@ -651,5 +870,112 @@ mod tests {
         assert!(owner.iter_elem.is_some());
         assert!(!reg.find_type("Receiver").unwrap().is_clone);
         assert!(!reg.find_type("Receiver").unwrap().is_debug);
+    }
+
+    #[test]
+    fn supports_declarative_ops_forward_reverse_unary_index_and_future_output() {
+        let arr_ty = ty_named("VecLike", vec![]);
+        let mut arr = StdTypeSpec::new("VecLike", "bag_std::test::VecLike");
+        arr.ops = vec![
+            StdOpSpec {
+                op: StdOpKind::Add,
+                rhs_ty: Some(arr_ty.clone()),
+                ret_ty: arr_ty.clone(),
+                rust_fn: "test::vec_add",
+                lhs_mode: BorrowMode::SharedRef,
+                rhs_mode: BorrowMode::SharedRef,
+                reverse: false,
+            },
+            StdOpSpec {
+                op: StdOpKind::Mul,
+                rhs_ty: Some(BirType::F64),
+                ret_ty: arr_ty.clone(),
+                rust_fn: "test::vec_mul_scalar",
+                lhs_mode: BorrowMode::SharedRef,
+                rhs_mode: BorrowMode::Owned,
+                reverse: false,
+            },
+            StdOpSpec {
+                op: StdOpKind::Mul,
+                rhs_ty: Some(BirType::F64),
+                ret_ty: arr_ty.clone(),
+                rust_fn: "test::scalar_mul_vec",
+                lhs_mode: BorrowMode::Owned,
+                rhs_mode: BorrowMode::SharedRef,
+                reverse: true,
+            },
+            StdOpSpec {
+                op: StdOpKind::Neg,
+                rhs_ty: None,
+                ret_ty: arr_ty.clone(),
+                rust_fn: "test::vec_neg",
+                lhs_mode: BorrowMode::SharedRef,
+                rhs_mode: BorrowMode::Owned,
+                reverse: false,
+            },
+            StdOpSpec {
+                op: StdOpKind::Index,
+                rhs_ty: Some(BirType::I32),
+                ret_ty: BirType::F64,
+                rust_fn: "test::vec_get",
+                lhs_mode: BorrowMode::SharedRef,
+                rhs_mode: BorrowMode::Owned,
+                reverse: false,
+            },
+        ];
+
+        let t = ty_param(0, "T");
+        let mut task = StdTypeSpec::new("TaskLike", "bag_std::async_rt::TaskLike");
+        task.type_params = vec!["T".into()];
+        task.future_output = Some(t.clone());
+
+        let reg = StdRegistry::from_modules(vec![StdModuleSpec {
+            name: "testmod".into(),
+            rust_module: "bag_std::test".into(),
+            types: vec![arr, task],
+            functions: vec![],
+            consts: vec![],
+        }]);
+
+        let add = reg
+            .find_binary_op(StdOpKind::Add, &arr_ty, &arr_ty)
+            .expect("forward Add");
+        assert_eq!(add.rust_fn, "test::vec_add");
+        assert_eq!(add.lhs_mode, BorrowMode::SharedRef);
+        assert_eq!(add.rhs_mode, BorrowMode::SharedRef);
+
+        let fwd_mul = reg
+            .find_binary_op(StdOpKind::Mul, &arr_ty, &BirType::F64)
+            .expect("forward Mul");
+        assert_eq!(fwd_mul.rust_fn, "test::vec_mul_scalar");
+
+        let rev_mul = reg
+            .find_binary_op(StdOpKind::Mul, &BirType::F64, &arr_ty)
+            .expect("reverse Mul");
+        assert_eq!(rev_mul.rust_fn, "test::scalar_mul_vec");
+        assert!(rev_mul.reverse);
+        assert_eq!(rev_mul.lhs_mode, BorrowMode::Owned);
+        assert_eq!(rev_mul.rhs_mode, BorrowMode::SharedRef);
+
+        let neg = reg
+            .find_unary_op(StdOpKind::Neg, &arr_ty)
+            .expect("unary Neg");
+        assert_eq!(neg.rust_fn, "test::vec_neg");
+
+        let idx = reg
+            .find_index_op(&arr_ty, &BirType::I32)
+            .expect("Index op");
+        assert_eq!(idx.rust_fn, "test::vec_get");
+        assert_eq!(idx.ret_ty, BirType::F64);
+
+        let by_path = reg
+            .find_op_by_rust_path("bag_std::test::scalar_mul_vec")
+            .expect("canonical path lookup");
+        assert_eq!(by_path.rust_fn, "test::scalar_mul_vec");
+
+        assert_eq!(
+            reg.find_type("TaskLike").unwrap().future_output,
+            Some(t)
+        );
     }
 }
