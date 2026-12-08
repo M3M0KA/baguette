@@ -1,0 +1,59 @@
+//! stdout: roundtrip-ok
+//! stdout: Alice 2 99.5
+//! stdout: Active
+//! stdout: none-ok
+//! stdout: error-caught
+
+enum Status:
+    Active
+    Paused(reason: str)
+
+struct Item:
+    name: str
+    qty: int
+
+struct Order:
+    customer: str
+    items: [Item]
+    discount: f64?
+    note: str?
+    status: Status
+
+def roundtrip_order(o: Order) -> Order raises JsonError:
+    raw = o.to_json()
+    return Order.from_json(raw)
+
+def parse_bad_order() -> Order raises JsonError:
+    return Order.from_json("{\"customer\": \"Alice\", \"items\": [1, 2,]}")
+
+def main():
+    order = Order(
+        "Alice",
+        [Item("Baguette", 2), Item("Croissant", 3)],
+        Some(99.5),
+        None,
+        Status.Active,
+    )
+    try:
+        o2 = roundtrip_order(order)
+        print("roundtrip-ok")
+        disc = 0.0
+        match o2.discount:
+            Some(d): disc = d
+            None: disc = -1.0
+        print(f"{o2.customer} {len(o2.items)} {disc}")
+        match o2.status:
+            Status.Active: print("Active")
+            Status.Paused(r): print(r)
+        match o2.note:
+            Some(s): print(s)
+            None: print("none-ok")
+    except JsonError as e:
+        print(e.message)
+
+    try:
+        _ = parse_bad_order()
+        print("unexpected")
+    except JsonError as e:
+        if len(e.message) > 0:
+            print("error-caught")
