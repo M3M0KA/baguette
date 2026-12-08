@@ -1,0 +1,67 @@
+//! stdout: sample.txt
+//! stdout: sample
+//! stdout: txt
+//! stdout: md
+//! stdout: has_parent=true
+//! stdout: none_parent=true
+//! stdout: exists=true
+//! stdout: is_dir=true
+//! stdout: is_file=true
+//! stdout: cleaned=true
+
+import std.fs
+import std.os
+import std.path
+from std.path import Path
+
+def cleanup(root_str: str):
+    try:
+        std.fs.remove_dir_all(root_str)
+    except IoError:
+        pass
+
+def main():
+    let tmp = Path.new(std.fs.temp_dir())
+    let root = tmp.join(f"bag_m6_path_{std.os.pid()}")
+    let root_str = root.as_str()
+    cleanup(root_str)
+
+    try:
+        std.fs.create_dir_all(root_str)
+        let fpath = root.join("sample.txt")
+        std.fs.write(fpath.as_str(), "hello path")
+
+        match fpath.file_name():
+            Some(n): print(n)
+            None: print("missing")
+
+        match fpath.stem():
+            Some(s): print(s)
+            None: print("missing")
+
+        match fpath.extension():
+            Some(ext): print(ext)
+            None: print("missing")
+
+        let md = fpath.with_extension("md")
+        match md.extension():
+            Some(ext): print(ext)
+            None: print("missing")
+
+        match fpath.parent():
+            Some(p): print(f"has_parent={p.as_str() == root_str}")
+            None: print("has_parent=false")
+
+        let bare = std.path.Path.new("bare_name")
+        match bare.parent():
+            Some(_): print("none_parent=false")
+            None: print("none_parent=true")
+
+        print(f"exists={fpath.exists()}")
+        print(f"is_dir={root.is_dir()}")
+        print(f"is_file={fpath.is_file()}")
+    except IoError as e:
+        print(e.message)
+
+    cleanup(root_str)
+    print(f"cleaned={not root.exists()}")

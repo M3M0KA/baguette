@@ -1,0 +1,35 @@
+//! stdout: shell_success=true
+//! stdout: shell_status=0
+//! stdout: shell_method_ok=true
+//! stdout: shell_out_ok=true
+//! stdout: run_ok=true
+//! stdout: proc_err_caught=true
+
+import std.os
+import std.process
+
+def main():
+    try:
+        let out = std.process.shell("echo baguette_shell_ok")
+        print(f"shell_success={out.success}")
+        print(f"shell_status={out.status}")
+        print(f"shell_method_ok={out.success() and out.status() == 0}")
+        let out_ok = out.stdout.contains("baguette_shell_ok") and out.stdout().contains("baguette_shell_ok") and len(out.stderr) >= 0 and len(out.stderr()) >= 0
+        print(f"shell_out_ok={out_ok}")
+
+        if std.os.platform() == "windows":
+            let r = std.process.run("cmd", ["/C", "echo", "baguette_run_ok"])
+            let r_ok = r.success and r.stdout.contains("baguette_run_ok")
+            print(f"run_ok={r_ok}")
+        else:
+            let r = std.process.run("echo", ["baguette_run_ok"])
+            let r_ok = r.success and r.stdout.contains("baguette_run_ok")
+            print(f"run_ok={r_ok}")
+    except ProcessError as e:
+        print(e.message)
+
+    try:
+        _ = std.process.run("__definitely_missing_baguette_proc_xyz__", [])
+        print("proc_err_caught=false")
+    except ProcessError as e:
+        print(f"proc_err_caught={len(e.message) > 0}")

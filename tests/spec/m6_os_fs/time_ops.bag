@@ -1,0 +1,28 @@
+//! stdout: ms_ok=true
+//! stdout: secs_ok=true
+//! stdout: secs_f64_ok=true
+//! stdout: elapsed_ok=true
+//! stdout: unix_secs_ok=true
+//! stdout: unix_ms_ok=true
+
+import std.time
+from std.time import Duration, Instant
+
+def main():
+    let d1 = Duration.from_millis(25)
+    let d2 = Duration.from_secs(2)
+    print(f"ms_ok={d1.as_millis() == 25}")
+    print(f"secs_ok={d2.as_millis() == 2000}")
+    print(f"secs_f64_ok={d2.as_secs_f64() > 1.9 and d2.as_secs_f64() < 2.1}")
+
+    let t0 = Instant.now()
+    std.time.sleep_ms(10)
+    std.time.sleep(Duration.from_millis(5))
+    let ems = t0.elapsed_ms()
+    let ed = t0.elapsed()
+    print(f"elapsed_ok={ems >= 0 and ed.as_millis() >= 0}")
+
+    let ts_s = std.time.unix_timestamp_secs()
+    let ts_ms = std.time.unix_timestamp_ms()
+    print(f"unix_secs_ok={ts_s > 1700000000}")
+    print(f"unix_ms_ok={ts_ms >= ts_s * 1000}")
