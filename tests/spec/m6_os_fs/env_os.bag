@@ -1,0 +1,49 @@
+//! stdout: var_set=bag_val
+//! stdout: vars_has=true
+//! stdout: var_removed=true
+//! stdout: args_nonempty=true
+//! stdout: cwd_nonempty=true
+//! stdout: home_ok=true
+//! stdout: platform_ok=true
+//! stdout: arch_ok=true
+//! stdout: pid_ok=true
+//! stdout: cpus_ok=true
+
+import std.env
+import std.os
+
+def main():
+    let key = f"BAG_M6_TEST_ENV_{std.os.pid()}"
+    std.env.set_var(key, "bag_val")
+    match std.env.var(key):
+        Some(v): print(f"var_set={v}")
+        None: print("var_set=missing")
+
+    let all_vars = std.env.vars()
+    print(f"vars_has={all_vars.contains_key(key)}")
+
+    std.env.remove_var(key)
+    match std.env.var(key):
+        Some(_): print("var_removed=false")
+        None: print("var_removed=true")
+
+    let argv = std.env.args()
+    print(f"args_nonempty={len(argv) >= 1}")
+
+    try:
+        let cwd = std.env.current_dir()
+        print(f"cwd_nonempty={len(cwd) > 0}")
+    except IoError as e:
+        print(e.message)
+
+    match std.env.home_dir():
+        Some(h): print(f"home_ok={len(h) > 0}")
+        None: print("home_ok=false")
+
+    let plat = std.os.platform()
+    let plat_ok = plat == "windows" or plat == "linux" or plat == "macos"
+    print(f"platform_ok={plat_ok}")
+    print(f"arch_ok={len(std.os.arch()) > 0}")
+    print(f"pid_ok={std.os.pid() > 0}")
+    print(f"cpus_ok={std.os.cpus() >= 1}")
+    std.os.exit(0)

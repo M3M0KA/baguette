@@ -1,0 +1,72 @@
+//! stdout: dir_ok=true
+//! stdout: line_count=2
+//! stdout: lines=alpha|beta
+//! stdout: size_ok=true
+//! stdout: copy_ok=true
+//! stdout: rename_ok=true
+//! stdout: read_dir_ok=true
+//! stdout: walk_ok=true
+//! stdout: rm_file_ok=true
+//! stdout: io_err_caught=true
+//! stdout: cleaned=true
+
+import std.fs
+import std.os
+from std.path import Path
+
+def cleanup(root_str: str):
+    try:
+        std.fs.remove_dir_all(root_str)
+    except IoError:
+        pass
+
+def main():
+    let base = Path.new(std.fs.temp_dir()).join(f"bag_m6_fs_{std.os.pid()}")
+    let base_str = base.as_str()
+    cleanup(base_str)
+
+    try:
+        let sub = base.join("sub").join("deep")
+        std.fs.create_dir_all(sub.as_str())
+        let single = base.join("single")
+        std.fs.create_dir(single.as_str())
+        print(f"dir_ok={std.fs.is_dir(sub.as_str()) and std.fs.is_dir(single.as_str())}")
+
+        let f1 = sub.join("notes.txt")
+        std.fs.write(f1.as_str(), "alpha\n")
+        std.fs.append(f1.as_str(), "beta\n")
+        let lines = std.fs.read_lines(f1.as_str())
+        print(f"line_count={len(lines)}")
+        print(f"lines={lines[0]}|{lines[1]}")
+
+        let sz = std.fs.file_size(f1.as_str())
+        print(f"size_ok={sz > 0 and std.fs.is_file(f1.as_str())}")
+
+        let f2 = sub.join("copy.txt")
+        let copied = std.fs.copy(f1.as_str(), f2.as_str())
+        print(f"copy_ok={copied == sz and std.fs.exists(f2.as_str())}")
+
+        let f3 = sub.join("moved.txt")
+        std.fs.rename(f2.as_str(), f3.as_str())
+        print(f"rename_ok={not std.fs.exists(f2.as_str()) and std.fs.exists(f3.as_str())}")
+
+        let entries = std.fs.read_dir(sub.as_str())
+        print(f"read_dir_ok={len(entries) == 2}")
+
+        let walked = std.fs.walk(base_str)
+        print(f"walk_ok={len(walked) >= 5}")
+
+        std.fs.remove_file(f3.as_str())
+        print(f"rm_file_ok={not std.fs.exists(f3.as_str())}")
+    except IoError as e:
+        print(e.message)
+
+    try:
+        _ = std.fs.read_lines(base.join("does_not_exist.txt").as_str())
+        print("io_err_caught=false")
+    except IoError as e:
+        print(f"io_err_caught={len(e.message) > 0}")
+
+    std.fs.eprint("m6_os_fs fs_ops stderr smoke")
+    cleanup(base_str)
+    print(f"cleaned={not std.fs.exists(base_str)}")
