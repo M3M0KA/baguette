@@ -18,8 +18,41 @@ pub fn fnv1a_64(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Computes a deterministic build fingerprint over emitted Rust source, `rustc` flags, and target output.
-pub fn compute_build_hash(rust_source: &str, rustc_args: &[String], output_path: &Path) -> u64 {
+/// PGO mode included in incremental build cache keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PgoCacheMode {
+    #[default]
+    None,
+    Generate {
+        dir: PathBuf,
+    },
+    Use {
+        profdata_path: PathBuf,
+        profdata_hash: u64,
+    },
+}
+
+/// Full configuration fingerprint for incremental build caching.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildCacheKey<'a> {
+    pub source: &'a str,
+    pub tool_args: &'a [String],
+    pub output_path: &'a Path,
+    pub backend: &'a str,
+    pub cranelift: bool,
+    pub pgo: PgoCacheMode,
+    pub emit_llvm_ir: bool,
+}
+
+/// Computes the 64-bit FNV-1a hash of a file's contents on disk.
+pub fn hash_file_contents(path: &Path) -> io::Result<u64> {
+    let bytes = fs::read(path)?;
+    Ok(fnv1a_64(&bytes))
+}
+
+/// Computes a deterministic build fingerprint over emitted source, tool flags, target output,
+/// backend, Cranelift toggle, LLVM IR emission flag, and PGO mode/profdata hash.
+pub fn compute_build_hash_for_key(key: &BuildCacheKey<'_>) -> u64 {
     let mut hash = FNV1A_OFFSET_BASIS;
     let mut feed = |data: &[u8]| {
         for &b in data {
@@ -30,12 +63,47 @@ pub fn compute_build_hash(rust_source: &str, rustc_args: &[String], output_path:
         hash = hash.wrapping_mul(FNV1A_PRIME);
     };
 
-    feed(rust_source.as_bytes());
-    for arg in rustc_args {
+    feed(key.source.as_bytes());
+    for arg in key.tool_args {
         feed(arg.as_bytes());
     }
-    feed(output_path.to_string_lossy().as_bytes());
+    feed(key.output_path.to_string_lossy().as_bytes());
+    feed(key.backend.as_bytes());
+    feed(if key.cranelift { b"cranelift=1" } else { b"cranelift=0" });
+    feed(if key.emit_llvm_ir {
+        b"emit_llvm_ir=1"
+    } else {
+        b"emit_llvm_ir=0"
+    });
+    match &key.pgo {
+        PgoCacheMode::None => feed(b"pgo=none"),
+        PgoCacheMode::Generate { dir } => {
+            feed(b"pgo=generate");
+            feed(dir.to_string_lossy().as_bytes());
+        }
+        PgoCacheMode::Use {
+            profdata_path,
+            profdata_hash,
+        } => {
+            feed(b"pgo=use");
+            feed(profdata_path.to_string_lossy().as_bytes());
+            feed(&profdata_hash.to_le_bytes());
+        }
+    }
     hash
+}
+
+/// Computes a deterministic build fingerprint over emitted Rust source, `rustc` flags, and target output.
+pub fn compute_build_hash(rust_source: &str, rustc_args: &[String], output_path: &Path) -> u64 {
+    compute_build_hash_for_key(&BuildCacheKey {
+        source: rust_source,
+        tool_args: rustc_args,
+        output_path,
+        backend: "rust",
+        cranelift: false,
+        pgo: PgoCacheMode::None,
+        emit_llvm_ir: false,
+    })
 }
 
 /// File-backed incremental build cache storing `<artifact>.baghash` stamps in a cache directory.
@@ -64,8 +132,23 @@ impl IncrementalCache {
 
     /// Returns `true` if `artifact` already exists on disk and matches `content_hash`.
     pub fn is_hit(&self, artifact: &Path, content_hash: u64) -> bool {
+        self.is_hit_with_extra(artifact, content_hash, None)
+    }
+
+    /// Returns `true` if `artifact` (and optional `extra_artifact`) exist on disk and match `content_hash`.
+    pub fn is_hit_with_extra(
+        &self,
+        artifact: &Path,
+        content_hash: u64,
+        extra_artifact: Option<&Path>,
+    ) -> bool {
         if !artifact.is_file() {
             return false;
+        }
+        if let Some(extra) = extra_artifact {
+            if !extra.is_file() {
+                return false;
+            }
         }
         let stamp = self.stamp_path(artifact);
         let Ok(contents) = fs::read_to_string(stamp) else {
@@ -131,5 +214,55 @@ mod tests {
         assert!(!cache.is_hit(&artifact, h2));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn build_cache_key_differentiates_backend_cranelift_ir_and_pgo() {
+        let out = Path::new("app.exe");
+        let base = BuildCacheKey {
+            source: "fn main() {}",
+            tool_args: &[],
+            output_path: out,
+            backend: "rust",
+            cranelift: false,
+            pgo: PgoCacheMode::None,
+            emit_llvm_ir: false,
+        };
+        let h_base = compute_build_hash_for_key(&base);
+
+        let mut llvm_key = base.clone();
+        llvm_key.backend = "llvm";
+        assert_ne!(h_base, compute_build_hash_for_key(&llvm_key));
+
+        let mut cranelift_key = base.clone();
+        cranelift_key.cranelift = true;
+        assert_ne!(h_base, compute_build_hash_for_key(&cranelift_key));
+
+        let mut ir_key = base.clone();
+        ir_key.emit_llvm_ir = true;
+        assert_ne!(h_base, compute_build_hash_for_key(&ir_key));
+
+        let mut pgo_gen_key = base.clone();
+        pgo_gen_key.pgo = PgoCacheMode::Generate {
+            dir: PathBuf::from("pgo-data"),
+        };
+        let h_pgo_gen = compute_build_hash_for_key(&pgo_gen_key);
+        assert_ne!(h_base, h_pgo_gen);
+
+        let mut pgo_use_1 = base.clone();
+        pgo_use_1.pgo = PgoCacheMode::Use {
+            profdata_path: PathBuf::from("merged.profdata"),
+            profdata_hash: 111,
+        };
+        let h_pgo_use_1 = compute_build_hash_for_key(&pgo_use_1);
+        assert_ne!(h_base, h_pgo_use_1);
+        assert_ne!(h_pgo_gen, h_pgo_use_1);
+
+        let mut pgo_use_2 = base;
+        pgo_use_2.pgo = PgoCacheMode::Use {
+            profdata_path: PathBuf::from("merged.profdata"),
+            profdata_hash: 222,
+        };
+        assert_ne!(h_pgo_use_1, compute_build_hash_for_key(&pgo_use_2));
     }
 }
