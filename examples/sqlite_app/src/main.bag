@@ -1,0 +1,58 @@
+import rust.rusqlite as sqlite
+
+def seed_and_query_scores() -> int:
+    let total_score: int = rust: """
+    {
+        let conn = sqlite::Connection::open_in_memory()
+            .expect("failed to open in-memory SQLite database");
+
+        conn.execute_batch(
+            "CREATE TABLE users (
+                id    INTEGER PRIMARY KEY,
+                name  TEXT NOT NULL,
+                role  TEXT NOT NULL,
+                score INTEGER NOT NULL
+            );"
+        ).expect("failed to create users table");
+
+        let rows_to_insert = [
+            ("Ada", "kernel", 98),
+            ("Grace", "compiler", 95),
+            ("Linus", "runtime", 92),
+            ("Barbara", "systems", 97),
+        ];
+        for (name, role, score) in rows_to_insert {
+            conn.execute(
+                "INSERT INTO users (name, role, score) VALUES (?1, ?2, ?3)",
+                sqlite::params![name, role, score],
+            ).expect("failed to insert user row");
+        }
+
+        let mut stmt = conn
+            .prepare("SELECT id, name, role, score FROM users WHERE score >= ?1 ORDER BY score DESC, id ASC")
+            .expect("failed to prepare query");
+        let rows = stmt
+            .query_map([95_i32], |row| {
+                Ok((
+                    row.get::<_, i32>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i32>(3)?,
+                ))
+            })
+            .expect("failed to execute query");
+
+        let mut sum = 0_i32;
+        for item in rows {
+            let (id, name, role, score) = item.expect("failed to decode row");
+            println!("#{id} {name} [{role}] score={score}");
+            sum += score;
+        }
+        sum
+    }
+    """
+    return total_score
+
+def main():
+    let total = seed_and_query_scores()
+    print(f"top_users_total_score={total}")

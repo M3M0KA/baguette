@@ -1,37 +1,58 @@
 # Baguette Performance Benchmarks (`bench/`)
 
-This directory tracks compiler throughput and runtime performance targets across lanes A, B, E,
-and G.
+This directory tracks Baguette's runtime performance parity against hand-written `rustc -O`
+(`opt-level=3`, `lto=fat`, `codegen-units=1`) reference baselines.
 
-## Performance Targets
+## Performance Target
 
-| Component | Target | Measurement Method | Owner |
-|---|---|---|---|
-| **Lexer (`bag-lexer`)** | **≥ 1 GB/s** | Byte throughput (`bytes / elapsed`) over synthetic and real `.bag` corpora (both `indent` and `braces` modes, ASCII + UTF-8) | Lane A / G |
-| **Parser (`bag-parser`)** | **≥ 2M lines/s** | Lines per second from pre-lexed token slices into `AstArena` | Lane B / G |
-| **Runtime (transpiled Rust)** | **≤ 5% overhead vs hand-written Rust** | Wall-clock time compiled with `--release` (`lto = "fat"`, `codegen-units = 1`, `target-cpu=native`) | Lane E / G |
+| Component | Target | Measurement Method |
+|---|---|---|
+| **Runtime (`bag build --release`)** | **≤ 5% overhead vs `rustc -O`** | Median wall-clock time across 5 runs (1 warmup), verified for identical stdout |
 
-## Planned Directory Layout
+## Benchmark Suites (`bench/programs/`)
 
-```text
-bench/
-  README.md
-  lexer/        # Throughput harnesses + corpus generator (Lane A / G)
-  parser/       # Token-stream -> AstArena throughput benchmarks (Lane B / G)
-  runtime/      # Paired *.bag and *.rs micro/macro benchmarks (Lane G):
-                #   - fib (recursive calls)
-                #   - nbody / mandelbrot (f64 loops)
-                #   - wordcount (str, HashMap, borrows vs clones)
-                #   - tree_sum (recursive Box<Node> traversal)
-                #   - parallel_sum (spawn + Arc/Mutex vs channels)
+### Core Suite (`-Suite core`, M1–M4)
+
+| Benchmark | Workload | Notes |
+|---|---|---|
+| `fib_rec` | Recursive `fib(40)` | Function-call overhead and integer recursion |
+| `sieve` | Sieve of Eratosthenes up to `2,000,000` | Tight `Vec`/`List` indexing and branch loops |
+| `struct_transform` | 50,000,000 `Vec3` step transforms | Struct value passing and floating-point arithmetic (see caveat below) |
+| `vec_sum` | 10,000,000 `i64` list sum | Contiguous allocation and sequential reduction |
+
+> **Caveat on `struct_transform.rs`:** `bench/programs/struct_transform.rs` retains
+> `#[inline(never)]` on `fn step(...)` so LLVM cannot fold/eliminate the 50M-iteration loop into
+> a constant, whereas `struct_transform.bag` emits a plain `fn step(...)` that `rustc` inlines
+> inside the loop. As a result, `struct_transform.bag` measures ~70% faster than the
+> `#[inline(never)]` Rust reference baseline while producing identical stdout (`0.000000`).
+
+### M7 Suite (`-Suite m7`, Runtime & Standard Library)
+
+| Benchmark | Workload | Domain Exercised |
+|---|---|---|
+| `m7_matmul` | 10× dense `256×256` `f64` matrix multiplication | `std.ndarray` (`NdArray.arange`, `reshape`, `transpose`, tiled `i-k-j` `matmul`, `sum`, `*`) |
+| `m7_dataframe_etl` | 100,000-row columnar filter + `group_by` `sum`/`mean` | `std.dataframe` (`Series`, `DataFrame.from_series`, `filter_gt_f64`, `group_by`) |
+| `m7_async_fanout` | 1,000 concurrent async compute tasks + `join_all` | `std.async` (`async def`, `await`, `spawn_task`, `join_all` multi-threaded executor) |
+| `m7_par_map_sum` | 50,000,000-element parallel map-reduce (`(x * x) % 997`) | `std.parallel` (`par_range_sum` over `std::thread::scope`) |
+
+## Running Benchmarks
+
+```powershell
+# Run all 8 benchmarks (core + M7) against target\release\bag.exe
+.\bench\run_benchmarks.ps1
+
+# Run only core M1-M4 benchmarks or only M7 benchmarks
+.\bench\run_benchmarks.ps1 -Suite core
+.\bench\run_benchmarks.ps1 -Suite m7
+
+# Customize iterations or Baguette binary path
+.\bench\run_benchmarks.ps1 -Suite all -Iterations 7 -Warmup 2 -BagBin .\target\release\bag.exe
 ```
 
 ## Benchmark Rules
 
 1. Always report hardware, `rustc --version`, and exact release flags alongside numbers.
-2. Lexer benchmarks must measure zero-copy tokenization only (exclude disk I/O).
-3. Runtime benchmarks must verify identical stdout between the `.bag` and reference `.rs` binaries
+2. Runtime benchmarks must verify identical stdout between the `.bag` and reference `.rs` binaries
    before recording timings.
-4. Any implicit clone (`implicit-clone`) or smart pointer (`implicit-pointer`) inserted in a
-   runtime benchmark must be audited; `--strict` builds should be benchmarked alongside default
-   builds.
+3. Temporary executables are created in `$env:TEMP\bag_bench_<pid>` and cleaned up automatically
+   so the working tree remains clean.

@@ -1,0 +1,22 @@
+from std.ndarray import NdArray
+
+def main():
+    # Synthetic linear data: y = 2.5 * x + 1.0 (zero external dependencies)
+    let n = 100
+    let x = NdArray.linspace(0.0, 1.0, n).reshape([n, 1])
+    let y = 2.5 * x + 1.0
+
+    # Initialize trainable parameters
+    let w = NdArray.zeros([1, 1])
+    let b: f64 = 0.0
+    let lr: f64 = 0.1
+    for _ in 0..800:
+        let pred = x.matmul(w) + b
+        let err = pred - y
+        let grad_w = x.transpose().matmul(err) * (2.0 / n as f64)
+        let grad_b = 2.0 * err.mean()
+        w = w - grad_w * lr
+        b = b - grad_b * lr
+    let final_loss = x.matmul(w) + b - y
+    let mse = (final_loss * final_loss).mean()
+    print(f"w={w.at(0):.3} b={b:.3} mse={mse:.6}")
