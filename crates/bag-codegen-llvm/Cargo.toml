@@ -10,5 +10,14 @@ bag-span.workspace = true
 bag-diag.workspace = true
 bag-bir.workspace = true
 
+[dev-dependencies]
+bag-bir-fixtures = { path = "../../tests/bir-fixtures" }
+bag-lexer.workspace = true
+bag-parser.workspace = true
+bag-resolve.workspace = true
+bag-types.workspace = true
+bag-lower.workspace = true
+bag-ownership.workspace = true
+
 [lints]
 workspace = true
