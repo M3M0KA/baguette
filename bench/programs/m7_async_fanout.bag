@@ -3,7 +3,7 @@ from std.async import Task, spawn_task, join_all
 async def compute_task(id: int) -> i64:
     let acc: i64 = 0
     let base = id as i64
-    for j in 0..5000:
+    for j in 0..25000:
         acc += (base * 131 + j as i64) % 997
     return acc
 

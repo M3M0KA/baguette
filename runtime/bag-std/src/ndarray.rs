@@ -333,17 +333,32 @@ fn matmul_blocked_kernel(a: &[f64], b: &[f64], c: &mut [f64], m: usize, k: usize
 
                         // Assert identical slice lengths once outside `j` so LLVM eliminates
                         // all bounds checks in the inner vectorized FMA loop.
-                        let b_s = &b_row[..j_len];
-                        let c0_s = &mut c0[..j_len];
-                        let c1_s = &mut c1[..j_len];
-                        let c2_s = &mut c2[..j_len];
-                        let c3_s = &mut c3[..j_len];
-                        for j in 0..j_len {
-                            let bv = b_s[j];
-                            c0_s[j] += a0 * bv;
-                            c1_s[j] += a1 * bv;
-                            c2_s[j] += a2 * bv;
-                            c3_s[j] += a3 * bv;
+                        if j_len == BN {
+                            let b_s: &[f64; BN] = b_row[..BN].try_into().unwrap();
+                            let c0_s: &mut [f64; BN] = (&mut c0[..BN]).try_into().unwrap();
+                            let c1_s: &mut [f64; BN] = (&mut c1[..BN]).try_into().unwrap();
+                            let c2_s: &mut [f64; BN] = (&mut c2[..BN]).try_into().unwrap();
+                            let c3_s: &mut [f64; BN] = (&mut c3[..BN]).try_into().unwrap();
+                            for j in 0..BN {
+                                let bv = b_s[j];
+                                c0_s[j] += a0 * bv;
+                                c1_s[j] += a1 * bv;
+                                c2_s[j] += a2 * bv;
+                                c3_s[j] += a3 * bv;
+                            }
+                        } else {
+                            let b_s = &b_row[..j_len];
+                            let c0_s = &mut c0[..j_len];
+                            let c1_s = &mut c1[..j_len];
+                            let c2_s = &mut c2[..j_len];
+                            let c3_s = &mut c3[..j_len];
+                            for j in 0..j_len {
+                                let bv = b_s[j];
+                                c0_s[j] += a0 * bv;
+                                c1_s[j] += a1 * bv;
+                                c2_s[j] += a2 * bv;
+                                c3_s[j] += a3 * bv;
+                            }
                         }
                     }
 

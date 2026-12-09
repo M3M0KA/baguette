@@ -101,7 +101,7 @@ pub fn hash_bag_std_sources(src_dir: &Path, release: bool) -> Result<u64, String
     let mut blob = Vec::new();
     blob.extend_from_slice(rustc_version_fingerprint().as_bytes());
     blob.push(0xff);
-    blob.extend_from_slice(if release { b"release" } else { b"debug" });
+    blob.extend_from_slice(if release { b"release-cgu1" } else { b"debug" });
     blob.push(0xff);
 
     for file in files {
@@ -158,10 +158,11 @@ pub fn ensure_bag_std_rlib(cache_dir: &Path, release: bool) -> Result<PathBuf, S
             "opt-level=3"
         } else {
             "opt-level=0"
-        })
-        .arg(src_dir.join("lib.rs"))
-        .arg("-o")
-        .arg(&tmp);
+        });
+    if release {
+        cmd.arg("-C").arg("codegen-units=1");
+    }
+    cmd.arg(src_dir.join("lib.rs")).arg("-o").arg(&tmp);
 
     let out = cmd
         .output()

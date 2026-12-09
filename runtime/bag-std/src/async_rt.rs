@@ -320,7 +320,13 @@ impl<T> Future for Task<T> {
             }
             TaskOutput::Pending => {
                 guard.output = TaskOutput::Pending;
-                guard.waker = Some(cx.waker().clone());
+                if !guard
+                    .waker
+                    .as_ref()
+                    .is_some_and(|w| w.will_wake(cx.waker()))
+                {
+                    guard.waker = Some(cx.waker().clone());
+                }
                 Poll::Pending
             }
             TaskOutput::Consumed => {
@@ -391,9 +397,44 @@ enum JoinSlot<T> {
     Done(T),
 }
 
+struct JoinHub {
+    ready: Mutex<Vec<usize>>,
+    parent_waker: Mutex<Option<Waker>>,
+}
+
+struct JoinSlotWaker {
+    idx: usize,
+    hub: Arc<JoinHub>,
+}
+
+impl Wake for JoinSlotWaker {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        {
+            let mut guard = self.hub.ready.lock().unwrap_or_else(|e| e.into_inner());
+            guard.push(self.idx);
+        }
+        let waker = self
+            .hub
+            .parent_waker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(w) = waker {
+            w.wake();
+        }
+    }
+}
+
 /// Future returned by [`join_all`] that awaits all tasks concurrently and yields results in order.
 pub struct JoinAllFuture<T> {
     slots: Vec<JoinSlot<T>>,
+    wakers: Vec<Option<Waker>>,
+    hub: Arc<JoinHub>,
+    initialized: bool,
     remaining: usize,
 }
 
@@ -414,11 +455,53 @@ impl<T> Future for JoinAllFuture<T> {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.as_mut().get_mut();
         if this.remaining > 0 {
-            for slot in &mut this.slots {
-                if let JoinSlot::Pending(task) = slot {
-                    if let Poll::Ready(val) = Pin::new(task).poll(cx) {
-                        *slot = JoinSlot::Done(val);
-                        this.remaining -= 1;
+            {
+                let mut pw = this
+                    .hub
+                    .parent_waker
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if !pw.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
+                    *pw = Some(cx.waker().clone());
+                }
+            }
+
+            if !this.initialized {
+                this.initialized = true;
+                for (idx, slot) in this.slots.iter_mut().enumerate() {
+                    if let JoinSlot::Pending(task) = slot {
+                        let waker = Waker::from(Arc::new(JoinSlotWaker {
+                            idx,
+                            hub: Arc::clone(&this.hub),
+                        }));
+                        let mut slot_cx = Context::from_waker(&waker);
+                        if let Poll::Ready(val) = Pin::new(task).poll(&mut slot_cx) {
+                            *slot = JoinSlot::Done(val);
+                            this.remaining -= 1;
+                        } else {
+                            this.wakers[idx] = Some(waker);
+                        }
+                    }
+                }
+            } else {
+                let ready = {
+                    let mut guard = this.hub.ready.lock().unwrap_or_else(|e| e.into_inner());
+                    std::mem::take(&mut *guard)
+                };
+                for idx in ready {
+                    if let Some(JoinSlot::Pending(task)) = this.slots.get_mut(idx) {
+                        let waker = this.wakers[idx].get_or_insert_with(|| {
+                            Waker::from(Arc::new(JoinSlotWaker {
+                                idx,
+                                hub: Arc::clone(&this.hub),
+                            }))
+                        });
+                        let mut slot_cx = Context::from_waker(waker);
+                        if let Poll::Ready(val) = Pin::new(task).poll(&mut slot_cx) {
+                            this.slots[idx] = JoinSlot::Done(val);
+                            this.wakers[idx] = None;
+                            this.remaining -= 1;
+                        }
                     }
                 }
             }
@@ -443,7 +526,16 @@ impl<T> Future for JoinAllFuture<T> {
 pub fn join_all<T>(tasks: Vec<Task<T>>) -> JoinAllFuture<T> {
     let remaining = tasks.len();
     let slots = tasks.into_iter().map(JoinSlot::Pending).collect();
-    JoinAllFuture { slots, remaining }
+    JoinAllFuture {
+        slots,
+        wakers: vec![None; remaining],
+        hub: Arc::new(JoinHub {
+            ready: Mutex::new(Vec::new()),
+            parent_waker: Mutex::new(None),
+        }),
+        initialized: false,
+        remaining,
+    }
 }
 
 // ---------------------------------------------------------------------------

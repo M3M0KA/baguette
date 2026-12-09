@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 
 use crate::data::{csv_parse, csv_stringify, json_escape_string, json_parse, JsonValue};
 use crate::errors::{CsvError, IoError, JsonError};
@@ -41,44 +42,40 @@ enum CellValue {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Series {
     name: String,
-    data: SeriesData,
+    data: Arc<SeriesData>,
 }
 
 impl Series {
+    #[inline]
+    fn with_data(name: impl Into<String>, data: SeriesData) -> Self {
+        Self {
+            name: name.into(),
+            data: Arc::new(data),
+        }
+    }
+
     /// Constructs an `int` (`i32`) series.
     #[inline]
     pub fn from_ints(name: &str, vals: &[i32]) -> Self {
-        Self {
-            name: name.to_owned(),
-            data: SeriesData::Int(vals.to_vec()),
-        }
+        Self::with_data(name, SeriesData::Int(vals.to_vec()))
     }
 
     /// Constructs a `f64` series.
     #[inline]
     pub fn from_floats(name: &str, vals: &[f64]) -> Self {
-        Self {
-            name: name.to_owned(),
-            data: SeriesData::Float(vals.to_vec()),
-        }
+        Self::with_data(name, SeriesData::Float(vals.to_vec()))
     }
 
     /// Constructs a `str` (`String`) series.
     #[inline]
     pub fn from_strs(name: &str, vals: &[String]) -> Self {
-        Self {
-            name: name.to_owned(),
-            data: SeriesData::Str(vals.to_vec()),
-        }
+        Self::with_data(name, SeriesData::Str(vals.to_vec()))
     }
 
     /// Constructs a `bool` series.
     #[inline]
     pub fn from_bools(name: &str, vals: &[bool]) -> Self {
-        Self {
-            name: name.to_owned(),
-            data: SeriesData::Bool(vals.to_vec()),
-        }
+        Self::with_data(name, SeriesData::Bool(vals.to_vec()))
     }
 
     /// Returns the column name of this series.
@@ -87,19 +84,19 @@ impl Series {
         self.name.clone()
     }
 
-    /// Returns a clone of this series with a new column name.
+    /// Returns a clone of this series with a new column name (O(1) zero-copy).
     #[inline]
     pub fn rename(&self, new_name: &str) -> Self {
         Self {
             name: new_name.to_owned(),
-            data: self.data.clone(),
+            data: Arc::clone(&self.data),
         }
     }
 
     /// Returns the data type label (`"int"`, `"f64"`, `"str"`, or `"bool"`).
     #[inline]
     pub fn dtype(&self) -> String {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(_) => "int".to_owned(),
             SeriesData::Float(_) => "f64".to_owned(),
             SeriesData::Str(_) => "str".to_owned(),
@@ -115,7 +112,7 @@ impl Series {
 
     #[inline]
     fn len_usize(&self) -> usize {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(v) => v.len(),
             SeriesData::Float(v) => v.len(),
             SeriesData::Str(v) => v.len(),
@@ -133,7 +130,7 @@ impl Series {
     #[inline]
     pub fn get_int(&self, idx: i32) -> Option<i32> {
         let i = usize::try_from(idx).ok()?;
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(v) => v.get(i).copied(),
             _ => None,
         }
@@ -143,7 +140,7 @@ impl Series {
     #[inline]
     pub fn get_f64(&self, idx: i32) -> Option<f64> {
         let i = usize::try_from(idx).ok()?;
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Float(v) => v.get(i).copied(),
             SeriesData::Int(v) => v.get(i).map(|&x| f64::from(x)),
             _ => None,
@@ -154,7 +151,7 @@ impl Series {
     #[inline]
     pub fn get_str(&self, idx: i32) -> Option<String> {
         let i = usize::try_from(idx).ok()?;
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Str(v) => v.get(i).cloned(),
             _ => None,
         }
@@ -164,7 +161,7 @@ impl Series {
     #[inline]
     pub fn get_bool(&self, idx: i32) -> Option<bool> {
         let i = usize::try_from(idx).ok()?;
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Bool(v) => v.get(i).copied(),
             _ => None,
         }
@@ -172,7 +169,7 @@ impl Series {
 
     /// Converts all elements to `Vec<f64>`.
     pub fn to_f64_list(&self) -> Vec<f64> {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Float(v) => v.clone(),
             SeriesData::Int(v) => v.iter().map(|&x| f64::from(x)).collect(),
             SeriesData::Bool(v) => v.iter().map(|&b| if b { 1.0 } else { 0.0 }).collect(),
@@ -185,7 +182,7 @@ impl Series {
 
     /// Converts all elements to `Vec<i32>`.
     pub fn to_i32_list(&self) -> Vec<i32> {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(v) => v.clone(),
             SeriesData::Float(v) => v.iter().map(|&x| x as i32).collect(),
             SeriesData::Bool(v) => v.iter().map(|&b| i32::from(b)).collect(),
@@ -198,7 +195,7 @@ impl Series {
 
     /// Converts all elements to `Vec<String>`.
     pub fn to_str_list(&self) -> Vec<String> {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Str(v) => v.clone(),
             SeriesData::Int(v) => v.iter().map(ToString::to_string).collect(),
             SeriesData::Float(v) => v.iter().map(format_f64).collect(),
@@ -215,7 +212,7 @@ impl Series {
 
     /// Returns the sum of all numeric elements as `f64` (`0.0` for empty or string series).
     pub fn sum(&self) -> f64 {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(v) => v.iter().map(|&x| f64::from(x)).sum(),
             SeriesData::Float(v) => v.iter().copied().sum(),
             SeriesData::Bool(v) => v.iter().filter(|&&b| b).count() as f64,
@@ -226,7 +223,7 @@ impl Series {
     /// Returns the arithmetic mean of all numeric elements as `f64` (`0.0` for empty or string series).
     pub fn mean(&self) -> f64 {
         let n = self.len_usize();
-        if n == 0 || matches!(self.data, SeriesData::Str(_)) {
+        if n == 0 || matches!(self.data.as_ref(), SeriesData::Str(_)) {
             return 0.0;
         }
         self.sum() / (n as f64)
@@ -234,7 +231,7 @@ impl Series {
 
     /// Returns the minimum numeric value as `f64` (`0.0` for empty or string series).
     pub fn min(&self) -> f64 {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(v) => v.iter().copied().min().map_or(0.0, f64::from),
             SeriesData::Float(v) => v
                 .iter()
@@ -254,7 +251,7 @@ impl Series {
 
     /// Returns the maximum numeric value as `f64` (`0.0` for empty or string series).
     pub fn max(&self) -> f64 {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(v) => v.iter().copied().max().map_or(0.0, f64::from),
             SeriesData::Float(v) => v
                 .iter()
@@ -287,7 +284,7 @@ impl Series {
     // -- Internal helpers --
 
     fn cell_at(&self, idx: usize) -> CellValue {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(v) => CellValue::Int(v[idx]),
             SeriesData::Float(v) => CellValue::Float(v[idx]),
             SeriesData::Str(v) => CellValue::Str(v[idx].clone()),
@@ -296,7 +293,7 @@ impl Series {
     }
 
     fn format_cell(&self, idx: usize) -> String {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(v) => v[idx].to_string(),
             SeriesData::Float(v) => format_f64(&v[idx]),
             SeriesData::Str(v) => v[idx].clone(),
@@ -305,7 +302,7 @@ impl Series {
     }
 
     fn write_json_cell(&self, idx: usize, out: &mut String) {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(v) => out.push_str(&v[idx].to_string()),
             SeriesData::Float(v) => {
                 let f = v[idx];
@@ -325,20 +322,17 @@ impl Series {
     }
 
     fn take_indices(&self, indices: &[usize]) -> Self {
-        let data = match &self.data {
+        let data = match self.data.as_ref() {
             SeriesData::Int(v) => SeriesData::Int(indices.iter().map(|&i| v[i]).collect()),
             SeriesData::Float(v) => SeriesData::Float(indices.iter().map(|&i| v[i]).collect()),
             SeriesData::Str(v) => SeriesData::Str(indices.iter().map(|&i| v[i].clone()).collect()),
             SeriesData::Bool(v) => SeriesData::Bool(indices.iter().map(|&i| v[i]).collect()),
         };
-        Self {
-            name: self.name.clone(),
-            data,
-        }
+        Self::with_data(&self.name, data)
     }
 
     fn take_opt_indices(&self, indices: &[Option<usize>]) -> Self {
-        let data = match &self.data {
+        let data = match self.data.as_ref() {
             SeriesData::Int(v) => {
                 SeriesData::Int(indices.iter().map(|opt| opt.map_or(0, |i| v[i])).collect())
             }
@@ -361,43 +355,34 @@ impl Series {
                     .collect(),
             ),
         };
-        Self {
-            name: self.name.clone(),
-            data,
-        }
+        Self::with_data(&self.name, data)
     }
 
     fn slice(&self, start: usize, end: usize) -> Self {
         let len = self.len_usize();
         let s = start.min(len);
         let e = end.min(len).max(s);
-        let data = match &self.data {
+        let data = match self.data.as_ref() {
             SeriesData::Int(v) => SeriesData::Int(v[s..e].to_vec()),
             SeriesData::Float(v) => SeriesData::Float(v[s..e].to_vec()),
             SeriesData::Str(v) => SeriesData::Str(v[s..e].to_vec()),
             SeriesData::Bool(v) => SeriesData::Bool(v[s..e].to_vec()),
         };
-        Self {
-            name: self.name.clone(),
-            data,
-        }
+        Self::with_data(&self.name, data)
     }
 
     fn empty_like(&self) -> Self {
-        let data = match &self.data {
+        let data = match self.data.as_ref() {
             SeriesData::Int(_) => SeriesData::Int(Vec::new()),
             SeriesData::Float(_) => SeriesData::Float(Vec::new()),
             SeriesData::Str(_) => SeriesData::Str(Vec::new()),
             SeriesData::Bool(_) => SeriesData::Bool(Vec::new()),
         };
-        Self {
-            name: self.name.clone(),
-            data,
-        }
+        Self::with_data(&self.name, data)
     }
 
     fn compare_rows(&self, a: usize, b: usize) -> std::cmp::Ordering {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(v) => v[a].cmp(&v[b]),
             SeriesData::Float(v) => v[a].total_cmp(&v[b]),
             SeriesData::Str(v) => v[a].cmp(&v[b]),
@@ -406,7 +391,7 @@ impl Series {
     }
 
     fn f64_at(&self, idx: usize) -> f64 {
-        match &self.data {
+        match self.data.as_ref() {
             SeriesData::Int(v) => f64::from(v[idx]),
             SeriesData::Float(v) => v[idx],
             SeriesData::Bool(v) => if v[idx] { 1.0 } else { 0.0 },
@@ -434,60 +419,110 @@ impl fmt::Display for Series {
     }
 }
 
+/// Zero-copy owned constructor for Baguette `Series.from_ints` (`List[int]`).
+#[inline]
+pub fn series_from_ints_owned(name: &str, vals: Vec<i32>) -> Series {
+    Series::with_data(name, SeriesData::Int(vals))
+}
+
+/// Zero-copy owned constructor for Baguette `Series.from_floats` (`List[f64]`).
+#[inline]
+pub fn series_from_floats_owned(name: &str, vals: Vec<f64>) -> Series {
+    Series::with_data(name, SeriesData::Float(vals))
+}
+
+/// Zero-copy owned constructor for Baguette `Series.from_strs` (`List[str]`).
+#[inline]
+pub fn series_from_strs_owned(name: &str, vals: Vec<String>) -> Series {
+    Series::with_data(name, SeriesData::Str(vals))
+}
+
+/// Zero-copy owned constructor for Baguette `Series.from_bools` (`List[bool]`).
+#[inline]
+pub fn series_from_bools_owned(name: &str, vals: Vec<bool>) -> Series {
+    Series::with_data(name, SeriesData::Bool(vals))
+}
+
+/// Zero-copy owned constructor for Baguette `DataFrame.from_series` (`List[Series]`).
+pub fn dataframe_from_series_owned(cols: Vec<Series>) -> Result<DataFrame, CsvError> {
+    if cols.is_empty() {
+        return Ok(DataFrame::new());
+    }
+    let expected_len = cols[0].len_usize();
+    let mut seen = HashSet::with_capacity(cols.len());
+    for col in &cols {
+        if !seen.insert(col.name.as_str()) {
+            return Err(CsvError::new(format!(
+                "duplicate column name `{}` in DataFrame",
+                col.name
+            )));
+        }
+        if col.len_usize() != expected_len {
+            return Err(CsvError::new(format!(
+                "column `{}` has length {}, expected {}",
+                col.name,
+                col.len_usize(),
+                expected_len
+            )));
+        }
+    }
+    Ok(DataFrame { columns: cols })
+}
+
 // ===========================================================================
 // Series Vectorized Operators (distinct rust_fn per StdOpSpec)
 // ===========================================================================
 
 /// Elementwise `lhs + rhs` on two numeric `Series`.
 pub fn series_add(lhs: &Series, rhs: &Series) -> Series {
-    match (&lhs.data, &rhs.data) {
-        (SeriesData::Int(a), SeriesData::Int(b)) => Series {
-            name: lhs.name.clone(),
-            data: SeriesData::Int(a.iter().zip(b.iter()).map(|(&x, &y)| x + y).collect()),
-        },
+    match (lhs.data.as_ref(), rhs.data.as_ref()) {
+        (SeriesData::Int(a), SeriesData::Int(b)) => Series::with_data(
+            &lhs.name,
+            SeriesData::Int(a.iter().zip(b.iter()).map(|(&x, &y)| x + y).collect()),
+        ),
         _ => {
             let a = lhs.to_f64_list();
             let b = rhs.to_f64_list();
-            Series {
-                name: lhs.name.clone(),
-                data: SeriesData::Float(a.iter().zip(b.iter()).map(|(&x, &y)| x + y).collect()),
-            }
+            Series::with_data(
+                &lhs.name,
+                SeriesData::Float(a.iter().zip(b.iter()).map(|(&x, &y)| x + y).collect()),
+            )
         }
     }
 }
 
 /// Elementwise `lhs - rhs` on two numeric `Series`.
 pub fn series_sub(lhs: &Series, rhs: &Series) -> Series {
-    match (&lhs.data, &rhs.data) {
-        (SeriesData::Int(a), SeriesData::Int(b)) => Series {
-            name: lhs.name.clone(),
-            data: SeriesData::Int(a.iter().zip(b.iter()).map(|(&x, &y)| x - y).collect()),
-        },
+    match (lhs.data.as_ref(), rhs.data.as_ref()) {
+        (SeriesData::Int(a), SeriesData::Int(b)) => Series::with_data(
+            &lhs.name,
+            SeriesData::Int(a.iter().zip(b.iter()).map(|(&x, &y)| x - y).collect()),
+        ),
         _ => {
             let a = lhs.to_f64_list();
             let b = rhs.to_f64_list();
-            Series {
-                name: lhs.name.clone(),
-                data: SeriesData::Float(a.iter().zip(b.iter()).map(|(&x, &y)| x - y).collect()),
-            }
+            Series::with_data(
+                &lhs.name,
+                SeriesData::Float(a.iter().zip(b.iter()).map(|(&x, &y)| x - y).collect()),
+            )
         }
     }
 }
 
 /// Elementwise `lhs * rhs` on two numeric `Series`.
 pub fn series_mul(lhs: &Series, rhs: &Series) -> Series {
-    match (&lhs.data, &rhs.data) {
-        (SeriesData::Int(a), SeriesData::Int(b)) => Series {
-            name: lhs.name.clone(),
-            data: SeriesData::Int(a.iter().zip(b.iter()).map(|(&x, &y)| x * y).collect()),
-        },
+    match (lhs.data.as_ref(), rhs.data.as_ref()) {
+        (SeriesData::Int(a), SeriesData::Int(b)) => Series::with_data(
+            &lhs.name,
+            SeriesData::Int(a.iter().zip(b.iter()).map(|(&x, &y)| x * y).collect()),
+        ),
         _ => {
             let a = lhs.to_f64_list();
             let b = rhs.to_f64_list();
-            Series {
-                name: lhs.name.clone(),
-                data: SeriesData::Float(a.iter().zip(b.iter()).map(|(&x, &y)| x * y).collect()),
-            }
+            Series::with_data(
+                &lhs.name,
+                SeriesData::Float(a.iter().zip(b.iter()).map(|(&x, &y)| x * y).collect()),
+            )
         }
     }
 }
@@ -496,95 +531,70 @@ pub fn series_mul(lhs: &Series, rhs: &Series) -> Series {
 pub fn series_div(lhs: &Series, rhs: &Series) -> Series {
     let a = lhs.to_f64_list();
     let b = rhs.to_f64_list();
-    Series {
-        name: lhs.name.clone(),
-        data: SeriesData::Float(a.iter().zip(b.iter()).map(|(&x, &y)| x / y).collect()),
-    }
+    Series::with_data(
+        &lhs.name,
+        SeriesData::Float(a.iter().zip(b.iter()).map(|(&x, &y)| x / y).collect()),
+    )
 }
 
 /// Elementwise `lhs + scalar` (`Series + f64`).
 pub fn series_add_scalar(lhs: &Series, scalar: f64) -> Series {
     let vals = lhs.to_f64_list().into_iter().map(|x| x + scalar).collect();
-    Series {
-        name: lhs.name.clone(),
-        data: SeriesData::Float(vals),
-    }
+    Series::with_data(&lhs.name, SeriesData::Float(vals))
 }
 
 /// Elementwise `lhs - scalar` (`Series - f64`).
 pub fn series_sub_scalar(lhs: &Series, scalar: f64) -> Series {
     let vals = lhs.to_f64_list().into_iter().map(|x| x - scalar).collect();
-    Series {
-        name: lhs.name.clone(),
-        data: SeriesData::Float(vals),
-    }
+    Series::with_data(&lhs.name, SeriesData::Float(vals))
 }
 
 /// Elementwise `lhs * scalar` (`Series * f64`).
 pub fn series_mul_scalar(lhs: &Series, scalar: f64) -> Series {
     let vals = lhs.to_f64_list().into_iter().map(|x| x * scalar).collect();
-    Series {
-        name: lhs.name.clone(),
-        data: SeriesData::Float(vals),
-    }
+    Series::with_data(&lhs.name, SeriesData::Float(vals))
 }
 
 /// Elementwise `lhs / scalar` (`Series / f64`).
 pub fn series_div_scalar(lhs: &Series, scalar: f64) -> Series {
     let vals = lhs.to_f64_list().into_iter().map(|x| x / scalar).collect();
-    Series {
-        name: lhs.name.clone(),
-        data: SeriesData::Float(vals),
-    }
+    Series::with_data(&lhs.name, SeriesData::Float(vals))
 }
 
 /// Elementwise `scalar + rhs` (`f64 + Series`).
 pub fn scalar_add_series(scalar: f64, rhs: &Series) -> Series {
     let vals = rhs.to_f64_list().into_iter().map(|x| scalar + x).collect();
-    Series {
-        name: rhs.name.clone(),
-        data: SeriesData::Float(vals),
-    }
+    Series::with_data(&rhs.name, SeriesData::Float(vals))
 }
 
 /// Elementwise `scalar - rhs` (`f64 - Series`).
 pub fn scalar_sub_series(scalar: f64, rhs: &Series) -> Series {
     let vals = rhs.to_f64_list().into_iter().map(|x| scalar - x).collect();
-    Series {
-        name: rhs.name.clone(),
-        data: SeriesData::Float(vals),
-    }
+    Series::with_data(&rhs.name, SeriesData::Float(vals))
 }
 
 /// Elementwise `scalar * rhs` (`f64 * Series`).
 pub fn scalar_mul_series(scalar: f64, rhs: &Series) -> Series {
     let vals = rhs.to_f64_list().into_iter().map(|x| scalar * x).collect();
-    Series {
-        name: rhs.name.clone(),
-        data: SeriesData::Float(vals),
-    }
+    Series::with_data(&rhs.name, SeriesData::Float(vals))
 }
 
 /// Elementwise `scalar / rhs` (`f64 / Series`).
 pub fn scalar_div_series(scalar: f64, rhs: &Series) -> Series {
     let vals = rhs.to_f64_list().into_iter().map(|x| scalar / x).collect();
-    Series {
-        name: rhs.name.clone(),
-        data: SeriesData::Float(vals),
-    }
+    Series::with_data(&rhs.name, SeriesData::Float(vals))
 }
 
 /// Elementwise unary negation `-series`.
 pub fn series_neg(s: &Series) -> Series {
-    match &s.data {
-        SeriesData::Int(v) => Series {
-            name: s.name.clone(),
-            data: SeriesData::Int(v.iter().map(|&x| -x).collect()),
-        },
-        _ => Series {
-            name: s.name.clone(),
-            data: SeriesData::Float(s.to_f64_list().into_iter().map(|x| -x).collect()),
-        },
+    match s.data.as_ref() {
+        SeriesData::Int(v) => {
+            Series::with_data(&s.name, SeriesData::Int(v.iter().map(|&x| -x).collect()))
+        }
+        _ => Series::with_data(
+            &s.name,
+            SeriesData::Float(s.to_f64_list().into_iter().map(|x| -x).collect()),
+        ),
     }
 }
 
@@ -1041,12 +1051,13 @@ impl DataFrame {
     }
 
     /// Fast vectorized filter keeping rows where numeric column `col > threshold` (zero per-row allocation).
+    #[inline]
     pub fn filter_gt_f64(&self, col: &str, threshold: f64) -> Self {
         let Some(target) = self.columns.iter().find(|c| c.name == col) else {
             return self.empty_with_schema();
         };
-        let mut keep = Vec::new();
-        match &target.data {
+        let mut keep = Vec::with_capacity(target.len_usize() / 2);
+        match target.data.as_ref() {
             SeriesData::Float(v) => {
                 for (i, &val) in v.iter().enumerate() {
                     if val > threshold {
@@ -1072,7 +1083,7 @@ impl DataFrame {
             return self.empty_with_schema();
         };
         let mut keep = Vec::new();
-        match &target.data {
+        match target.data.as_ref() {
             SeriesData::Str(v) => {
                 for (i, val) in v.iter().enumerate() {
                     if val == value {
@@ -1266,93 +1277,164 @@ pub struct GroupBy {
     key_col: String,
 }
 
-type GroupBuckets<'a> = (&'a Series, Vec<usize>, Vec<Vec<usize>>);
-
 impl GroupBy {
-    /// Computes `(key_series, first_row_indices, group_member_indices)` in first-seen key order.
-    fn groups(&self) -> Option<GroupBuckets<'_>> {
+    /// Single-pass row fold grouped by `self.key_col` without allocating per-group index vectors.
+    #[inline]
+    fn fold_rows<S: Copy>(
+        &self,
+        mut init: impl FnMut(usize) -> S,
+        mut step: impl FnMut(&mut S, usize),
+    ) -> Option<(&Series, Vec<usize>, Vec<S>)> {
         let key_series = self.df.columns.iter().find(|c| c.name == self.key_col)?;
         let nrows = self.df.nrows_usize();
-        let mut key_to_group: HashMap<String, usize> = HashMap::new();
-        let mut rep_indices: Vec<usize> = Vec::new();
-        let mut members: Vec<Vec<usize>> = Vec::new();
+        let cap = nrows.min(64);
+        let mut rep_indices: Vec<usize> = Vec::with_capacity(cap);
+        let mut states: Vec<S> = Vec::with_capacity(cap);
 
-        for r in 0..nrows {
-            let key = key_series.format_cell(r);
-            if let Some(&g_idx) = key_to_group.get(&key) {
-                members[g_idx].push(r);
-            } else {
-                let g_idx = rep_indices.len();
-                key_to_group.insert(key, g_idx);
-                rep_indices.push(r);
-                members.push(vec![r]);
+        match key_series.data.as_ref() {
+            SeriesData::Str(v) => {
+                let mut key_to_group: HashMap<&str, usize> = HashMap::with_capacity(cap);
+                for (r, key) in v.iter().enumerate() {
+                    if let Some(&g_idx) = key_to_group.get(key.as_str()) {
+                        step(&mut states[g_idx], r);
+                    } else {
+                        let g_idx = rep_indices.len();
+                        key_to_group.insert(key.as_str(), g_idx);
+                        rep_indices.push(r);
+                        states.push(init(r));
+                    }
+                }
+            }
+            SeriesData::Int(v) => {
+                let mut key_to_group: HashMap<i32, usize> = HashMap::with_capacity(cap);
+                for (r, &key) in v.iter().enumerate() {
+                    if let Some(&g_idx) = key_to_group.get(&key) {
+                        step(&mut states[g_idx], r);
+                    } else {
+                        let g_idx = rep_indices.len();
+                        key_to_group.insert(key, g_idx);
+                        rep_indices.push(r);
+                        states.push(init(r));
+                    }
+                }
+            }
+            SeriesData::Bool(v) => {
+                let mut key_to_group: HashMap<bool, usize> = HashMap::with_capacity(2);
+                for (r, &key) in v.iter().enumerate() {
+                    if let Some(&g_idx) = key_to_group.get(&key) {
+                        step(&mut states[g_idx], r);
+                    } else {
+                        let g_idx = rep_indices.len();
+                        key_to_group.insert(key, g_idx);
+                        rep_indices.push(r);
+                        states.push(init(r));
+                    }
+                }
+            }
+            SeriesData::Float(_) => {
+                let mut key_to_group: HashMap<String, usize> = HashMap::with_capacity(cap);
+                for r in 0..nrows {
+                    let key = key_series.format_cell(r);
+                    if let Some(&g_idx) = key_to_group.get(&key) {
+                        step(&mut states[g_idx], r);
+                    } else {
+                        let g_idx = rep_indices.len();
+                        key_to_group.insert(key, g_idx);
+                        rep_indices.push(r);
+                        states.push(init(r));
+                    }
+                }
             }
         }
-        Some((key_series, rep_indices, members))
+        Some((key_series, rep_indices, states))
     }
 
     /// Counts rows in each group, returning columns `[key_col, "count"]`.
     pub fn count(&self) -> DataFrame {
-        let Some((key_series, rep_indices, members)) = self.groups() else {
+        let Some((key_series, rep_indices, counts)) = self.fold_rows(|_| 1_i32, |c, _| *c += 1)
+        else {
             return DataFrame::new();
         };
         let keys = key_series.take_indices(&rep_indices);
-        let counts: Vec<i32> = members.iter().map(|m| m.len() as i32).collect();
         DataFrame {
-            columns: vec![keys, Series::from_ints("count", &counts)],
+            columns: vec![keys, series_from_ints_owned("count", counts)],
         }
     }
 
     /// Sums numeric column `val_col` within each group, returning `[key_col, val_col]`.
     pub fn sum(&self, val_col: &str) -> DataFrame {
-        self.agg_f64(val_col, |series, rows| {
-            rows.iter().map(|&r| series.f64_at(r)).sum()
-        })
+        self.agg_f64_fold(val_col, |v| v, |acc, v| *acc += v, |acc| acc)
     }
 
     /// Computes the mean of numeric column `val_col` within each group, returning `[key_col, val_col]`.
     pub fn mean(&self, val_col: &str) -> DataFrame {
-        self.agg_f64(val_col, |series, rows| {
-            if rows.is_empty() {
-                0.0
-            } else {
-                let total: f64 = rows.iter().map(|&r| series.f64_at(r)).sum();
-                total / (rows.len() as f64)
-            }
-        })
+        self.agg_f64_fold(
+            val_col,
+            |v| (v, 1usize),
+            |acc, v| {
+                acc.0 += v;
+                acc.1 += 1;
+            },
+            |(sum, count)| sum / (count as f64),
+        )
     }
 
     /// Computes the minimum of numeric column `val_col` within each group, returning `[key_col, val_col]`.
     pub fn min(&self, val_col: &str) -> DataFrame {
-        self.agg_f64(val_col, |series, rows| {
-            rows.iter()
-                .map(|&r| series.f64_at(r))
-                .min_by(f64::total_cmp)
-                .unwrap_or(0.0)
-        })
+        self.agg_f64_fold(
+            val_col,
+            |v| v,
+            |acc, v| {
+                if v.total_cmp(acc).is_lt() {
+                    *acc = v;
+                }
+            },
+            |acc| acc,
+        )
     }
 
     /// Computes the maximum of numeric column `val_col` within each group, returning `[key_col, val_col]`.
     pub fn max(&self, val_col: &str) -> DataFrame {
-        self.agg_f64(val_col, |series, rows| {
-            rows.iter()
-                .map(|&r| series.f64_at(r))
-                .max_by(f64::total_cmp)
-                .unwrap_or(0.0)
-        })
+        self.agg_f64_fold(
+            val_col,
+            |v| v,
+            |acc, v| {
+                if v.total_cmp(acc).is_gt() {
+                    *acc = v;
+                }
+            },
+            |acc| acc,
+        )
     }
 
-    fn agg_f64(&self, val_col: &str, f: impl Fn(&Series, &[usize]) -> f64) -> DataFrame {
-        let Some((key_series, rep_indices, members)) = self.groups() else {
-            return DataFrame::new();
-        };
+    fn agg_f64_fold<S: Copy>(
+        &self,
+        val_col: &str,
+        init_fn: fn(f64) -> S,
+        step_fn: fn(&mut S, f64),
+        finish_fn: fn(S) -> f64,
+    ) -> DataFrame {
         let Some(val_series) = self.df.columns.iter().find(|c| c.name == val_col) else {
             return DataFrame::new();
         };
+        let folded = match val_series.data.as_ref() {
+            SeriesData::Float(vf) => self.fold_rows(|r| init_fn(vf[r]), |acc, r| step_fn(acc, vf[r])),
+            SeriesData::Int(vi) => self.fold_rows(
+                |r| init_fn(f64::from(vi[r])),
+                |acc, r| step_fn(acc, f64::from(vi[r])),
+            ),
+            _ => self.fold_rows(
+                |r| init_fn(val_series.f64_at(r)),
+                |acc, r| step_fn(acc, val_series.f64_at(r)),
+            ),
+        };
+        let Some((key_series, rep_indices, states)) = folded else {
+            return DataFrame::new();
+        };
         let keys = key_series.take_indices(&rep_indices);
-        let vals: Vec<f64> = members.iter().map(|m| f(val_series, m)).collect();
+        let vals: Vec<f64> = states.into_iter().map(finish_fn).collect();
         DataFrame {
-            columns: vec![keys, Series::from_floats(val_col, &vals)],
+            columns: vec![keys, series_from_floats_owned(val_col, vals)],
         }
     }
 }
@@ -1379,10 +1461,7 @@ fn infer_series_from_strs(name: &str, raw: &[&str]) -> Series {
         }
     }
     if all_int {
-        return Series {
-            name: name.to_owned(),
-            data: SeriesData::Int(ints),
-        };
+        return Series::with_data(name, SeriesData::Int(ints));
     }
 
     // 2. Try f64
@@ -1398,10 +1477,7 @@ fn infer_series_from_strs(name: &str, raw: &[&str]) -> Series {
         }
     }
     if all_float {
-        return Series {
-            name: name.to_owned(),
-            data: SeriesData::Float(floats),
-        };
+        return Series::with_data(name, SeriesData::Float(floats));
     }
 
     // 3. Try bool
@@ -1419,17 +1495,14 @@ fn infer_series_from_strs(name: &str, raw: &[&str]) -> Series {
         }
     }
     if all_bool {
-        return Series {
-            name: name.to_owned(),
-            data: SeriesData::Bool(bools),
-        };
+        return Series::with_data(name, SeriesData::Bool(bools));
     }
 
     // 4. Fallback to str
-    Series {
-        name: name.to_owned(),
-        data: SeriesData::Str(raw.iter().map(|&s| s.to_owned()).collect()),
-    }
+    Series::with_data(
+        name,
+        SeriesData::Str(raw.iter().map(|&s| s.to_owned()).collect()),
+    )
 }
 
 fn infer_series_from_json(name: &str, vals: &[Option<&JsonValue>]) -> Series {
@@ -1456,10 +1529,7 @@ fn infer_series_from_json(name: &str, vals: &[Option<&JsonValue>]) -> Series {
         }
     }
     if all_int {
-        return Series {
-            name: name.to_owned(),
-            data: SeriesData::Int(ints),
-        };
+        return Series::with_data(name, SeriesData::Int(ints));
     }
 
     // 2. All numeric (Int or Float)
@@ -1476,10 +1546,7 @@ fn infer_series_from_json(name: &str, vals: &[Option<&JsonValue>]) -> Series {
         }
     }
     if all_num {
-        return Series {
-            name: name.to_owned(),
-            data: SeriesData::Float(floats),
-        };
+        return Series::with_data(name, SeriesData::Float(floats));
     }
 
     // 3. All Bool
@@ -1495,10 +1562,7 @@ fn infer_series_from_json(name: &str, vals: &[Option<&JsonValue>]) -> Series {
         }
     }
     if all_bool {
-        return Series {
-            name: name.to_owned(),
-            data: SeriesData::Bool(bools),
-        };
+        return Series::with_data(name, SeriesData::Bool(bools));
     }
 
     // 4. Fallback to Str
@@ -1510,10 +1574,7 @@ fn infer_series_from_json(name: &str, vals: &[Option<&JsonValue>]) -> Series {
             Some(other) => other.to_compact_string(),
         })
         .collect();
-    Series {
-        name: name.to_owned(),
-        data: SeriesData::Str(strs),
-    }
+    Series::with_data(name, SeriesData::Str(strs))
 }
 
 fn build_key_index(series: &Series) -> HashMap<String, Vec<usize>> {

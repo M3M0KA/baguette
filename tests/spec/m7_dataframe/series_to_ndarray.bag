@@ -13,14 +13,11 @@ def main():
         scores = df.column("score").to_ndarray()
         doubled = scores * 2.0
         print(scores.len(), doubled.sum() / 2.0, scores.mean())
-
         ids = df.column("id").to_ndarray()
         combined = ids + doubled
         print(combined.sum())
-
         dot_val = ids.dot(NdArray.from_list([1.0, 2.0, 3.0]))
         print(dot_val)
-
         s = Series.from_floats("w", [0.5, 1.5, 2.5, 8.0])
         w = s.to_ndarray()
         print(w.len(), w.sum())

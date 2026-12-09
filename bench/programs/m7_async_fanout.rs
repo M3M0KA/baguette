@@ -5,7 +5,7 @@ use std::thread;
 fn compute_task(id: i32) -> i64 {
     let mut acc: i64 = 0;
     let base = id as i64;
-    for j in 0..5000 {
+    for j in 0..25000 {
         acc += (base * 131 + j as i64) % 997;
     }
     acc

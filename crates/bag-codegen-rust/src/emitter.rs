@@ -2696,6 +2696,23 @@ impl<'a> Emitter<'a> {
                     self.write(".join().unwrap()");
                     return;
                 }
+                if name == "clone" && args.is_empty() {
+                    let mut inner_recv = receiver.as_ref();
+                    while let BirExprKind::Borrow(e)
+                    | BirExprKind::MutBorrow(e)
+                    | BirExprKind::Move(e)
+                    | BirExprKind::Copy(e) = &inner_recv.kind
+                    {
+                        inner_recv = e;
+                    }
+                    if matches!(inner_recv.kind, BirExprKind::Index { .. })
+                        && !inner_recv.ty.is_copy_primitive()
+                    {
+                        // Non-Copy `Index` already emits `.clone()`, so avoid `(bag_index(...).clone()).clone()`.
+                        self.emit_expr(inner_recv, ctx, 0);
+                        return;
+                    }
+                }
                 self.emit_receiver(receiver, ctx);
                 self.write(".");
                 self.write(&sanitize_ident(name));

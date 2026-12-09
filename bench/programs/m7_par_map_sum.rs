@@ -44,6 +44,6 @@ where
 }
 
 fn main() {
-    let total = par_range_sum(0, 50_000_000, |x| (x * x) % 997);
+    let total = par_range_sum(0, 150_000_000, |x| (x * x) % 997);
     println!("{total}");
 }

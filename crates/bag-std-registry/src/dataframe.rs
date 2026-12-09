@@ -46,6 +46,24 @@ fn static_method(
     }
 }
 
+fn static_method_path(
+    name: &str,
+    rust_name: &str,
+    params: Vec<StdParamSpec>,
+    ret_ty: BirType,
+    err_ty: Option<BirType>,
+) -> StdMethodSpec {
+    StdMethodSpec {
+        name: name.to_owned(),
+        rust_name: rust_name.to_owned(),
+        receiver_mode: BorrowMode::Owned,
+        type_params: Vec::new(),
+        params,
+        ret_ty,
+        err_ty,
+    }
+}
+
 fn register_dataframe() -> StdModuleSpec {
     let series_ty = ty_named("Series", vec![]);
     let row_ty = ty_named("Row", vec![]);
@@ -60,38 +78,42 @@ fn register_dataframe() -> StdModuleSpec {
     // -----------------------------------------------------------------------
     let mut series_spec = StdTypeSpec::new("Series", "bag_std::dataframe::Series");
     series_spec.static_methods = vec![
-        static_method(
+        static_method_path(
             "from_ints",
+            "bag_std::dataframe::series_from_ints_owned",
             vec![
                 StdParamSpec::shared("name", BirType::Str),
-                StdParamSpec::shared("vals", BirType::list(BirType::I32)),
+                StdParamSpec::owned("vals", BirType::list(BirType::I32)),
             ],
             series_ty.clone(),
             None,
         ),
-        static_method(
+        static_method_path(
             "from_floats",
+            "bag_std::dataframe::series_from_floats_owned",
             vec![
                 StdParamSpec::shared("name", BirType::Str),
-                StdParamSpec::shared("vals", BirType::list(BirType::F64)),
+                StdParamSpec::owned("vals", BirType::list(BirType::F64)),
             ],
             series_ty.clone(),
             None,
         ),
-        static_method(
+        static_method_path(
             "from_strs",
+            "bag_std::dataframe::series_from_strs_owned",
             vec![
                 StdParamSpec::shared("name", BirType::Str),
-                StdParamSpec::shared("vals", BirType::list(BirType::Str)),
+                StdParamSpec::owned("vals", BirType::list(BirType::Str)),
             ],
             series_ty.clone(),
             None,
         ),
-        static_method(
+        static_method_path(
             "from_bools",
+            "bag_std::dataframe::series_from_bools_owned",
             vec![
                 StdParamSpec::shared("name", BirType::Str),
-                StdParamSpec::shared("vals", BirType::list(BirType::Bool)),
+                StdParamSpec::owned("vals", BirType::list(BirType::Bool)),
             ],
             series_ty.clone(),
             None,
@@ -362,9 +384,10 @@ fn register_dataframe() -> StdModuleSpec {
     let mut df_spec = StdTypeSpec::new("DataFrame", "bag_std::dataframe::DataFrame");
     df_spec.static_methods = vec![
         static_method("new", Vec::new(), df_ty.clone(), None),
-        static_method(
+        static_method_path(
             "from_series",
-            vec![StdParamSpec::shared("cols", BirType::list(series_ty.clone()))],
+            "bag_std::dataframe::dataframe_from_series_owned",
+            vec![StdParamSpec::owned("cols", BirType::list(series_ty.clone()))],
             df_ty.clone(),
             Some(csv_err.clone()),
         ),

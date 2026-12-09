@@ -348,6 +348,7 @@ pub fn par_all<T: Clone + Send + Sync>(
 }
 
 /// Zero-allocation parallel map-reduce over the half-open `i64` range `[start, end)`.
+#[inline]
 pub fn par_range_sum(
     start: i64,
     end: i64,
@@ -368,24 +369,38 @@ pub fn par_range_sum(
     let workers_u128 = (workers as u128).min(total_len);
     let base = total_len / workers_u128;
     let rem = total_len % workers_u128;
-    let ranges: Vec<(i64, i64)> = (0..workers_u128)
-        .map(|w| {
-            let offset = w * base + w.min(rem);
-            let len = base + u128::from(w < rem);
-            let s = (start as i128 + offset as i128) as i64;
-            let e = (start as i128 + (offset + len) as i128) as i64;
-            (s, e)
-        })
-        .collect();
-    scope_run_items(ranges, |(s, e)| {
-        let mut acc: i64 = 0;
-        for i in s..e {
-            acc += f(i);
+    let f_ref = &f;
+    let chunk_bounds = |w: u128| -> (i64, i64) {
+        let offset = w * base + w.min(rem);
+        let len = base + u128::from(w < rem);
+        let s = (start as i128 + offset as i128) as i64;
+        let e = (start as i128 + (offset + len) as i128) as i64;
+        (s, e)
+    };
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity((workers_u128 as usize).saturating_sub(1));
+        for w in 1..workers_u128 {
+            let (s, e) = chunk_bounds(w);
+            handles.push(scope.spawn(move || {
+                let mut acc: i64 = 0;
+                for i in s..e {
+                    acc += f_ref(i);
+                }
+                acc
+            }));
         }
-        acc
+        let (s0, e0) = chunk_bounds(0);
+        let mut total: i64 = 0;
+        for i in s0..e0 {
+            total += f_ref(i);
+        }
+        for h in handles {
+            total += h
+                .join()
+                .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+        }
+        total
     })
-    .into_iter()
-    .sum()
 }
 
 #[cfg(test)]
