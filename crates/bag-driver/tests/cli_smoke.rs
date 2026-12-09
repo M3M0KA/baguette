@@ -231,9 +231,7 @@ fn bag_cli_llvm_backend_cranelift_fmt_and_lsp_smoke() {
         .args(["--", "workload-arg"])
         .output()
         .unwrap();
-    if bag_driver::discover_llvm_profdata().is_none() {
-        assert!(!pgo_out.status.success());
-        let stderr = String::from_utf8_lossy(&pgo_out.stderr);
+    let assert_preserved_guidance = |stderr: &str| {
         assert!(
             stderr.contains("rustup component add llvm-tools-preview"),
             "expected llvm-tools-preview hint, got:\n{stderr}"
@@ -245,6 +243,19 @@ fn bag_cli_llvm_backend_cranelift_fmt_and_lsp_smoke() {
                 let _ = fs::remove_dir_all(prof_dir_path.parent().unwrap_or(&prof_dir_path));
             }
         }
+    };
+
+    if bag_driver::discover_llvm_profdata().is_none() {
+        assert!(!pgo_out.status.success());
+        let stderr = String::from_utf8_lossy(&pgo_out.stderr);
+        assert_preserved_guidance(&stderr);
+    } else if bag_driver::discover_sysroot_llvm_profdata().is_none() && !pgo_out.status.success() {
+        let stderr = String::from_utf8_lossy(&pgo_out.stderr);
+        assert!(
+            bag_driver::is_profdata_version_mismatch_error(&stderr),
+            "bag pgo stderr: {stderr}"
+        );
+        assert_preserved_guidance(&stderr);
     } else {
         assert!(
             pgo_out.status.success(),

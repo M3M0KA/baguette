@@ -42,7 +42,8 @@ pub use pgo::{run_pgo, PgoOptions, PgoOutput};
 pub use std_rlib::{default_std_cache_dir, ensure_bag_std_rlib, find_bag_std_src_dir};
 pub use toolchain::{
     collect_profraw_files, detect_cranelift_support, discover_llvm_profdata,
-    discover_llvm_profdata_with, merge_profdata, CraneliftStatus,
+    discover_llvm_profdata_candidates, discover_llvm_profdata_with, discover_sysroot_llvm_profdata,
+    is_profdata_version_mismatch_error, merge_profdata, CraneliftStatus,
 };
 
 /// Compilation options passed to the frontend + BIR + codegen pipeline.
@@ -1997,8 +1998,7 @@ mod tests {
             },
         );
 
-        if discover_llvm_profdata().is_none() {
-            let err = res.expect_err("expected error when llvm-profdata is absent");
+        let assert_preserved = |err: &str| {
             assert!(
                 err.contains("rustup component add llvm-tools-preview"),
                 "unexpected error message: {err}"
@@ -2009,10 +2009,24 @@ mod tests {
                 "expected `.profraw` files to be preserved in `{}`",
                 prof_dir.display()
             );
-        } else {
-            let pgo_out = res.expect("expected full PGO run to succeed");
+        };
+        let assert_success = |pgo_out: PgoOutput| {
             assert!(pgo_out.profdata_path.is_file());
             assert!(pgo_out.final_build.binary_path.unwrap().is_file());
+        };
+
+        if discover_llvm_profdata().is_none() {
+            let err = res.expect_err("expected error when llvm-profdata is absent");
+            assert_preserved(&err);
+        } else if discover_sysroot_llvm_profdata().is_none() {
+            match res {
+                Ok(pgo_out) => assert_success(pgo_out),
+                Err(err) if is_profdata_version_mismatch_error(&err) => assert_preserved(&err),
+                Err(err) => panic!("expected PGO run to succeed or report version mismatch: {err}"),
+            }
+        } else {
+            let pgo_out = res.expect("expected full PGO run to succeed with sysroot llvm-profdata");
+            assert_success(pgo_out);
         }
 
         let _ = fs::remove_dir_all(&dir);

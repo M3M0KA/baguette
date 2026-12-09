@@ -121,17 +121,40 @@ pub fn detect_cranelift_support() -> CraneliftStatus {
 /// or `$(rustc --print sysroot)/bin/`, alongside discovered native LLVM tools, or in platform
 /// LLVM installation fallback directories (e.g. `/usr/lib/llvm-*/bin` and `/usr/bin` on Linux).
 pub fn discover_llvm_profdata() -> Option<PathBuf> {
+    discover_llvm_profdata_candidates().into_iter().next()
+}
+
+/// Discovers all available `llvm-profdata` candidate binaries in priority order, deduplicated.
+///
+/// Returning multiple candidates allows PGO merging to fall back cleanly when an older system
+/// `llvm-profdata` on `PATH` fails with a raw profile version mismatch against a newer `rustc`
+/// toolchain whose matching binary lives in `$(rustc --print sysroot)/lib/rustlib/<host>/bin/`.
+pub fn discover_llvm_profdata_candidates() -> Vec<PathBuf> {
     let path_env = env::var_os("PATH");
     let sysroot = rustc_sysroot();
     let host = rustc_host_triple();
     let llvm_tools = discover_llvm_tools();
     let fallbacks = fallback_llvm_dirs();
-    discover_llvm_profdata_in(
+    discover_llvm_profdata_candidates_in(
         path_env.as_deref(),
         sysroot.as_deref(),
         host.as_deref(),
         &llvm_tools,
         &fallbacks,
+    )
+}
+
+/// Discovers `llvm-profdata` specifically inside the active `rustc` sysroot
+/// (`$(rustc --print sysroot)/lib/rustlib/<host>/bin/` or `$(rustc --print sysroot)/bin/`).
+pub fn discover_sysroot_llvm_profdata() -> Option<PathBuf> {
+    let sysroot = rustc_sysroot();
+    let host = rustc_host_triple();
+    discover_llvm_profdata_in(
+        None,
+        sysroot.as_deref(),
+        host.as_deref(),
+        &NativeToolPaths::default(),
+        &[],
     )
 }
 
@@ -153,31 +176,47 @@ pub fn discover_llvm_profdata_in(
     llvm_tools: &NativeToolPaths,
     fallback_dirs: &[PathBuf],
 ) -> Option<PathBuf> {
-    let candidates: &[&str] = if env::consts::EXE_SUFFIX.is_empty() {
+    discover_llvm_profdata_candidates_in(path_env, sysroot, host_triple, llvm_tools, fallback_dirs)
+        .into_iter()
+        .next()
+}
+
+/// Deterministic `llvm-profdata` candidate list builder in priority order, deduplicated.
+pub fn discover_llvm_profdata_candidates_in(
+    path_env: Option<&OsStr>,
+    sysroot: Option<&Path>,
+    host_triple: Option<&str>,
+    llvm_tools: &NativeToolPaths,
+    fallback_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
+    let exe_names: &[&str] = if env::consts::EXE_SUFFIX.is_empty() {
         &["llvm-profdata"]
     } else {
         &["llvm-profdata.exe", "llvm-profdata"]
     };
 
+    let mut found = Vec::new();
+    let mut push_from_dir = |dir: &Path| {
+        if let Some(p) = find_exe_in_dir(dir, exe_names) {
+            if !found.contains(&p) {
+                found.push(p);
+            }
+        }
+    };
+
     if let Some(paths) = path_env {
         for dir in env::split_paths(paths) {
-            if let Some(found) = find_exe_in_dir(&dir, candidates) {
-                return Some(found);
-            }
+            push_from_dir(&dir);
         }
     }
 
     if let Some(root) = sysroot {
         if let Some(triple) = host_triple {
             let rustlib_bin = root.join("lib").join("rustlib").join(triple).join("bin");
-            if let Some(found) = find_exe_in_dir(&rustlib_bin, candidates) {
-                return Some(found);
-            }
+            push_from_dir(&rustlib_bin);
         }
         let sysroot_bin = root.join("bin");
-        if let Some(found) = find_exe_in_dir(&sysroot_bin, candidates) {
-            return Some(found);
-        }
+        push_from_dir(&sysroot_bin);
     }
 
     for tool_path in [&llvm_tools.clang, &llvm_tools.opt, &llvm_tools.llc]
@@ -185,19 +224,15 @@ pub fn discover_llvm_profdata_in(
         .flatten()
     {
         if let Some(dir) = tool_path.parent() {
-            if let Some(found) = find_exe_in_dir(dir, candidates) {
-                return Some(found);
-            }
+            push_from_dir(dir);
         }
     }
 
     for dir in fallback_dirs {
-        if let Some(found) = find_exe_in_dir(dir, candidates) {
-            return Some(found);
-        }
+        push_from_dir(dir);
     }
 
-    None
+    found
 }
 
 fn find_exe_in_dir(dir: &Path, names: &[&str]) -> Option<PathBuf> {
@@ -310,6 +345,15 @@ pub fn merge_profdata(
         ));
     }
     Ok(())
+}
+
+/// Returns `true` when an `llvm-profdata merge` error message indicates an LLVM raw profile
+/// format version mismatch between `rustc` and an older/newer `llvm-profdata` binary.
+pub fn is_profdata_version_mismatch_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("raw profile version mismatch")
+        || lower.contains("unsupported instrumentation profile format version")
+        || (lower.contains("profile") && lower.contains("version mismatch"))
 }
 
 #[cfg(test)]
@@ -459,6 +503,51 @@ release: 1.99.0-nightly
             ),
             Some(fallback_exe)
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn discover_llvm_profdata_candidates_collects_and_deduplicates_priority_order() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = env::temp_dir().join(format!("bag-profdata-cand-{nanos}"));
+        let exe_name = format!("llvm-profdata{}", env::consts::EXE_SUFFIX);
+        let path_dir = root.join("path-bin");
+        let sysroot = root.join("sysroot");
+        let triple = "x86_64-unknown-linux-gnu";
+        let rustlib_bin = sysroot.join("lib").join("rustlib").join(triple).join("bin");
+        let fallback_dir = root.join("fallback-bin");
+        fs::create_dir_all(&path_dir).unwrap();
+        fs::create_dir_all(&rustlib_bin).unwrap();
+        fs::create_dir_all(&fallback_dir).unwrap();
+
+        let path_exe = path_dir.join(&exe_name);
+        let sysroot_exe = rustlib_bin.join(&exe_name);
+        let fallback_exe = fallback_dir.join(&exe_name);
+        fs::write(&path_exe, b"stub").unwrap();
+        fs::write(&sysroot_exe, b"stub").unwrap();
+        fs::write(&fallback_exe, b"stub").unwrap();
+
+        let joined_path = env::join_paths([&path_dir, &path_dir]).unwrap();
+        let candidates = discover_llvm_profdata_candidates_in(
+            Some(joined_path.as_os_str()),
+            Some(&sysroot),
+            Some(triple),
+            &NativeToolPaths::default(),
+            &[fallback_dir, path_dir],
+        );
+        assert_eq!(candidates, vec![path_exe, sysroot_exe, fallback_exe]);
+
+        assert!(is_profdata_version_mismatch_error(
+            "raw profile version mismatch: Profile uses raw profile format version = 11; expected version = 10"
+        ));
+        assert!(is_profdata_version_mismatch_error(
+            "error: Unsupported instrumentation profile format version"
+        ));
+        assert!(!is_profdata_version_mismatch_error("permission denied"));
 
         let _ = fs::remove_dir_all(&root);
     }

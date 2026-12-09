@@ -9,7 +9,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bag_token::BlockStyle;
 
-use crate::toolchain::{collect_profraw_files, discover_llvm_profdata, merge_profdata};
+use crate::toolchain::{
+    collect_profraw_files, discover_llvm_profdata_candidates, is_profdata_version_mismatch_error,
+    merge_profdata,
+};
 use crate::{build_file, normalize_exe_path, BuildOptions, BuildOutput};
 
 static PGO_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -135,20 +138,53 @@ pub fn run_pgo(target: &Path, opts: &PgoOptions) -> Result<PgoOutput, String> {
         ));
     }
 
-    let Some(llvm_profdata_path) = discover_llvm_profdata() else {
-        // Explicitly preserve collected `.profraw` files when `llvm-profdata` is missing.
-        return Err(format!(
-            "missing `llvm-profdata` tool required to merge {} `.profraw` profile file(s) in `{}`.\n\
-             Install it with:\n  rustup component add llvm-tools-preview\n\
+    let preserved_profdata_err = |reason: String| -> String {
+        format!(
+            "{reason}\n\
+             Install the matching toolchain component with:\n  rustup component add llvm-tools-preview\n\
              Your collected `.profraw` files have been preserved in `{}`.",
-            profraw_files.len(),
-            profraw_dir.display(),
             profraw_dir.display()
-        ));
+        )
     };
 
+    let candidates = discover_llvm_profdata_candidates();
+    if candidates.is_empty() {
+        // Explicitly preserve collected `.profraw` files when `llvm-profdata` is missing.
+        return Err(preserved_profdata_err(format!(
+            "missing `llvm-profdata` tool required to merge {} `.profraw` profile file(s) in `{}`.",
+            profraw_files.len(),
+            profraw_dir.display(),
+        )));
+    }
+
     let profdata_path = profraw_dir.join("merged.profdata");
-    merge_profdata(&llvm_profdata_path, &profraw_files, &profdata_path)?;
+    let mut selected_profdata = None;
+    let mut mismatch_errors = Vec::new();
+    for candidate in candidates {
+        match merge_profdata(&candidate, &profraw_files, &profdata_path) {
+            Ok(()) => {
+                selected_profdata = Some(candidate);
+                break;
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&profdata_path);
+                if is_profdata_version_mismatch_error(&err) {
+                    mismatch_errors.push(format!("  - `{}`: {err}", candidate.display()));
+                } else {
+                    return Err(err);
+                }
+            }
+        }
+    }
+
+    let Some(llvm_profdata_path) = selected_profdata else {
+        return Err(preserved_profdata_err(format!(
+            "failed to merge {} `.profraw` profile file(s) in `{}` due to raw profile version mismatch:\n{}",
+            profraw_files.len(),
+            profraw_dir.display(),
+            mismatch_errors.join("\n"),
+        )));
+    };
 
     let step4_opts = BuildOptions {
         release: true,
