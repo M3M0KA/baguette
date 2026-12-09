@@ -1517,8 +1517,8 @@ fn single_thread_local_aliasing_infers_rc_and_rc_refcell_and_preserves_explicit_
     analyze(&mut m_rc, &OwnershipConfig::default(), &mut d_rc);
     assert_eq!(d_rc.lint_count(), 1);
     assert_eq!(d_rc.diagnostics()[0].code, Some(codes::L0002));
-    for idx in 0..3 {
-        assert_eq!(m_rc.functions[0].locals[idx].ptr, SmartPtrKind::Rc);
+    for local in &m_rc.functions[0].locals[..3] {
+        assert_eq!(local.ptr, SmartPtrKind::Rc);
     }
     let p_rc = pretty_print(&m_rc);
     assert!(p_rc.contains("let _1 = clone(_0);"));
@@ -1531,9 +1531,9 @@ fn single_thread_local_aliasing_infers_rc_and_rc_refcell_and_preserves_explicit_
     analyze(&mut m_mut, &OwnershipConfig::default(), &mut d_mut);
     assert_eq!(d_mut.lint_count(), 1);
     assert_eq!(d_mut.diagnostics()[0].code, Some(codes::L0002));
-    for idx in 0..3 {
-        assert_eq!(m_mut.functions[0].locals[idx].ptr, SmartPtrKind::RcRefCell);
-        assert!(!m_mut.functions[0].locals[idx].is_mut);
+    for local in &m_mut.functions[0].locals[..3] {
+        assert_eq!(local.ptr, SmartPtrKind::RcRefCell);
+        assert!(!local.is_mut);
     }
     let p_mut = pretty_print(&m_mut);
     assert!(p_mut.contains("implicit_wrap<Rc<RefCell>>"));
