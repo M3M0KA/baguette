@@ -18,7 +18,7 @@ When `bag run examples/sqlite_app` (or `bag build --release examples/sqlite_app`
 
 1. `bag-driver` parses `bag.toml` and validates `shims/rusqlite.bagi`.
 2. Because `[dependencies]` is non-empty, `bag-driver` automatically synthesizes a cached Cargo
-   project under `.bag-cache/cargo_bridge/<project_hash>/` with `rusqlite` (`bundled` SQLite C
+   project under `target/bag/cache/cargo_bridge/<project_hash>/` with `rusqlite` (`bundled` SQLite C
    library) and `bag-std`.
 3. `cargo build` fetches and compiles `rusqlite` once, caches the build artifact, and maps any Rust
    diagnostics back to `.bag` source spans via `bag-diagmap`.
