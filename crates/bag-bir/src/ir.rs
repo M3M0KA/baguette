@@ -213,9 +213,7 @@ impl BirFn {
     }
 }
 
-// ============================================================================
-// Statements, places, and patterns
-// ============================================================================
+
 
 /// Assignable memory location.
 #[derive(Clone, Debug, PartialEq)]
@@ -340,9 +338,7 @@ pub enum BirStmtKind {
     },
 }
 
-// ============================================================================
-// Expressions
-// ============================================================================
+
 
 /// Literal constant value in BIR.
 #[derive(Clone, Debug, PartialEq)]
@@ -463,7 +459,7 @@ pub enum BirExprKind {
     /// Unannotated local reference (before ownership analysis rewrites to `Move`/`Copy`/`Borrow`).
     Local(LocalId),
 
-    // --- Explicit ownership & smart-pointer operations ---
+
     Move(Box<BirExpr>),
     Copy(Box<BirExpr>),
     Borrow(Box<BirExpr>),
@@ -485,7 +481,7 @@ pub enum BirExprKind {
         mutable: bool,
     },
 
-    // --- Core operations ---
+
     Unary {
         op: BirUnaryOp,
         operand: Box<BirExpr>,

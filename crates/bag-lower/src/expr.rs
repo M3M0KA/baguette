@@ -2570,15 +2570,15 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
         ret_ty: Option<BirType>,
         span: Span,
     ) -> BirExpr {
-        let mut lowered_args: Vec<BirExpr> = args.iter().map(|a| self.lower_expr(a.value)).collect();
+        let lowered_args: Vec<BirExpr> = args.iter().map(|a| self.lower_expr(a.value)).collect();
         match name {
             "Some" if lowered_args.len() == 1 => {
-                let inner = lowered_args.pop().unwrap();
+                let inner = lowered_args.into_iter().next().expect("expected single argument");
                 let ty = ret_ty.unwrap_or_else(|| BirType::option(inner.ty.clone()));
                 BirExpr::new(BirExprKind::Some(Box::new(inner)), ty, span)
             }
             "Ok" if lowered_args.len() == 1 => {
-                let inner = lowered_args.pop().unwrap();
+                let inner = lowered_args.into_iter().next().expect("expected single argument");
                 let ty = ret_ty.unwrap_or_else(|| {
                     BirType::result(
                         inner.ty.clone(),
@@ -2588,12 +2588,12 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                 BirExpr::new(BirExprKind::Ok(Box::new(inner)), ty, span)
             }
             "Err" if lowered_args.len() == 1 => {
-                let inner = lowered_args.pop().unwrap();
+                let inner = lowered_args.into_iter().next().expect("expected single argument");
                 let ty = ret_ty.unwrap_or_else(|| BirType::result(self.ret_ty.clone(), inner.ty.clone()));
                 BirExpr::new(BirExprKind::Err(Box::new(inner)), ty, span)
             }
             "box" if lowered_args.len() == 1 => {
-                let inner = lowered_args.pop().unwrap();
+                let inner = lowered_args.into_iter().next().expect("expected single argument");
                 let ty = ret_ty
                     .unwrap_or_else(|| BirType::smart_ptr(SmartPtrKind::Box, inner.ty.clone()));
                 BirExpr::new(
@@ -2607,7 +2607,7 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                 )
             }
             "shared" if lowered_args.len() == 1 => {
-                let inner = lowered_args.pop().unwrap();
+                let inner = lowered_args.into_iter().next().expect("expected single argument");
                 let ty = ret_ty
                     .unwrap_or_else(|| BirType::smart_ptr(SmartPtrKind::Rc, inner.ty.clone()));
                 BirExpr::new(

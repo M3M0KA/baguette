@@ -1,4 +1,4 @@
-//! Ownership, borrow-mode, mutability, implicit-clone, and minimal smart-pointer inference (Lane D).
+//! Ownership, borrow-mode, mutability, implicit-clone, and minimal smart-pointer inference.
 //!
 //! Transforms a typed [`BirModule`] in place so generated Rust compiles cleanly under `rustc`'s
 //! borrow checker with zero manual lifetime or borrow annotations.
@@ -28,30 +28,13 @@ pub struct OwnershipConfig {
 /// Annotates `module` in place with inferred `mut` locals, parameter `BorrowMode`s, last-use
 /// `Move`/`Copy`/`Borrow`, `Clone { implicit: true }`, and minimal `SmartPtrKind` wrappers.
 pub fn analyze(module: &mut BirModule, config: &OwnershipConfig, diags: &mut DiagnosticBag) {
-    // Phase 0: Reject stored borrowed references inside struct/enum fields (v1 rule, E0307).
     check_stored_references(module, diags);
-
-    // Phase 1: Recursive type cycle detection -> automatic `Box<T>` / `Option<Box<T>>` + `L0002`.
     smart_ptr::insert_recursive_boxes(module, config, diags);
-
-    // Phase 2A: Cross-thread `spawn` capture sharing -> `Arc` / `ArcMutex` / `ArcRwLock` + `L0002`.
     smart_ptr::insert_spawn_smart_ptrs(module, config, diags);
-
-    // Phase 2B: Single-thread multi-owner graphs & explicit `shared[T]` -> `Rc` / `RcRefCell`.
     smart_ptr::insert_single_thread_rc(module, config, diags);
-
-    // Phase 3: Interprocedural `BorrowMode` inference (`&T` / `&mut T` / `T`) via call-graph fixed point.
     borrows::infer_borrow_modes(module);
-
-    // Phase 4: Local mutability (`BirLocal.is_mut`) inference.
     borrows::infer_local_mutability(module);
-
-    // Phase 5: Backward liveness, last-use moves, auto-clones (`L0001`), conflicting-borrow resolution,
-    // `for`-loop borrow/move selection, and explicit call-site ownership rewriting.
     liveness::rewrite_ownership(module, config, diags);
-
-    // Phase 6: Prune any auto-derives invalidated by newly inserted smart pointers (e.g. `ArcMutex`,
-    // `RcRefCell` dropping `Hash`/`PartialEq`/`Eq`) so generated Rust always compiles cleanly.
     revalidate_derives(module);
 }
 
@@ -63,7 +46,7 @@ pub(crate) fn emit_lint(mut diag: Diagnostic, config: &OwnershipConfig, diags: &
     diags.emit(diag);
 }
 
-/// Phase 0: Rejects any `BirType::Ref` stored inside a struct or enum field (`E0307`).
+/// Rejects any `BirType::Ref` stored inside a struct or enum field (`E0307`).
 fn check_stored_references(module: &BirModule, diags: &mut DiagnosticBag) {
     for s in &module.structs {
         for field in &s.fields {
@@ -513,7 +496,7 @@ pub(crate) fn build_fn_param_modes(module: &BirModule) -> HashMap<FnId, Vec<Borr
         .collect()
 }
 
-/// Phase 6: Prunes any derives on structs/enums that are no longer valid after smart-pointer
+/// Prunes any derives on structs/enums that are no longer valid after smart-pointer
 /// insertion (e.g., `RcRefCell` cannot derive `Hash`, `ArcMutex`/`ArcRwLock` cannot derive
 /// `PartialEq`, `Eq`, or `Hash`).
 fn revalidate_derives(module: &mut BirModule) {

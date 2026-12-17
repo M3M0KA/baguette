@@ -15,9 +15,7 @@ use crate::{
     OwnershipConfig,
 };
 
-// ============================================================================
-// Phase 1: Recursive Types -> `Box<T>` / `Option<Box<T>>`
-// ============================================================================
+
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 enum TypeNode {
@@ -641,9 +639,7 @@ fn rewrite_expr_for_box_fields(
     }
 }
 
-// ============================================================================
-// Phase 2A: Cross-Thread Sharing (`Spawn`) -> `Arc` / `ArcMutex` / `ArcRwLock`
-// ============================================================================
+
 
 #[derive(Default, Debug)]
 struct SpawnLocalStats {
@@ -1759,9 +1755,7 @@ fn local_has_explicit_wrap(stmts: &[BirStmt], target: LocalId) -> bool {
     false
 }
 
-// ============================================================================
-// Phase 2B: Single-Thread Multi-Ownership -> `Rc` / `RcRefCell`
-// ============================================================================
+
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum SharedFieldSlot {
@@ -2453,9 +2447,7 @@ fn expr_mutates_local(expr: &BirExpr, target: LocalId) -> bool {
     }
 }
 
-// ============================================================================
-// Shared Rewriters for Wrapped Locals & Upgraded Rc Struct/Enum Fields
-// ============================================================================
+
 
 fn rewrite_stmts_for_wrapped_locals(
     stmts: &mut [BirStmt],

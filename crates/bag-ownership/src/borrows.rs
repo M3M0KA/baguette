@@ -82,7 +82,9 @@ pub(crate) fn infer_borrow_modes(module: &mut BirModule) {
                 }
             }
 
-            let cur = modes.get_mut(&func.id).unwrap();
+            let cur = modes
+                .get_mut(&func.id)
+                .expect("function borrow modes map must be initialized for every function");
             for i in 0..cur.len() {
                 let joined = join_mode(cur[i], observed[i]);
                 if joined != cur[i] {
