@@ -622,7 +622,6 @@ fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
 }
 
 /// Builds `compile`'s emitted Rust source via a synthesized cached Cargo project.
-#[allow(clippy::too_many_arguments)]
 pub fn build_with_cargo_bridge(
     compile: &mut CompileResult,
     opts: &BuildOptions,

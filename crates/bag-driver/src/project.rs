@@ -103,7 +103,7 @@ pub fn emit_project_bagi_files(
 /// Compiles a Baguette file or multi-file project rooted at `entry_path`.
 ///
 /// When `entry_source` has no local `.bag` imports, the already lexed/parsed entry AST is reused
-/// via [`crate::compile_from_parsed`] instead of re-parsing.
+/// via `compile_from_parsed` instead of re-parsing.
 pub fn compile_project(
     entry_path: &Path,
     entry_source: &str,

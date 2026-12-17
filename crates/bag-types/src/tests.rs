@@ -196,7 +196,6 @@ impl AstBuilder {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn fn_item(
         &mut self,
         vis: Visibility,
