@@ -1,4 +1,4 @@
-//! Cross-module static type checking and `.bagi` interface propagation for Lane 7 (`modules`).
+//! Cross-module static type checking and `.bagi` interface propagation for modules.
 //!
 //! Feeds compiled dependency modules' `.bagi` interfaces (plus methods, constants, type aliases,
 //! and default-value metadata) into `bag-types`'s bidirectional Hindley-Milner checker via
@@ -656,7 +656,7 @@ impl<'a> PhantomSynth<'a> {
                 for (tname, target_bir) in &ex.type_aliases {
                     let did = self.phantom_defs[&(mod_path.clone(), tname.clone())];
                     let span = self.resolved.def(did).span;
-                    let sym = self.resolved.def(did).symbol.unwrap();
+                    let sym = self.resolved.def(did).symbol.expect("invariant: def has symbol");
                     let empty_tp = HashMap::new();
                     let ty_id = self.bir_to_ast_type(target_bir, mod_path, &empty_tp);
                     let item_id = self.arena.alloc_item(Item {
@@ -678,7 +678,7 @@ impl<'a> PhantomSynth<'a> {
             for s in &iface.structs {
                 let sdef = self.phantom_defs[&(mod_path.clone(), s.name.clone())];
                 let span = self.resolved.def(sdef).span;
-                let ssym = self.resolved.def(sdef).symbol.unwrap();
+                let ssym = self.resolved.def(sdef).symbol.expect("invariant: def has symbol");
                 let (ast_generics, tp_map) =
                     self.build_generic_params(&s.generics, Some(sdef), mod_path);
 
@@ -752,7 +752,7 @@ impl<'a> PhantomSynth<'a> {
             for e in &iface.enums {
                 let edef = self.phantom_defs[&(mod_path.clone(), e.name.clone())];
                 let span = self.resolved.def(edef).span;
-                let esym = self.resolved.def(edef).symbol.unwrap();
+                let esym = self.resolved.def(edef).symbol.expect("invariant: def has symbol");
                 let (ast_generics, tp_map) =
                     self.build_generic_params(&e.generics, Some(edef), mod_path);
 
@@ -860,7 +860,7 @@ impl<'a> PhantomSynth<'a> {
             for p in &iface.protocols {
                 let pdef = self.phantom_defs[&(mod_path.clone(), p.name.clone())];
                 let span = self.resolved.def(pdef).span;
-                let psym = self.resolved.def(pdef).symbol.unwrap();
+                let psym = self.resolved.def(pdef).symbol.expect("invariant: def has symbol");
                 let (ast_generics, tp_map) =
                     self.build_generic_params(&p.generics, Some(pdef), mod_path);
                 let mut methods = Vec::with_capacity(p.methods.len());
@@ -888,7 +888,7 @@ impl<'a> PhantomSynth<'a> {
                 for (cname, cty) in &ex.consts {
                     let cdef = self.phantom_defs[&(mod_path.clone(), cname.clone())];
                     let span = self.resolved.def(cdef).span;
-                    let csym = self.resolved.def(cdef).symbol.unwrap();
+                    let csym = self.resolved.def(cdef).symbol.expect("invariant: def has symbol");
                     let empty_tp = HashMap::new();
                     let ty_id = self.bir_to_ast_type(cty, mod_path, &empty_tp);
                     let val_span = self.fresh_span();
@@ -923,7 +923,7 @@ impl<'a> PhantomSynth<'a> {
                     continue;
                 }
                 let span = self.resolved.def(fdef).span;
-                let fsym = self.resolved.def(fdef).symbol.unwrap();
+                let fsym = self.resolved.def(fdef).symbol.expect("invariant: def has symbol");
                 let (ast_generics, tp_map) =
                     self.build_generic_params(&f.generics, Some(fdef), mod_path);
 

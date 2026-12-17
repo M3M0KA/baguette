@@ -205,6 +205,13 @@ pub(crate) struct TypeChecker<'a> {
     int_lit_expr_index: HashMap<ExprId, usize>,
 }
 
+mod decls;
+mod scc;
+mod stmt;
+mod expr;
+mod calls;
+mod derives;
+
 impl<'a> TypeChecker<'a> {
     pub(crate) fn new(
         arena: &'a AstArena,
@@ -289,9 +296,7 @@ impl<'a> TypeChecker<'a> {
         self.build_typed_module()
     }
 
-    // =========================================================================
     // Helper Lookups (with span-collision fallback)
-    // =========================================================================
 
     fn find_decl_def(
         &self,
@@ -346,9 +351,7 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    // =========================================================================
     // Phase 1: Collect Type & Function Headers
-    // =========================================================================
 
     fn collect_type_headers(&mut self) {
         for &item_id in &self.module.items {
@@ -867,9 +870,7 @@ impl<'a> TypeChecker<'a> {
         self.fn_order.push(def_id);
     }
 
-    // =========================================================================
     // Type Annotation Lowering (AST `TypeId` -> `Ty`)
-    // =========================================================================
 
     fn resolve_current_ast_type(&mut self, ty_id: TypeId) -> Ty {
         let self_ty = self.current_self_ty.clone();
@@ -1028,7 +1029,9 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    fn resolve_builtin_type(&mut self, name: &str, mut args: Vec<Ty>) -> Ty {
+    fn resolve_builtin_type(&mut self, name: &str, args: Vec<Ty>) -> Ty {
+        let mut args_iter = args.into_iter();
+        let mut next_arg = || args_iter.next().unwrap_or_else(|| self.unifier.fresh());
         match name {
             "int" | "i32" => Ty::I32,
             "i8" => Ty::I8,
@@ -1045,88 +1048,21 @@ impl<'a> TypeChecker<'a> {
             "bool" => Ty::Bool,
             "char" => Ty::Char,
             "str" | "String" => Ty::Str,
-            "Option" => {
-                let inner = if !args.is_empty() {
-                    args.remove(0)
-                } else {
-                    self.unifier.fresh()
-                };
-                Ty::option(inner)
-            }
-            "Result" => {
-                let ok = if !args.is_empty() {
-                    args.remove(0)
-                } else {
-                    self.unifier.fresh()
-                };
-                let err = if !args.is_empty() {
-                    args.remove(0)
-                } else {
-                    self.unifier.fresh()
-                };
-                Ty::result(ok, err)
-            }
-            "list" | "List" | "Vec" => {
-                let elem = if !args.is_empty() {
-                    args.remove(0)
-                } else {
-                    self.unifier.fresh()
-                };
-                Ty::list(elem)
-            }
-            "dict" | "Dict" | "HashMap" => {
-                let k = if !args.is_empty() {
-                    args.remove(0)
-                } else {
-                    self.unifier.fresh()
-                };
-                let v = if !args.is_empty() {
-                    args.remove(0)
-                } else {
-                    self.unifier.fresh()
-                };
-                Ty::dict(k, v)
-            }
-            "Box" => {
-                let inner = if !args.is_empty() {
-                    args.remove(0)
-                } else {
-                    self.unifier.fresh()
-                };
-                Ty::smart_ptr(SmartPtrKind::Box, inner)
-            }
-            "Rc" => {
-                let inner = if !args.is_empty() {
-                    args.remove(0)
-                } else {
-                    self.unifier.fresh()
-                };
-                Ty::smart_ptr(SmartPtrKind::Rc, inner)
-            }
-            "Arc" => {
-                let inner = if !args.is_empty() {
-                    args.remove(0)
-                } else {
-                    self.unifier.fresh()
-                };
-                Ty::smart_ptr(SmartPtrKind::Arc, inner)
-            }
-            "Future" => {
-                let inner = if !args.is_empty() {
-                    args.remove(0)
-                } else {
-                    self.unifier.fresh()
-                };
-                Ty::future(inner)
-            }
+            "Option" => Ty::option(next_arg()),
+            "Result" => Ty::result(next_arg(), next_arg()),
+            "list" | "List" | "Vec" => Ty::list(next_arg()),
+            "dict" | "Dict" | "HashMap" => Ty::dict(next_arg(), next_arg()),
+            "Box" => Ty::smart_ptr(SmartPtrKind::Box, next_arg()),
+            "Rc" => Ty::smart_ptr(SmartPtrKind::Rc, next_arg()),
+            "Arc" => Ty::smart_ptr(SmartPtrKind::Arc, next_arg()),
+            "Future" => Ty::future(next_arg()),
             other => {
                 if let Some(spec) = StdRegistry::global().find_type(other) {
                     let expected = spec.type_params.len();
-                    let final_args = if args.len() == expected {
-                        args
-                    } else {
-                        (0..expected).map(|_| self.unifier.fresh()).collect()
-                    };
+                    let mut final_args = Vec::with_capacity(expected);
+                    for _ in 0..expected {
+                        final_args.push(next_arg());
+                    }
                     Ty::Named {
                         name: spec.name.clone(),
                         args: final_args,
@@ -1199,9 +1135,7 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    // =========================================================================
     // Phase 2: Consts & Struct Field Defaults
-    // =========================================================================
 
     fn check_consts_and_field_defaults(&mut self) {
         for &item_id in &self.module.items {
@@ -1238,9 +1172,7 @@ impl<'a> TypeChecker<'a> {
         self.def_raw_types.insert(def_id, final_ty);
     }
 
-    // =========================================================================
     // Phase 3: Build Call Graph & Tarjan SCCs
-    // =========================================================================
 
     fn build_sccs(&self) -> Vec<Vec<DefId>> {
         let mut edges: HashMap<DefId, HashSet<DefId>> = HashMap::new();
@@ -1252,9 +1184,7 @@ impl<'a> TypeChecker<'a> {
         compute_sccs(&self.fn_order, &edges)
     }
 
-    // =========================================================================
     // Phase 4: Bottom-Up SCC Inference
-    // =========================================================================
 
     fn infer_scc(&mut self, scc: &[DefId]) {
         self.current_scc = scc.iter().copied().collect();
@@ -1342,9 +1272,7 @@ impl<'a> TypeChecker<'a> {
         self.current_self_ty = None;
     }
 
-    // =========================================================================
     // Phase 5: Top-Down SCC Finalization (Specialize / Generalize / E0301)
-    // =========================================================================
 
     fn finalize_scc(&mut self, scc: &[DefId]) {
         // First collect all distinct quantified root vars across the SCC.
@@ -1907,9 +1835,7 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    // =========================================================================
     // Statement & Block Type Checking
-    // =========================================================================
 
     fn check_fn_body(&mut self, block: &Block, expected_tail: &Ty) -> (Ty, bool) {
         let mut saw_return = false;
@@ -2206,9 +2132,7 @@ impl<'a> TypeChecker<'a> {
         self.check_block(&clause.body, None).1
     }
 
-    // =========================================================================
     // Expression Type Checking
-    // =========================================================================
 
     fn check_expr(&mut self, expr_id: ExprId, expected: Option<&Ty>) -> Ty {
         let ty = self.check_expr_inner(expr_id, expected);
@@ -2942,9 +2866,7 @@ impl<'a> TypeChecker<'a> {
         self.unify_or_error(lhs, rhs, span);
     }
 
-    // =========================================================================
     // Calls, Constructors, Methods, and Fallible Auto-Try
-    // =========================================================================
 
     fn check_call(
         &mut self,
@@ -3852,9 +3774,7 @@ impl<'a> TypeChecker<'a> {
         );
     }
 
-    // =========================================================================
     // Field Accesses, Indexing & Method Calls (including Deferred Resolution)
-    // =========================================================================
 
     fn check_field(
         &mut self,
@@ -4719,9 +4639,7 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    // =========================================================================
     // Table-Driven StdRegistry & Auto-JSON Helpers
-    // =========================================================================
 
     fn bir_type_to_ty(&mut self, bir: &BirType, tp_map: &HashMap<String, Ty>) -> Ty {
         match bir {
@@ -5159,9 +5077,7 @@ impl<'a> TypeChecker<'a> {
         target_ty
     }
 
-    // =========================================================================
     // Pattern Checking & Match Exhaustiveness
-    // =========================================================================
 
     fn check_pattern(&mut self, pat_id: PatternId, expected: &Ty) {
         self.pattern_raw_types.insert(pat_id, expected.clone());
@@ -5547,9 +5463,7 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    // =========================================================================
     // Unification Helpers (with `T -> T?` and `T -> SmartPtr(T)` lifting)
-    // =========================================================================
 
     fn peel_option_and_smart_ptr(&self, ty: &Ty) -> Ty {
         let mut cur = self.unifier.resolve_shallow(ty);
@@ -5649,9 +5563,7 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    // =========================================================================
     // Validation & Lints (`L0003`)
-    // =========================================================================
 
     fn validate_struct_fields(&mut self) {
         for &sdef in &self.struct_order {
@@ -5766,9 +5678,7 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    // =========================================================================
     // Phase 6: Final Lowering to `TypedModule`, Derives & `.bagi`
-    // =========================================================================
 
     fn build_typed_module(self) -> TypedModule {
         let mut expr_types = HashMap::with_capacity(self.expr_raw_types.len());
@@ -6046,9 +5956,7 @@ fn fn_sig_to_bagi(sig: &FnSig) -> BagiFn {
     }
 }
 
-// ============================================================================
 // Automatic Derive Fixed-Point Computation
-// ============================================================================
 
 const STRUCT_DERIVES: &[DeriveKind] = &[
     DeriveKind::Debug,

@@ -1,8 +1,8 @@
-//! Name and module resolution for Baguette (Lane C).
+//! Name and module resolution for Baguette.
 //!
 //! Produces a [`ResolvedModule`] containing complete definition metadata (`DefInfo`), expression/
-//! pattern/type resolutions, and local-introduction markers so `bag-types` (Lane C) and
-//! `bag-lower` (Lane D) can operate cleanly in parallel.
+//! pattern/type resolutions, and local-introduction markers so `bag-types` and
+//! `bag-lower` can operate cleanly in parallel.
 
 use std::collections::HashMap;
 
@@ -78,7 +78,7 @@ pub enum ImportTarget {
         subpath: Vec<String>,
         item: String,
     },
-    /// Local `.bag` module (`import utils`, `import models.user as u`) — expanded by Lane 7.
+    /// Local `.bag` module (`import utils`, `import models.user as u`) — expanded during module resolution.
     LocalModule { path: Vec<String> },
     /// Specific item imported from a local `.bag` module (`from utils import helper`).
     LocalItem { path: Vec<String>, item: String },

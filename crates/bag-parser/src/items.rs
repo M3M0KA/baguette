@@ -347,7 +347,16 @@ impl Parser<'_, '_, '_> {
             } else if self.at(TokenKind::KwAsync) {
                 methods.push(self.parse_fn_decl(m_vis, true, m_start));
             } else if self.at(TokenKind::Ident) {
-                let (f_name, f_sp) = self.expect_ident().unwrap();
+                let Some((f_name, f_sp)) = self.expect_ident() else {
+                    let tok = self.peek();
+                    self.error(
+                        codes::E0100,
+                        tok.span,
+                        format!("expected struct field name, found `{}`", tok.kind),
+                    );
+                    self.sync_to_stmt_end();
+                    continue;
+                };
                 let mut f_end = f_sp;
                 let ty = if self.eat(TokenKind::Colon).is_some() {
                     let t = self.parse_stored_field_type();
@@ -445,7 +454,16 @@ impl Parser<'_, '_, '_> {
             } else if self.at(TokenKind::KwAsync) {
                 methods.push(self.parse_fn_decl(m_vis, true, m_start));
             } else if self.at(TokenKind::Ident) {
-                let (v_name, v_sp) = self.expect_ident().unwrap();
+                let Some((v_name, v_sp)) = self.expect_ident() else {
+                    let tok = self.peek();
+                    self.error(
+                        codes::E0101,
+                        tok.span,
+                        format!("expected enum variant name, found `{}`", tok.kind),
+                    );
+                    self.sync_to_stmt_end();
+                    continue;
+                };
                 let mut v_end = v_sp;
                 let fields = if self.eat(TokenKind::LParen).is_some() {
                     let mut vfields = Vec::new();

@@ -7,9 +7,67 @@
 use std::collections::{HashMap, HashSet};
 
 use bag_ast::{
-    AstArena, Block, ExprId, ExprKind, FnDecl, FStringSegment, ItemKind, Module, StmtId, StmtKind,
+    AstArena, Block, ExprId, ExprKind, FnDecl, FStringSegment, ItemKind, StmtId, StmtKind,
 };
 use bag_resolve::{DefId, DefKind, ResolvedModule};
+
+struct TarjanState<'a> {
+    node_set: &'a HashSet<DefId>,
+    edges: &'a HashMap<DefId, HashSet<DefId>>,
+    index_counter: u32,
+    indices: HashMap<DefId, u32>,
+    lowlink: HashMap<DefId, u32>,
+    on_stack: HashSet<DefId>,
+    stack: Vec<DefId>,
+    sccs: Vec<Vec<DefId>>,
+}
+
+impl<'a> TarjanState<'a> {
+    fn strongconnect(&mut self, v: DefId) {
+        let idx = self.index_counter;
+        self.index_counter += 1;
+        self.indices.insert(v, idx);
+        self.lowlink.insert(v, idx);
+        self.stack.push(v);
+        self.on_stack.insert(v);
+
+        if let Some(neighbors) = self.edges.get(&v) {
+            // Sort neighbors for deterministic SCC ordering across runs.
+            let mut sorted: Vec<DefId> = neighbors
+                .iter()
+                .copied()
+                .filter(|n| self.node_set.contains(n))
+                .collect();
+            sorted.sort();
+
+            for w in sorted {
+                if !self.indices.contains_key(&w) {
+                    self.strongconnect(w);
+                    let low_w = self.lowlink[&w];
+                    let low_v = self.lowlink[&v].min(low_w);
+                    self.lowlink.insert(v, low_v);
+                } else if self.on_stack.contains(&w) {
+                    let ind_w = self.indices[&w];
+                    let low_v = self.lowlink[&v].min(ind_w);
+                    self.lowlink.insert(v, low_v);
+                }
+            }
+        }
+
+        if self.lowlink[&v] == self.indices[&v] {
+            let mut component = Vec::new();
+            while let Some(w) = self.stack.pop() {
+                self.on_stack.remove(&w);
+                component.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            component.sort();
+            self.sccs.push(component);
+        }
+    }
+}
 
 /// Computes the bottom-up topological ordering of strongly connected components over `nodes`
 /// given directed edges `edges[u] = [v1, v2, ...]` (`u` calls `v`).
@@ -21,94 +79,24 @@ pub(crate) fn compute_sccs(
     edges: &HashMap<DefId, HashSet<DefId>>,
 ) -> Vec<Vec<DefId>> {
     let node_set: HashSet<DefId> = nodes.iter().copied().collect();
-    let mut index_counter: u32 = 0;
-    let mut indices: HashMap<DefId, u32> = HashMap::new();
-    let mut lowlink: HashMap<DefId, u32> = HashMap::new();
-    let mut on_stack: HashSet<DefId> = HashSet::new();
-    let mut stack: Vec<DefId> = Vec::new();
-    let mut sccs: Vec<Vec<DefId>> = Vec::new();
-
-    #[allow(clippy::too_many_arguments)]
-    fn strongconnect(
-        v: DefId,
-        node_set: &HashSet<DefId>,
-        edges: &HashMap<DefId, HashSet<DefId>>,
-        index_counter: &mut u32,
-        indices: &mut HashMap<DefId, u32>,
-        lowlink: &mut HashMap<DefId, u32>,
-        on_stack: &mut HashSet<DefId>,
-        stack: &mut Vec<DefId>,
-        sccs: &mut Vec<Vec<DefId>>,
-    ) {
-        let idx = *index_counter;
-        *index_counter += 1;
-        indices.insert(v, idx);
-        lowlink.insert(v, idx);
-        stack.push(v);
-        on_stack.insert(v);
-
-        if let Some(neighbors) = edges.get(&v) {
-            // Sort neighbors for deterministic SCC ordering across runs.
-            let mut sorted: Vec<DefId> = neighbors
-                .iter()
-                .copied()
-                .filter(|n| node_set.contains(n))
-                .collect();
-            sorted.sort();
-
-            for w in sorted {
-                if !indices.contains_key(&w) {
-                    strongconnect(
-                        w,
-                        node_set,
-                        edges,
-                        index_counter,
-                        indices,
-                        lowlink,
-                        on_stack,
-                        stack,
-                        sccs,
-                    );
-                    let low_v = lowlink[&v].min(lowlink[&w]);
-                    lowlink.insert(v, low_v);
-                } else if on_stack.contains(&w) {
-                    let low_v = lowlink[&v].min(indices[&w]);
-                    lowlink.insert(v, low_v);
-                }
-            }
-        }
-
-        if lowlink[&v] == indices[&v] {
-            let mut component = Vec::new();
-            while let Some(w) = stack.pop() {
-                on_stack.remove(&w);
-                component.push(w);
-                if w == v {
-                    break;
-                }
-            }
-            component.sort();
-            sccs.push(component);
-        }
-    }
+    let mut state = TarjanState {
+        node_set: &node_set,
+        edges,
+        index_counter: 0,
+        indices: HashMap::new(),
+        lowlink: HashMap::new(),
+        on_stack: HashSet::new(),
+        stack: Vec::new(),
+        sccs: Vec::new(),
+    };
 
     for &node in nodes {
-        if !indices.contains_key(&node) {
-            strongconnect(
-                node,
-                &node_set,
-                edges,
-                &mut index_counter,
-                &mut indices,
-                &mut lowlink,
-                &mut on_stack,
-                &mut stack,
-                &mut sccs,
-            );
+        if !state.indices.contains_key(&node) {
+            state.strongconnect(node);
         }
     }
 
-    sccs
+    state.sccs
 }
 
 /// Collects direct call-graph edges from a function/method body to other `Fn`/`Method` definitions
@@ -373,8 +361,3 @@ fn visit_expr(
     }
 }
 
-/// Unused-helper guard: keeps `Module` imported if needed for future module-wide graph utilities.
-#[allow(dead_code)]
-pub(crate) fn _module_item_count(module: &Module) -> usize {
-    module.items.len()
-}
