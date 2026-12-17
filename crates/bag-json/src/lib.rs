@@ -16,7 +16,7 @@ pub enum JsonValue {
 }
 
 impl JsonValue {
-    /// Creates an empty JSON object.
+    /// Creates a JSON object from key-value pairs.
     pub fn object(entries: impl IntoIterator<Item = (impl Into<String>, JsonValue)>) -> Self {
         let mut map = BTreeMap::new();
         for (k, v) in entries {
@@ -536,15 +536,59 @@ mod tests {
         assert!(res.is_err());
     }
 
-    #[allow(clippy::approx_constant)]
     #[test]
     fn test_serializer_roundtrips() {
         let v = JsonValue::object([
             ("a", JsonValue::Bool(false)),
-            ("b", JsonValue::Float(3.141592653589793)),
+            ("b", JsonValue::Float(1.25)),
             ("c", JsonValue::Float(f64::NAN)), // serializes to null
+            ("d", JsonValue::Float(f64::INFINITY)), // serializes to null
         ]);
         let s = v.to_json_string();
-        assert!(s.contains("null"));
+        let parsed = parse_json(&s).unwrap();
+        assert_eq!(parsed.get("a").unwrap().as_bool(), Some(false));
+        assert_eq!(parsed.get("b").unwrap(), &JsonValue::Float(1.25));
+        assert_eq!(parsed.get("c").unwrap(), &JsonValue::Null);
+        assert_eq!(parsed.get("d").unwrap(), &JsonValue::Null);
+    }
+
+    #[test]
+    fn test_invalid_surrogates_and_escapes() {
+        assert!(parse_json(r#""\uD83E""#).is_err()); // unpaired high
+        assert!(parse_json(r#""\uD83E\u0041""#).is_err()); // high + non-low
+        assert!(parse_json(r#""\uDD56""#).is_err()); // lone low
+        assert!(parse_json("\"\n\"").is_err()); // unescaped control char
+        assert!(parse_json(r#""\u0001""#).is_ok()); // escaped control char (< 0x20)
+        assert!(parse_json(r#""\b\f\n\r\t\"\\/""#).is_ok());
+    }
+
+    #[test]
+    fn test_number_edge_cases() {
+        assert_eq!(parse_json("-42").unwrap().as_i64(), Some(-42));
+        assert_eq!(parse_json("1e2").unwrap(), JsonValue::Float(100.0));
+        assert_eq!(parse_json("1.5e-1").unwrap(), JsonValue::Float(0.15));
+        assert!(parse_json("01").is_err());
+        assert!(parse_json("1.").is_err());
+        assert!(parse_json("-").is_err());
+        assert!(parse_json("1e").is_err());
+
+        let val = parse_json("-5").unwrap();
+        assert_eq!(val.as_u32(), None); // negative as u32
+    }
+
+    #[test]
+    fn test_object_accessors() {
+        let v = JsonValue::object([
+            ("s", JsonValue::from("hello")),
+            ("u", JsonValue::from(100u32)),
+            ("i", JsonValue::from(-50i64)),
+            ("b", JsonValue::from(true)),
+        ]);
+        assert_eq!(v.get_str("s"), Some("hello"));
+        assert_eq!(v.get_u32("u"), Some(100));
+        assert_eq!(v.get_i64("i"), Some(-50));
+        assert_eq!(v.get_bool("b"), Some(true));
+        assert!(v.get_str("missing").is_none());
+        assert!(v.get_str("u").is_none()); // type mismatch
     }
 }

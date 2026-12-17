@@ -1,4 +1,4 @@
-//! Maps rustc --error-format=json diagnostics back to original .bag spans.
+//! Maps `rustc --error-format=json` diagnostics back to original `.bag` spans.
 
 pub use bag_json as json;
 mod translate;

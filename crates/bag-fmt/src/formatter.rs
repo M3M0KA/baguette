@@ -24,12 +24,12 @@ pub(crate) struct Formatter<'a> {
     w: Writer,
 }
 
-pub struct FormatterConfig {
-    pub detected_style: BlockStyle,
-    pub target_style: BlockStyle,
-    pub indent_width: usize,
-    pub use_tabs: bool,
-    pub emit_style_pragma: bool,
+pub(crate) struct FormatterConfig {
+    pub(crate) detected_style: BlockStyle,
+    pub(crate) target_style: BlockStyle,
+    pub(crate) indent_width: usize,
+    pub(crate) use_tabs: bool,
+    pub(crate) emit_style_pragma: bool,
 }
 
 impl<'a> Formatter<'a> {

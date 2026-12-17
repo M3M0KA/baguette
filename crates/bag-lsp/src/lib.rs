@@ -1418,7 +1418,7 @@ def demo() raises IoError:
     #[test]
     fn cross_module_goto_definition_and_hover_across_files() {
         let guard = TempDirGuard::new("bag_lsp_xmod");
-        let root = guard.path().to_path_buf();
+        let root = guard.path();
         let models_dir = root.join("models");
         std::fs::create_dir_all(&models_dir).unwrap();
 
@@ -1545,9 +1545,6 @@ def main():
             req(8, "shutdown", JsonValue::Null),
             notif("exit", JsonValue::Null),
         ]);
-
-        // Clean up temp dir before assertions so we never leak temp files.
-        let _ = std::fs::remove_dir_all(&root);
 
         // 0. Multi-file analysis produces 0 hard errors.
         let diag_notifs = find_all_diagnostics(&msgs);

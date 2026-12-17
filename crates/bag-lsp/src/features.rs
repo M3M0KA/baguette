@@ -1769,7 +1769,7 @@ fn find_fn_params_rparen_end(source: &str, decl: &FnDecl) -> Option<u32> {
     None
 }
 
-// Async/Await, StdRegistry, Operator Overload & Cross-Module Helpers (M7)
+// Async/Await, StdRegistry, Operator Overload & Cross-Module Helpers
 
 fn format_async_future_return(ret_ty: &BirType, err_ty: Option<&BirType>) -> String {
     let output = match err_ty {
@@ -2134,7 +2134,7 @@ fn format_std_module_member(reg: &StdRegistry, module: &str, item: &str) -> Opti
     None
 }
 
-// Cross-Module Go-to-Definition & Hover (M7)
+// Cross-Module Go-to-Definition & Hover
 
 struct ExternalTarget<'a> {
     ext_doc: &'a ExternalModuleDoc,
