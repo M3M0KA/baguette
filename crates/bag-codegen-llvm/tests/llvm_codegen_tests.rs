@@ -66,7 +66,9 @@ fn emits_and_verifies_hello_module() {
     assert!(!out.diagnostics.has_errors());
     verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
 
-    assert!(out.ir.contains("target triple = \"x86_64-pc-windows-msvc\""));
+    assert!(out
+        .ir
+        .contains("target triple = \"x86_64-pc-windows-msvc\""));
     assert!(out.ir.contains("target datalayout = \"e-m:w-"));
     assert!(out.ir.contains("c\"hello, baguette!\\00\""));
     assert!(out.ir.contains("declare i32 @printf(ptr, ...)"));
@@ -91,7 +93,9 @@ fn emits_and_verifies_recursive_fib() {
     assert!(out.ir.contains("add i32 "));
     assert!(out.ir.contains("c\"%d\\0A\\00\""));
     assert!(out.ir.contains("@printf("));
-    assert!(out.ir.contains("attributes #0 = { nounwind noinline optnone }"));
+    assert!(out
+        .ir
+        .contains("attributes #0 = { nounwind noinline optnone }"));
 }
 
 #[test]
@@ -109,7 +113,11 @@ fn emits_and_verifies_arithmetic_floats_and_short_circuit_bools() {
     let x_pos = expr_binary(
         BirBinOp::Gt,
         expr_local(x, BirType::I64),
-        BirExpr::new(BirExprKind::Lit(BirLit::Int(0)), BirType::I64, Span::dummy()),
+        BirExpr::new(
+            BirExprKind::Lit(BirLit::Int(0)),
+            BirType::I64,
+            Span::dummy(),
+        ),
         BirType::Bool,
     );
     let and_expr = expr_binary(
@@ -373,10 +381,16 @@ fn emits_and_verifies_recursive_box_struct_and_option() {
 fn emits_and_verifies_all_remaining_bir_fixtures() {
     let fixtures = [
         ("auto_clone", bag_bir_fixtures::auto_clone_module()),
-        ("arc_mutex_spawn", bag_bir_fixtures::arc_mutex_spawn_module()),
+        (
+            "arc_mutex_spawn",
+            bag_bir_fixtures::arc_mutex_spawn_module(),
+        ),
         ("kitchen_sink", bag_bir_fixtures::kitchen_sink_module()),
         ("method_len_i32", bag_bir_fixtures::method_len_i32_module()),
-        ("try_except_block", bag_bir_fixtures::try_except_block_module()),
+        (
+            "try_except_block",
+            bag_bir_fixtures::try_except_block_module(),
+        ),
     ];
 
     for (name, module) in fixtures {
@@ -394,7 +408,10 @@ fn emits_and_verifies_all_remaining_bir_fixtures() {
             out.diagnostics.diagnostics()
         );
         verify_llvm_ir(&out.ir).unwrap_or_else(|errs| {
-            panic!("fixture `{name}` failed IR verification:\n{}\nerrors: {errs:?}", out.ir)
+            panic!(
+                "fixture `{name}` failed IR verification:\n{}\nerrors: {errs:?}",
+                out.ir
+            )
         });
     }
 }
@@ -444,9 +461,7 @@ def main():
     assert!(out.ir.contains("@printf("));
 }
 
-// =============================================================================
-// Negative tests for `verify_llvm_ir`
-// =============================================================================
+// Negative tests for verify_llvm_ir
 
 #[test]
 fn verifier_catches_missing_terminator() {
@@ -458,7 +473,8 @@ entry:
 "#;
     let errs = verify_llvm_ir(bad_ir).expect_err("expected verifier to reject missing terminator");
     assert!(
-        errs.iter().any(|e| e.contains("does not end with a terminator")),
+        errs.iter()
+            .any(|e| e.contains("does not end with a terminator")),
         "unexpected errors: {errs:?}"
     );
 }
@@ -493,8 +509,7 @@ exists:
 "#;
     let errs = verify_llvm_ir(bad_ir).expect_err("expected verifier to reject undefined label");
     assert!(
-        errs.iter()
-            .any(|e| e.contains("undefined label `%ghost`")),
+        errs.iter().any(|e| e.contains("undefined label `%ghost`")),
         "unexpected errors: {errs:?}"
     );
 }
@@ -559,7 +574,10 @@ fn native_toolchain_discovery_and_graceful_error_on_missing_or_invalid_ir() {
     assert!(matches!(err, NativeCompileError::InvalidIr(_)));
 
     // Valid IR either compiles (if clang exists) or reports MissingToolchain with instructions.
-    let hello = emit_llvm_ir(&bag_bir_fixtures::hello_module(), &LlvmCodegenOptions::default());
+    let hello = emit_llvm_ir(
+        &bag_bir_fixtures::hello_module(),
+        &LlvmCodegenOptions::default(),
+    );
     if discover_llvm_tools().clang.is_none() {
         let hello_out = format!("target/hello{}", std::env::consts::EXE_SUFFIX);
         let res = compile_ir_to_native(
@@ -609,7 +627,11 @@ fn deduplicates_string_pool_and_lowers_module_consts() {
         name: "PI".into(),
         is_pub: false,
         ty: BirType::F64,
-        value: BirExpr::new(BirExprKind::Lit(BirLit::Float(3.5)), BirType::F64, Span::dummy()),
+        value: BirExpr::new(
+            BirExprKind::Lit(BirLit::Float(3.5)),
+            BirType::F64,
+            Span::dummy(),
+        ),
         span: Span::dummy(),
     });
 
@@ -634,7 +656,9 @@ entry:
 }
 "#;
     let errs = verify_llvm_ir(after_term).expect_err("expected instruction after terminator error");
-    assert!(errs.iter().any(|e| e.contains("instruction after terminator")));
+    assert!(errs
+        .iter()
+        .any(|e| e.contains("instruction after terminator")));
 
     let empty_bb = r#"
 define void @f() {
@@ -707,17 +731,43 @@ def main() {
     assert!(out.ir.contains("for.cond."));
 }
 
+static TEMP_DIR_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct TempDirGuard {
+    path: std::path::PathBuf,
+}
+
+impl TempDirGuard {
+    fn new(prefix: &str) -> Self {
+        let pid = std::process::id();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let seq = TEMP_DIR_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("{prefix}-{pid}-{nanos}-{seq}"));
+        std::fs::create_dir_all(&path).unwrap();
+        Self { path }
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
 #[test]
 fn linux_llvm_fallback_dir_scanning_and_tool_discovery() {
     use bag_codegen_llvm::{collect_linux_llvm_dirs, discover_llvm_tools_with};
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("bag-llvm-linux-disc-{nanos}"));
+    let guard = TempDirGuard::new("bag-llvm-linux-disc");
+    let root = guard.path();
     let usr_lib = root.join("usr").join("lib");
     let llvm18_bin = usr_lib.join("llvm-18").join("bin");
     let llvm20_bin = usr_lib.join("llvm-20").join("bin");
@@ -744,6 +794,158 @@ fn linux_llvm_fallback_dir_scanning_and_tool_discovery() {
     assert_eq!(found.clang, Some(clang_20));
     assert_eq!(found.opt, Some(opt_18));
     assert_eq!(found.llc, Some(llc_usr));
+}
 
-    let _ = fs::remove_dir_all(&root);
+fn compile_verified(name: &str, src: &str) -> String {
+    let out = compile_bag_to_llvm(name, src, &LlvmCodegenOptions::default());
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+    out.ir
+}
+
+/// Builds `ir` natively and runs it. Returns `None` when clang is unavailable.
+fn build_and_run(ir: &str, name: &str) -> Option<std::process::Output> {
+    discover_llvm_tools().clang.as_ref()?;
+    let guard = TempDirGuard::new(name);
+    let exe = guard
+        .path()
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let opts = LlvmCodegenOptions {
+        opt_level: 0,
+        ..LlvmCodegenOptions::default()
+    };
+    compile_ir_to_native(ir, &exe, &opts).expect("native compile");
+    Some(
+        std::process::Command::new(&exe)
+            .output()
+            .expect("run binary"),
+    )
+}
+
+#[test]
+fn verifies_list_indexing_bounds_check() {
+    let ir = compile_verified(
+        "list_index_e2e",
+        "def main() {\n    let xs = [1, 2, 3]\n    let x = xs[0]\n    print(x)\n}\n",
+    );
+    assert!(
+        ir.contains("extractvalue %struct.BagList") || ir.contains("i32 0, i32 1"),
+        "len field must be loaded"
+    );
+    assert!(ir.contains("icmp ult i64"));
+    assert!(ir.contains("idx.oob."));
+    assert!(ir.contains("call void @abort()"));
+    assert!(ir.contains("declare void @abort()"));
+    assert!(ir.contains("unreachable"));
+}
+
+#[test]
+fn list_index_place_assignment_is_bounds_checked() {
+    let ir = compile_verified(
+        "list_index_place",
+        "def main() {\n    let xs = [1, 2, 3]\n    xs[1] = 9\n    print(xs[1])\n}\n",
+    );
+    assert!(ir.matches("icmp ult i64").count() >= 2);
+}
+
+#[test]
+fn list_index_oob_traps_at_runtime() {
+    let ok = compile_verified(
+        "list_ok",
+        "def main() {\n    let xs = [1, 2, 3]\n    print(xs[2])\n}\n",
+    );
+    let Some(out) = build_and_run(&ok, "bag_list_ok") else {
+        return;
+    };
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "3");
+
+    for (name, idx) in [("bag_list_hi", "3"), ("bag_list_neg", "0 - 1")] {
+        let bad = compile_verified(
+            name,
+            &format!(
+                "def main() {{\n    let xs = [1, 2, 3]\n    let i = {idx}\n    print(xs[i])\n}}\n"
+            ),
+        );
+        let out = build_and_run(&bad, name).unwrap();
+        assert!(!out.status.success(), "{name} must trap");
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn verifies_int_division_and_modulo_guards() {
+    let ir = compile_verified(
+        "div_guard_e2e",
+        "def main(a: int, b: int) {\n    print(a / b)\n    print(a % b)\n    print(a // b)\n}\n",
+    );
+    assert!(ir.contains("icmp eq i32"));
+    assert!(ir.contains("-2147483648"));
+    assert!(ir.contains("div.trap."));
+    assert!(ir.contains("call void @abort()"));
+    assert!(ir.contains("declare void @abort()"));
+    assert!(ir.contains("sdiv i32"));
+    assert!(ir.contains("srem i32"));
+}
+
+#[test]
+fn int_division_by_zero_and_overflow_trap_at_runtime() {
+    let ok = compile_verified(
+        "div_ok",
+        "def main() {\n    let a = 0 - 7\n    let b = 2\n    print(a // b)\n    print(a % b)\n}\n",
+    );
+    let Some(out) = build_and_run(&ok, "bag_div_ok") else {
+        return;
+    };
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines, ["-4", "-1"]);
+
+    for (name, op) in [
+        ("bag_div_zero", "/"),
+        ("bag_mod_zero", "%"),
+        ("bag_fdiv_zero", "//"),
+    ] {
+        let bad = compile_verified(
+            name,
+            &format!("def main() {{\n    let a = 5\n    let z = 0\n    print(a {op} z)\n}}\n"),
+        );
+        let out = build_and_run(&bad, name).unwrap();
+        assert!(!out.status.success(), "{name} must trap");
+    }
+}
+
+#[test]
+fn verifies_dynamic_snprintf_formatting() {
+    let ir = compile_verified(
+        "format_e2e",
+        "def main() {\n    let name = \"world\"\n    let x = 42\n    let s = f\"hello {name}, answer is {x}\"\n    print(s)\n}\n",
+    );
+    assert!(ir.contains("@snprintf(ptr null, i64 0, ptr @"));
+    assert!(ir.contains("select i1"));
+    assert!(ir.contains("call ptr @malloc(i64 %"));
+    assert!(!ir.contains("malloc(i64 256)"));
+    assert_eq!(
+        ir.matches("= call i32 (ptr, i64, ptr, ...) @snprintf(")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn long_formatted_string_is_not_truncated() {
+    let filler = "x".repeat(400);
+    let src = format!(
+        "def main() {{\n    let n = 7\n    let s = f\"{filler} {{n}}\"\n    print(s)\n}}\n"
+    );
+    let ir = compile_verified("format_long", &src);
+    let Some(out) = build_and_run(&ir, "bag_format_long") else {
+        return;
+    };
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim_end(),
+        format!("{filler} 7")
+    );
 }
