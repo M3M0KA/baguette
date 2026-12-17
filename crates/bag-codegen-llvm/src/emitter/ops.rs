@@ -146,6 +146,9 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
     /// overflow, both of which are undefined behavior for LLVM `sdiv`/`srem`
     /// (and, for zero, `udiv`/`urem`). Leaves the builder in the safe block.
     fn emit_int_div_guard(&mut self, ty: &str, lhs: &str, rhs: &str, is_unsigned: bool) {
+        if self.is_terminated() {
+            return;
+        }
         let is_zero = self.fresh_tmp();
         self.push_inst(format!("{is_zero} = icmp eq {ty} {rhs}, 0"));
 
@@ -155,7 +158,7 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
             .filter(|b| (1..=128).contains(b));
         let trap_cond = match bits {
             Some(bits) if !is_unsigned && bits > 1 => {
-                let int_min = -(1i128 << (bits - 1));
+                let int_min = (1i128 << (bits - 1)).wrapping_neg();
                 let is_min = self.fresh_tmp();
                 let is_neg_one = self.fresh_tmp();
                 let overflow = self.fresh_tmp();

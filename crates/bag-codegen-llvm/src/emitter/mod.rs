@@ -590,6 +590,9 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
         idx64: &str,
         elem_llvm: &str,
     ) -> String {
+        if self.is_terminated() {
+            return "undef".to_owned();
+        }
         let data_ptr = self.fresh_tmp();
         let len = self.fresh_tmp();
         if list_is_ptr {

@@ -4,8 +4,8 @@ use std::path::Path;
 
 use bag_bir::builder::*;
 use bag_bir::{
-    BirBinOp, BirExpr, BirExprKind, BirLit, BirPlace, BirStmt, BirStmtKind, BirType, BirUnaryOp,
-    BorrowMode,
+    BirBinOp, BirExpr, BirExprKind, BirFormatPart, BirLit, BirPlace, BirStmt, BirStmtKind, BirType,
+    BirUnaryOp, BorrowMode,
 };
 use bag_codegen_llvm::{
     compile_ir_to_native, discover_llvm_tools, emit_llvm_ir, verify_llvm_ir, LlvmCodegenOptions,
@@ -871,6 +871,18 @@ fn list_index_oob_traps_at_runtime() {
         assert!(!out.status.success(), "{name} must trap");
         assert!(out.stdout.is_empty());
     }
+
+    for (name, idx) in [("bag_list_wr_hi", "3"), ("bag_list_wr_neg", "0 - 1")] {
+        let bad = compile_verified(
+            name,
+            &format!(
+                "def main() {{\n    let xs = [1, 2, 3]\n    let i = {idx}\n    xs[i] = 9\n    print(1)\n}}\n"
+            ),
+        );
+        let out = build_and_run(&bad, name).unwrap();
+        assert!(!out.status.success(), "{name} must trap");
+        assert!(out.stdout.is_empty());
+    }
 }
 
 #[test]
@@ -914,6 +926,22 @@ fn int_division_by_zero_and_overflow_trap_at_runtime() {
         let out = build_and_run(&bad, name).unwrap();
         assert!(!out.status.success(), "{name} must trap");
     }
+
+    for (name, op) in [
+        ("bag_min_div", "/"),
+        ("bag_min_mod", "%"),
+        ("bag_min_fdiv", "//"),
+    ] {
+        let bad = compile_verified(
+            name,
+            &format!(
+                "def main() {{\n    let a = 0 - 2147483647 - 1\n    let m = 0 - 1\n    print(a {op} m)\n}}\n"
+            ),
+        );
+        let out = build_and_run(&bad, name).unwrap();
+        assert!(!out.status.success(), "{name} must trap");
+        assert!(out.stdout.is_empty());
+    }
 }
 
 #[test]
@@ -931,6 +959,201 @@ fn verifies_dynamic_snprintf_formatting() {
             .count(),
         2
     );
+    assert!(ir.contains("fmt.oom."));
+    assert!(ir.contains("store i8 0, ptr %"));
+}
+
+#[test]
+fn format_argument_side_effects_evaluated_once() {
+    let ir = compile_verified(
+        "format_once",
+        "def next(n: int) -> int {\n    print(n)\n    return n + 1\n}\n\ndef main() {\n    let s = f\"v={next(1)}\"\n    print(s)\n}\n",
+    );
+    assert_eq!(ir.matches("call i32 @next(").count(), 1);
+    assert_eq!(
+        ir.matches("= call i32 (ptr, i64, ptr, ...) @snprintf(")
+            .count(),
+        2
+    );
+    if let Some(out) = build_and_run(&ir, "bag_format_once") {
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        assert_eq!(stdout.lines().collect::<Vec<_>>(), ["1", "v=2"]);
+    }
+}
+
+fn int_div_module(ty: BirType) -> String {
+    let mut mb = ModuleBuilder::new("div_widths", FileId(0));
+    let mut f = mb.start_fn("calc", ty.clone());
+    let a = f.add_param("a", ty.clone(), BorrowMode::Owned);
+    let b = f.add_param("b", ty.clone(), BorrowMode::Owned);
+    let d = expr_binary(
+        BirBinOp::Div,
+        expr_local(a, ty.clone()),
+        expr_local(b, ty.clone()),
+        ty.clone(),
+    );
+    let m = expr_binary(
+        BirBinOp::Mod,
+        expr_local(a, ty.clone()),
+        expr_local(b, ty.clone()),
+        ty.clone(),
+    );
+    f.stmt_expr(d);
+    f.stmt_return(Some(m));
+    mb.push_fn(f.build());
+    let out = emit_llvm_ir(&mb.build(), &LlvmCodegenOptions::default());
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+    out.ir
+}
+
+#[test]
+fn int_div_guard_uses_exact_int_min_for_each_width() {
+    for (ty, llty, min) in [
+        (BirType::I8, "i8", "-128"),
+        (BirType::I16, "i16", "-32768"),
+        (BirType::I32, "i32", "-2147483648"),
+        (BirType::I64, "i64", "-9223372036854775808"),
+    ] {
+        let ir = int_div_module(ty);
+        assert!(
+            ir.contains(&format!("icmp eq {llty} %t0, {min}")),
+            "{llty}\n{ir}"
+        );
+        assert!(ir.contains(", -1"), "{llty}");
+        assert!(ir.contains(&format!("sdiv {llty}")));
+        assert!(ir.contains(&format!("srem {llty}")));
+    }
+}
+
+#[test]
+fn unsigned_div_guard_checks_only_zero() {
+    for (ty, llty) in [
+        (BirType::U8, "i8"),
+        (BirType::U32, "i32"),
+        (BirType::U64, "i64"),
+    ] {
+        let ir = int_div_module(ty);
+        assert!(ir.contains(&format!("icmp eq {llty} %t1, 0")));
+        assert!(ir.contains(&format!("udiv {llty}")));
+        assert!(ir.contains(&format!("urem {llty}")));
+        assert!(
+            !ir.contains(", -1"),
+            "unsigned must not have -1 check\n{ir}"
+        );
+    }
+}
+
+fn raise_expr(ty: BirType) -> BirExpr {
+    BirExpr::new(BirExprKind::Raise(Box::new(expr_i32(1))), ty, Span::dummy())
+}
+
+/// Inputs whose operands already terminated the block must still produce
+/// valid IR (no dangling SSA uses in resurrected `*.ok` blocks).
+#[test]
+fn terminated_block_inputs_stay_valid_ir() {
+    let list_ty = BirType::List(Box::new(BirType::I32));
+    let mut mb = ModuleBuilder::new("terminated", FileId(0));
+
+    let new_fn =
+        |mb: &ModuleBuilder, name: &str| mb.start_fn(name, BirType::Unit).set_raises(BirType::I32);
+    let list_lit = || {
+        BirExpr::new(
+            BirExprKind::List(vec![expr_i32(1), expr_i32(2)]),
+            BirType::List(Box::new(BirType::I32)),
+            Span::dummy(),
+        )
+    };
+
+    // xs[0] = raise
+    let mut f = new_fn(&mb, "assign_value_raises");
+    let xs = f.add_local("xs", list_ty.clone(), true);
+    f.stmt_let(xs, list_lit());
+    f.push_stmt(BirStmt::new(
+        BirStmtKind::Assign {
+            target: BirPlace::Index {
+                base: Box::new(BirPlace::Local(xs)),
+                index: Box::new(expr_i32(0)),
+            },
+            value: raise_expr(BirType::I32),
+        },
+        Span::dummy(),
+    ));
+    f.stmt_return(None);
+    mb.push_fn(f.build());
+
+    // xs[raise] = 1
+    let mut f = new_fn(&mb, "assign_index_raises");
+    let xs = f.add_local("xs", list_ty.clone(), true);
+    f.stmt_let(xs, list_lit());
+    f.push_stmt(BirStmt::new(
+        BirStmtKind::Assign {
+            target: BirPlace::Index {
+                base: Box::new(BirPlace::Local(xs)),
+                index: Box::new(raise_expr(BirType::I32)),
+            },
+            value: expr_i32(1),
+        },
+        Span::dummy(),
+    ));
+    f.stmt_return(None);
+    mb.push_fn(f.build());
+
+    // xs[raise]
+    let mut f = new_fn(&mb, "index_raises");
+    let xs = f.add_local("xs", list_ty.clone(), true);
+    f.stmt_let(xs, list_lit());
+    f.stmt_expr(BirExpr::new(
+        BirExprKind::Index {
+            base: Box::new(expr_local(xs, list_ty.clone())),
+            index: Box::new(raise_expr(BirType::I32)),
+        },
+        BirType::I32,
+        Span::dummy(),
+    ));
+    f.stmt_return(None);
+    mb.push_fn(f.build());
+
+    // 1 / raise
+    let mut f = new_fn(&mb, "div_raises");
+    f.stmt_expr(expr_binary(
+        BirBinOp::Div,
+        expr_i32(1),
+        raise_expr(BirType::I32),
+        BirType::I32,
+    ));
+    f.stmt_return(None);
+    mb.push_fn(f.build());
+
+    // f"{raise}"
+    let mut f = new_fn(&mb, "format_raises");
+    f.stmt_expr(BirExpr::new(
+        BirExprKind::Format {
+            parts: vec![
+                BirFormatPart::Literal("v=".into()),
+                BirFormatPart::Expr {
+                    expr: raise_expr(BirType::I32),
+                    spec: None,
+                },
+            ],
+        },
+        BirType::Str,
+        Span::dummy(),
+    ));
+    f.stmt_return(None);
+    mb.push_fn(f.build());
+
+    let mut main = mb.start_fn("main", BirType::Unit);
+    main.stmt_return(None);
+    mb.push_fn(main.build());
+
+    let out = emit_llvm_ir(&mb.build(), &LlvmCodegenOptions::default());
+    assert!(!out.diagnostics.has_errors());
+    verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
+    if let Some(out) = build_and_run(&out.ir, "bag_terminated") {
+        assert!(out.status.success());
+    }
 }
 
 #[test]

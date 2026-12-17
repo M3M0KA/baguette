@@ -805,6 +805,9 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
                 }
                 BirFormatPart::Expr { expr, .. } => {
                     let v = self.lower_expr(expr);
+                    if self.is_terminated() {
+                        return undef_str();
+                    }
                     let (spec, promoted) = self.promote_for_printf(v);
                     fmt.push_str(spec);
                     fmt_args.push(promoted);
@@ -812,12 +815,15 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
             }
         }
 
+        if self.is_terminated() {
+            return undef_str();
+        }
+
         // Two-pass `snprintf`: measure with a null buffer, then allocate
         // exactly `max(n, 0) + 1` bytes and format for real. The format
         // string and lowered arguments are reused for both calls.
         self.m.declare_malloc();
         self.m.declare_snprintf();
-        self.m.declare_abort();
         let fmt_sym = self.m.strings.intern(&fmt);
         let tail_args: String = fmt_args
             .iter()
@@ -849,6 +855,8 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
         self.emit_trap_block(oom_bb);
         self.start_bb(ok_bb);
 
+        // Guarantee NUL-termination even if both snprintf calls fail.
+        self.push_inst(format!("store i8 0, ptr {buf}, align 1"));
         let written = self.fresh_tmp();
         self.push_inst(format!(
             "{written} = call i32 (ptr, i64, ptr, ...) @snprintf(ptr {buf}, i64 {size}, ptr {fmt_sym}{tail_args})"
@@ -1276,5 +1284,13 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
             operand: "zeroinitializer".to_owned(),
             bir_ty: target_bir.clone(),
         }
+    }
+}
+
+fn undef_str() -> LoweredVal {
+    LoweredVal {
+        llvm_ty: "ptr".to_owned(),
+        operand: "undef".to_owned(),
+        bir_ty: BirType::Str,
     }
 }
