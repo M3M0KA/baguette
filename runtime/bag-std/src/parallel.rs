@@ -1,4 +1,4 @@
-//! Lane 4 (`lib-parallel`) runtime implementation: `std.parallel` scoped thread-pool parallelism.
+//! runtime implementation: `std.parallel` scoped thread-pool parallelism.
 //!
 //! Zero external dependencies — built purely on `std::thread::scope` and `std::sync::atomic`.
 

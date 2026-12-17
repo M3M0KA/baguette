@@ -1,4 +1,4 @@
-//! Lane 2 (`lib-ndarray`) domain registry: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
+//! domain registry: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
 //!
 //! Registers `NdArray` (`f64`) and `IntArray` (`i32`) with declarative `StdOpSpec` operator
 //! overloads (`+`, `-`, `*`, `/`, unary `-`, indexing), module-level & static constructors,
@@ -11,7 +11,7 @@ use crate::{
     StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by Lane 2 (`lib-ndarray`).
+/// Returns domain module specifications owned by .
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_ndarray()]
 }

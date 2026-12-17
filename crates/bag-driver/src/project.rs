@@ -1,5 +1,5 @@
 //! Multi-file `.bag` project discovery, topological compilation, cross-module BIR lowering
-//! adaptation, `.bagi` interface emission, and multi-module Rust codegen for Lane 7 (`modules`).
+//! adaptation, `.bagi` interface emission, and multi-module Rust codegen (`modules`).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -136,7 +136,16 @@ pub fn compile_project_detailed(
     );
 
     if !has_local_imports(&entry_parse.arena, &entry_parse.module) {
-        let compile = crate::compile_source(&display_name, entry_source, opts);
+        let module_name = module_stem_from_path(entry_path);
+        let compile = crate::compile_from_parsed(
+            sources,
+            entry_file_id,
+            module_name,
+            entry_lex,
+            entry_parse,
+            diagnostics,
+            opts,
+        );
         return Ok(ProjectCompileOutput {
             compile,
             module_interfaces: Vec::new(),
@@ -171,7 +180,6 @@ pub fn compile_project_detailed(
     discovery.parsed.insert(
         entry_key.clone(),
         ParsedMod {
-            file_id: entry_file_id,
             file_path: entry_path.to_path_buf(),
             mod_name: entry_name.clone(),
             style: entry_lex.style,
@@ -361,13 +369,9 @@ pub fn compile_project_detailed(
     })
 }
 
-// =============================================================================
 // Module Discovery & Dependency Graph (DFS + Cycle Detection + Topo Sort)
-// =============================================================================
 
 struct ParsedMod {
-    #[allow(dead_code)]
-    file_id: FileId,
     file_path: PathBuf,
     mod_name: String,
     style: BlockStyle,
@@ -474,7 +478,6 @@ impl ModuleDiscovery {
             self.parsed.insert(
                 target_key.clone(),
                 ParsedMod {
-                    file_id: dep_fid,
                     file_path: dep_file,
                     mod_name: target_key
                         .last()
@@ -603,9 +606,7 @@ fn check_style_mismatch(
     );
 }
 
-// =============================================================================
 // Pre-Ownership Cross-Module BIR Canonicalization & Struct/Enum Init Lowering
-// =============================================================================
 
 struct ExternalBirIndex<'a> {
     local_roots: HashSet<String>,
@@ -1906,9 +1907,7 @@ fn collect_call_arg_names_comp(
     }
 }
 
-// =============================================================================
 // Post-Ownership Cross-Module Borrow Mode Adaptation
-// =============================================================================
 
 fn adapt_cross_module_borrows(bir: &mut BirModule, dep_birs: &HashMap<Vec<String>, BirModule>) {
     let empty_arena = AstArena::new();
@@ -2255,9 +2254,7 @@ fn adapt_arg_to_mode(
     }
 }
 
-// =============================================================================
 // Comprehensive Multi-File Project Unit & E2E Integration Tests
-// =============================================================================
 
 #[cfg(test)]
 mod tests {

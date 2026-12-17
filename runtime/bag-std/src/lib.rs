@@ -1,4 +1,4 @@
-//! Baguette standard library runtime crate (Lane E).
+//! Baguette standard library runtime crate.
 //!
 //! Linked into transpiled Baguette programs to provide prelude helpers, string utilities,
 //! checked integer-to-`usize` indexing, collections, and IO wrappers.

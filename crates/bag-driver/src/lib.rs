@@ -1,4 +1,4 @@
-//! Baguette compiler driver library (Lane F).
+//! Baguette compiler driver library.
 //!
 //! Orchestrates `lex -> parse -> resolve -> typecheck -> lower -> ownership -> codegen-rust`,
 //! `bag.toml` manifest loading, `L0004` style enforcement, incremental FNV-1a caching,
@@ -156,6 +156,20 @@ pub fn compile_source(name: &str, source: &str, opts: &CompileOptions) -> Compil
     check_project_style(file_id, &lex_out, opts.project_style, &mut diagnostics);
 
     let parse_out = bag_parser::parse(file_id, source, &lex_out.tokens, &mut diagnostics);
+    let module_name = module_name_from_path_str(name);
+
+    compile_from_parsed(sources, file_id, module_name, lex_out, parse_out, diagnostics, opts)
+}
+
+pub(crate) fn compile_from_parsed(
+    sources: SourceMap,
+    file_id: FileId,
+    module_name: String,
+    lex_out: bag_lexer::LexOutput,
+    parse_out: bag_parser::ParseOutput,
+    mut diagnostics: DiagnosticBag,
+    opts: &CompileOptions,
+) -> CompileResult {
     let resolved = bag_resolve::resolve(&parse_out.arena, &parse_out.module, &mut diagnostics);
     let typed = bag_types::typecheck(
         &parse_out.arena,
@@ -163,8 +177,6 @@ pub fn compile_source(name: &str, source: &str, opts: &CompileOptions) -> Compil
         &resolved,
         &mut diagnostics,
     );
-
-    let module_name = module_name_from_path_str(name);
 
     if diagnostics.has_errors() {
         let bir = BirModule::new(module_name, file_id);
@@ -2100,5 +2112,40 @@ def demo():
             Some("1.0")
         );
         assert!(crate::cargo_bridge::should_use_cargo_bridge(Some(&manifest)));
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_util {
+    use std::env;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static TEST_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    pub struct TempDirGuard {
+        pub path: PathBuf,
+    }
+
+    impl TempDirGuard {
+        pub fn new(label: &str) -> Self {
+            let pid = std::process::id();
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let seq = TEST_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = env::temp_dir().join(format!("bag-test-{label}-{pid}-{nanos}-{seq}"));
+            fs::create_dir_all(&path).expect("create test temp dir");
+            Self { path }
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }

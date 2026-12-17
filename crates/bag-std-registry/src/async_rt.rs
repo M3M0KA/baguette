@@ -1,4 +1,4 @@
-//! Lane 1 (`lib-async`) domain registry: `std.async` runtime, timers, channels & async TCP.
+//! domain registry: `std.async` runtime, timers, channels & async TCP.
 //!
 //! Registers `std.async` functions (`block_on`, `spawn_task`, `sleep_ms`, `yield_now`, `join_all`,
 //! `timeout_ms`, `worker_threads`, `async_channel`) and types (`Task[T]` with
@@ -11,7 +11,7 @@ use crate::{
     ty_named, ty_param, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by Lane 1 (`lib-async`).
+/// Returns domain module specifications owned by .
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_async()]
 }

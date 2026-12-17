@@ -1,4 +1,4 @@
-//! `bag` CLI entrypoint (Lane F).
+//! `bag` CLI entrypoint.
 
 use std::env;
 use std::process::ExitCode;

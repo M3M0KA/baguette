@@ -169,16 +169,9 @@ impl IncrementalCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::env;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        env::temp_dir().join(format!("bag-driver-cache-{label}-{nanos}"))
-    }
+
+
 
     #[test]
     fn fnv1a_known_vector_and_sensitivity() {
@@ -192,10 +185,11 @@ mod tests {
 
     #[test]
     fn incremental_cache_hit_and_miss_lifecycle() {
-        let root = temp_dir("lifecycle");
+        let guard = crate::test_util::TempDirGuard::new("lifecycle");
+        let root = &guard.path;
         let cache = IncrementalCache::new(root.join("cache"));
         let artifact = root.join("app.exe");
-        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(root).unwrap();
 
         let h1 = compute_build_hash("fn main() {}", &[], &artifact);
         // Miss before artifact exists
@@ -212,8 +206,6 @@ mod tests {
         // Miss if content hash changes
         let h2 = compute_build_hash("fn main() { println!(\"hi\"); }", &[], &artifact);
         assert!(!cache.is_hit(&artifact, h2));
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

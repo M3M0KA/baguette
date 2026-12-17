@@ -1,4 +1,4 @@
-//! Lane 2 (`lib-ndarray`) runtime implementation: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
+//! runtime implementation: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
 //!
 //! Provides contiguous row-major `NdArray` (`f64`) and `IntArray` (`i32`) with:
 //! - NumPy-style right-aligned broadcasting on elementwise arithmetic operators
@@ -11,9 +11,7 @@ use std::fmt;
 
 use crate::prelude::BagLen;
 
-// ============================================================================
 // Internal Shape, Indexing, and Broadcasting Helpers
-// ============================================================================
 
 /// Converts a Baguette `List[int]` shape slice into `Vec<usize>` and computes total element count.
 fn parse_shape(shape: &[i32]) -> (Vec<usize>, usize) {
@@ -275,9 +273,7 @@ fn broadcast_binary<T: Copy>(
     (out, out_shape)
 }
 
-// ============================================================================
 // High-Speed Cache-Blocked Tiled Matmul Kernel
-// ============================================================================
 
 /// Cache-blocked, 4-row register-blocked `i-k-j` matrix multiply kernel: `C += A * B`.
 ///
@@ -385,9 +381,7 @@ fn matmul_blocked_kernel(a: &[f64], b: &[f64], c: &mut [f64], m: usize, k: usize
     }
 }
 
-// ============================================================================
 // NdArray (f64)
-// ============================================================================
 
 /// High-speed contiguous row-major N-dimensional `f64` array (`std.ndarray.NdArray`).
 #[derive(Clone, Debug, PartialEq)]
@@ -1348,9 +1342,7 @@ pub fn nd_index(base: &NdArray, index: i32) -> f64 {
     base.at(index)
 }
 
-// ============================================================================
 // IntArray (i32)
-// ============================================================================
 
 /// High-speed contiguous row-major N-dimensional `i32` array (`std.ndarray.IntArray`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1654,9 +1646,7 @@ pub fn int_index(base: &IntArray, index: i32) -> i32 {
     base.at(index)
 }
 
-// ============================================================================
 // Unit Tests
-// ============================================================================
 
 #[cfg(test)]
 mod tests {

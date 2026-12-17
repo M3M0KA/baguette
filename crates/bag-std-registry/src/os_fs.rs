@@ -1,4 +1,4 @@
-//! Lane 1 (`stdlib-os-fs`) domain registry: `std.path`, `std.fs` extensions, `std.os`,
+//! domain registry: `std.path`, `std.fs` extensions, `std.os`,
 //! `std.env`, `std.process`, `std.time`.
 
 use bag_bir::{BirType, BorrowMode};
@@ -8,7 +8,7 @@ use crate::{
     StdParamSpec, StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by Lane 1 (`stdlib-os-fs`).
+/// Returns domain module specifications owned by .
 pub fn register() -> Vec<StdModuleSpec> {
     vec![
         register_path(),

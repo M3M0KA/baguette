@@ -1,7 +1,7 @@
 //! Auto-derived JSON codec traits (`BagToJson` / `BagFromJson`) and primitive/container impls.
 //!
 //! Low-level string escaping and raw JSON container splitting live in [`crate::data`], which
-//! Lane 4 (`lib-data`) upgrades to a full RFC 8259 engine while preserving these trait hooks.
+//! upgrades to a full RFC 8259 engine while preserving these trait hooks.
 
 use std::collections::HashMap;
 
@@ -42,9 +42,7 @@ pub fn parse_json_string(s: &str) -> Result<String, JsonError> {
     data::parse_json_string_raw(s)
 }
 
-// ---------------------------------------------------------------------------
 // Primitive & standard container implementations
-// ---------------------------------------------------------------------------
 
 macro_rules! impl_int_json {
     ($($ty:ty),*) => {

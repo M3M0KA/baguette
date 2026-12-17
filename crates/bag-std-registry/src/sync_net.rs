@@ -1,4 +1,4 @@
-//! Lane 3 (`stdlib-sync-net`) domain registry: `std.sync` (`channel`, `Sender`, `Receiver`,
+//! domain registry: `std.sync` (`channel`, `Sender`, `Receiver`,
 //! `AtomicInt`, `AtomicBool`, `Barrier`) and `std.net` (`TcpListener`, `TcpStream`, `UdpSocket`).
 
 use bag_bir::{BirType, BorrowMode};
@@ -7,7 +7,7 @@ use crate::{
     ty_named, ty_param, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by Lane 3 (`stdlib-sync-net`).
+/// Returns domain module specifications owned by .
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_sync(), register_net()]
 }

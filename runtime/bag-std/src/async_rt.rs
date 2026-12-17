@@ -1,4 +1,4 @@
-//! Lane 1 (`lib-async`) runtime implementation: `std.async` multi-threaded executor,
+//! runtime implementation: `std.async` multi-threaded executor,
 //! timer wheel, awaitable `Task[T]`, `join_all`, `timeout_ms`, async channels, and async TCP.
 //!
 //! Zero external dependencies and zero `unsafe` code: built purely on Rust `std` primitives
@@ -21,9 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::errors::{IoError, NetError};
 
-// ---------------------------------------------------------------------------
 // Thread-parking waker & `block_on`
-// ---------------------------------------------------------------------------
 
 struct ThreadWaker {
     thread: Thread,
@@ -56,9 +54,7 @@ pub fn block_on<F: Future>(fut: F) -> F::Output {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Multi-threaded work-pool executor
-// ---------------------------------------------------------------------------
 
 const STATE_IDLE: u8 = 0;
 const STATE_QUEUED: u8 = 1;
@@ -267,9 +263,7 @@ pub fn worker_threads() -> i32 {
     global_executor().num_workers as i32
 }
 
-// ---------------------------------------------------------------------------
 // Awaitable `Task<T>`, `spawn_task`, `join_all`
-// ---------------------------------------------------------------------------
 
 enum TaskOutput<T> {
     Pending,
@@ -538,9 +532,7 @@ pub fn join_all<T>(tasks: Vec<Task<T>>) -> JoinAllFuture<T> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Dedicated timer wheel: `sleep_ms`, `yield_now`, `timeout_ms`
-// ---------------------------------------------------------------------------
 
 struct TimerEntry {
     deadline: Instant,
@@ -763,9 +755,7 @@ pub fn timeout_ms<F: Future>(ms: i64, fut: F) -> TimeoutFuture<F> {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Async MPSC Channel (`async_channel`, `AsyncSender`, `AsyncReceiver`)
-// ---------------------------------------------------------------------------
 
 struct AsyncChannelState<T> {
     queue: VecDeque<T>,
@@ -978,9 +968,7 @@ pub fn async_channel<T>() -> (AsyncSender<T>, AsyncReceiver<T>) {
     )
 }
 
-// ---------------------------------------------------------------------------
 // Dedicated I/O helper pool & Async TCP (`AsyncTcpListener`, `AsyncTcpStream`)
-// ---------------------------------------------------------------------------
 
 const MAX_IO_THREADS: usize = 128;
 const IO_IDLE_TIMEOUT: Duration = Duration::from_secs(30);

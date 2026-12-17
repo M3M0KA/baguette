@@ -185,7 +185,11 @@ impl TempDirGuard {
     fn new(prefix: &str) -> Result<Self, String> {
         let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("{prefix}_{pid}_{id}"));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!("{prefix}_{pid}_{nanos}_{id}"));
         fs::create_dir_all(&path)
             .map_err(|e| format!("failed to create temp dir {}: {e}", path.display()))?;
         Ok(Self { path })

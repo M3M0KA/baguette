@@ -1,4 +1,4 @@
-//! Declarative standard-library registry contract crate for Baguette (Phase M6-0).
+//! Declarative standard-library registry contract crate for Baguette.
 //!
 //! All compiler passes (`bag-resolve`, `bag-types`, `bag-lower`, `bag-ownership`,
 //! `bag-codegen-rust`) consult [`StdRegistry::global()`] so library domains can add modules,

@@ -1,4 +1,4 @@
-//! Lane 3 (`stdlib-sync-net`) runtime implementation: `std.sync` channels, atomics, barriers
+//! runtime implementation: `std.sync` channels, atomics, barriers
 //! and `std.net` TCP/UDP sockets.
 
 use std::io::{Read, Write};
@@ -10,9 +10,7 @@ use std::time::Duration;
 
 use crate::errors::{IoError, NetError};
 
-// ---------------------------------------------------------------------------
 // std.sync
-// ---------------------------------------------------------------------------
 
 /// Typed MPSC channel sender (`std.sync.Sender[T]`).
 #[derive(Debug)]
@@ -146,9 +144,7 @@ impl BagBarrier {
     }
 }
 
-// ---------------------------------------------------------------------------
 // std.net
-// ---------------------------------------------------------------------------
 
 /// TCP socket server listener (`std.net.TcpListener`).
 #[derive(Debug)]

@@ -1,4 +1,4 @@
-//! Lane 2 (`stdlib-collections`) domain registry: `std.collections` (`Set[T]`, `Deque[T]`,
+//! domain registry: `std.collections` (`Set[T]`, `Deque[T]`,
 //! `Heap[T]`, `BTreeMap[K, V]`, `str` methods), `std.iter`, expanded `std.math`, and `std.parse`.
 
 use bag_bir::{BirType, BorrowMode};
@@ -8,7 +8,7 @@ use crate::{
     StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by Lane 2 (`stdlib-collections`).
+/// Returns domain module specifications owned by .
 pub fn register() -> Vec<StdModuleSpec> {
     vec![
         register_collections(),

@@ -1,4 +1,4 @@
-//! Lane 5 (`lib-text-util`) runtime implementations: `std.regex`, `std.rand`, `std.hash`,
+//! runtime implementations: `std.regex`, `std.rand`, `std.hash`,
 //! `std.encoding`, `std.cli`, `std.log`.
 
 pub mod regex {
@@ -565,7 +565,9 @@ pub mod regex {
                         return self.compile_ast(&Ast::Empty);
                     }
                     let mut iter = parts.into_iter();
-                    let mut acc = iter.next().unwrap();
+                    let Some(mut acc) = iter.next() else {
+                        return self.compile_ast(&Ast::Empty);
+                    };
                     for f in iter {
                         self.patch(&acc.outs, f.start);
                         acc.outs = f.outs;

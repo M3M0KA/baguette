@@ -1,4 +1,4 @@
-//! Lane 1 (`stdlib-os-fs`) runtime module: `std.path`, `std.fs` extensions, `std.os`,
+//! runtime module: `std.path`, `std.fs` extensions, `std.os`,
 //! `std.env`, `std.process`, and `std.time`.
 
 use std::fmt;

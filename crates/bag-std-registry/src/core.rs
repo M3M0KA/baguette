@@ -6,7 +6,7 @@ use crate::{
     error_type_spec, ty_named, ty_param, StdConstSpec, StdFnSpec, StdModuleSpec, StdParamSpec,
 };
 
-/// Registers the core built-in modules shipped in Phase M6-0.
+/// Registers the core built-in modules shipped in .
 pub fn register() -> Vec<StdModuleSpec> {
     vec![
         register_errors(),

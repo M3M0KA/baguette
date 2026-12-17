@@ -1,4 +1,4 @@
-//! Lane 4 (`lib-parallel`) domain registry: `std.parallel` scoped thread-pool data parallelism.
+//! domain registry: `std.parallel` scoped thread-pool data parallelism.
 //!
 //! Registers `num_threads`, `par_map`, `par_filter`, `par_reduce`, `par_map_reduce`,
 //! `par_for_each`, `par_sort`, `par_sum_int`, `par_sum_f64`, `par_any`, `par_all`,
@@ -25,7 +25,7 @@ fn fn_spec(
     }
 }
 
-/// Returns domain module specifications owned by Lane 4 (`lib-parallel`).
+/// Returns domain module specifications owned by .
 pub fn register() -> Vec<StdModuleSpec> {
     let t = ty_param(0, "T");
     let u = ty_param(1, "U");

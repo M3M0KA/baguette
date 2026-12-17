@@ -1,4 +1,4 @@
-//! Lane 4 (`lib-data`) runtime module: `std.json`, `std.csv`, `std.toml`.
+//! runtime module: `std.json`, `std.csv`, `std.toml`.
 //!
 //! Provides a full zero-dependency RFC 8259 JSON parser/serializer and `JsonValue` type,
 //! RFC 4180 CSV parser/serializer, general TOML parser and `TomlValue` type, plus the
@@ -11,9 +11,7 @@ use std::fmt;
 use crate::errors::{CsvError, JsonError, TomlError};
 use crate::json_traits::{BagFromJson, BagToJson};
 
-// ===========================================================================
 // std.json — Full RFC 8259 JSON engine & JsonValue
-// ===========================================================================
 
 const MAX_JSON_DEPTH: usize = 256;
 
@@ -814,9 +812,7 @@ impl<'a> JsonParser<'a> {
     }
 }
 
-// ===========================================================================
 // std.csv — RFC 4180 CSV parser & writer
-// ===========================================================================
 
 /// Parses RFC 4180 CSV text into rows of string fields.
 ///
@@ -842,7 +838,9 @@ pub fn csv_parse(text: &str) -> Result<Vec<Vec<String>>, CsvError> {
                 let mut field = String::new();
                 let mut closed = false;
                 while pos < bytes.len() {
-                    let ch = text[pos..].chars().next().unwrap();
+                    let Some(ch) = text[pos..].chars().next() else {
+                        break;
+                    };
                     pos += ch.len_utf8();
                     if ch == '"' {
                         if pos < bytes.len() && bytes[pos] == b'"' {
@@ -914,7 +912,9 @@ pub fn csv_parse(text: &str) -> Result<Vec<Vec<String>>, CsvError> {
                             )));
                         }
                         _ => {
-                            let ch = text[pos..].chars().next().unwrap();
+                            let Some(ch) = text[pos..].chars().next() else {
+                                break;
+                            };
                             pos += ch.len_utf8();
                             col += 1;
                         }
@@ -1003,9 +1003,7 @@ pub fn csv_stringify(rows: &[Vec<String>]) -> String {
     out
 }
 
-// ===========================================================================
 // std.toml — General TOML parser & TomlValue
-// ===========================================================================
 
 /// Dynamic TOML value exposed to Baguette programs as `std.toml.TomlValue`.
 #[derive(Clone, Debug, PartialEq)]
@@ -1397,7 +1395,9 @@ impl<'a> TomlParser<'a> {
                 }
                 return Ok(out);
             }
-            let ch = self.next_char().unwrap();
+            let Some(ch) = self.next_char() else {
+                break;
+            };
             if ch == '\\' {
                 if matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
                     while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
@@ -1490,7 +1490,10 @@ impl<'a> TomlParser<'a> {
                 }
                 return Ok(out);
             }
-            out.push(self.next_char().unwrap());
+            let Some(ch) = self.next_char() else {
+                break;
+            };
+            out.push(ch);
         }
         Err(self.err("unterminated multiline literal string"))
     }
@@ -1735,9 +1738,7 @@ fn insert_dotted_key(
     Ok(())
 }
 
-// ===========================================================================
 // Comprehensive Unit Tests
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {

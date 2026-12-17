@@ -1,4 +1,4 @@
-//! Lane 4 (`lib-data`) domain registry: `std.json`, `std.csv`, `std.toml`.
+//! domain registry: `std.json`, `std.csv`, `std.toml`.
 
 use bag_bir::{BirType, BorrowMode};
 
@@ -6,7 +6,7 @@ use crate::{
     ty_named, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by Lane 4 (`lib-data`).
+/// Returns domain module specifications owned by .
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_json(), register_csv(), register_toml()]
 }

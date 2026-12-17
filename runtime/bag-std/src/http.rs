@@ -1,4 +1,4 @@
-//! Lane 6 (`lib-http`) runtime module: `std.http` HTTP/1.1 client & threaded server.
+//! runtime module: `std.http` HTTP/1.1 client & threaded server.
 //!
 //! Zero-dependency plain HTTP/1.1 implementation built strictly on `std::net::{TcpListener, TcpStream}`.
 //! Requests targeting `https://` return an explicit [`HttpError`] pointing users to `bag.toml`
@@ -335,9 +335,7 @@ pub fn request(
     read_response(&mut stream, norm_method == "HEAD")
 }
 
-// ----------------------------------------------------------------------------
 // URL & Query Helpers
-// ----------------------------------------------------------------------------
 
 #[derive(Debug, PartialEq, Eq)]
 struct ParsedHttpUrl {
@@ -511,9 +509,7 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-// ----------------------------------------------------------------------------
 // Header & Serialization Helpers
-// ----------------------------------------------------------------------------
 
 fn lookup_header(headers: &HashMap<String, String>, name: &str) -> Option<String> {
     if let Some(exact) = headers.get(name) {
@@ -689,9 +685,7 @@ fn status_reason(status: i32) -> &'static str {
     }
 }
 
-// ----------------------------------------------------------------------------
 // HTTP/1.1 Wire Parser (Shared Between Client & Server)
-// ----------------------------------------------------------------------------
 
 enum HeaderBlock {
     Head {

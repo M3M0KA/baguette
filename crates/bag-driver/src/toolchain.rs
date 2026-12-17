@@ -6,7 +6,10 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static CRANELIFT_PROBE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 use bag_codegen_llvm::{discover_llvm_tools, fallback_llvm_dirs, NativeToolPaths};
 
@@ -61,11 +64,13 @@ pub fn detect_cranelift_support() -> CraneliftStatus {
         };
     }
 
+    let pid = std::process::id();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let probe_rmeta = env::temp_dir().join(format!("bag-cranelift-probe-{nanos}.rmeta"));
+    let seq = CRANELIFT_PROBE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let probe_rmeta = env::temp_dir().join(format!("bag-cranelift-probe-{pid}-{nanos}-{seq}.rmeta"));
 
     let mut child = match Command::new("rustc")
         .arg("-")

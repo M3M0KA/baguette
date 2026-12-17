@@ -1,4 +1,4 @@
-//! Lane 3 (`lib-dataframe`) runtime implementation: `std.dataframe`
+//! runtime implementation: `std.dataframe`
 //! (`DataFrame`, `Series`, `Row`, `GroupBy`, joins, CSV/JSON I/O).
 //!
 //! Zero external dependencies — built purely on Rust `std` and `crate::data` CSV/JSON helpers.
@@ -12,9 +12,7 @@ use crate::errors::{CsvError, IoError, JsonError};
 use crate::ndarray::NdArray;
 use crate::prelude::BagLen;
 
-// ===========================================================================
 // Columnar Storage & CellValue
-// ===========================================================================
 
 /// Internal columnar storage for a [`Series`].
 #[derive(Clone, Debug, PartialEq)]
@@ -34,9 +32,7 @@ enum CellValue {
     Bool(bool),
 }
 
-// ===========================================================================
 // Series
-// ===========================================================================
 
 /// Typed, named columnar vector exposed to Baguette as `std.dataframe.Series`.
 #[derive(Clone, Debug, PartialEq)]
@@ -469,9 +465,7 @@ pub fn dataframe_from_series_owned(cols: Vec<Series>) -> Result<DataFrame, CsvEr
     Ok(DataFrame { columns: cols })
 }
 
-// ===========================================================================
 // Series Vectorized Operators (distinct rust_fn per StdOpSpec)
-// ===========================================================================
 
 /// Elementwise `lhs + rhs` on two numeric `Series`.
 pub fn series_add(lhs: &Series, rhs: &Series) -> Series {
@@ -598,9 +592,7 @@ pub fn series_neg(s: &Series) -> Series {
     }
 }
 
-// ===========================================================================
 // Row
-// ===========================================================================
 
 /// Single row view passed by value to closure predicates in [`DataFrame::filter`].
 #[derive(Clone, Debug, PartialEq)]
@@ -672,9 +664,7 @@ impl Row {
     }
 }
 
-// ===========================================================================
 // DataFrame
-// ===========================================================================
 
 /// Polars-inspired columnar table exposed to Baguette as `std.dataframe.DataFrame`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1266,9 +1256,7 @@ impl fmt::Display for DataFrame {
     }
 }
 
-// ===========================================================================
 // GroupBy
-// ===========================================================================
 
 /// Grouped view over a [`DataFrame`] supporting columnar aggregations.
 #[derive(Clone, Debug, PartialEq)]
@@ -1439,9 +1427,7 @@ impl GroupBy {
     }
 }
 
-// ===========================================================================
 // Type Inference & Formatting Helpers
-// ===========================================================================
 
 fn infer_series_from_strs(name: &str, raw: &[&str]) -> Series {
     if raw.is_empty() {
@@ -1589,9 +1575,7 @@ fn format_f64(v: &f64) -> String {
     v.to_string()
 }
 
-// ===========================================================================
 // Unit Tests
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {
