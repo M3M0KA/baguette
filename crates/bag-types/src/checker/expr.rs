@@ -1,6 +1,8 @@
 use super::*;
 
 impl<'a> TypeChecker<'a> {
+    // Expression Type Checking
+
     pub(super) fn check_expr(&mut self, expr_id: ExprId, expected: Option<&Ty>) -> Ty {
         let ty = self.check_expr_inner(expr_id, expected);
         self.expr_raw_types.insert(expr_id, ty.clone());
@@ -745,7 +747,7 @@ impl<'a> TypeChecker<'a> {
         self.unify_or_error(lhs, rhs, span);
     }
 
-    // Calls, Constructors, Methods, and Fallible Auto-Try
+    // Auto-Deref, Indexing, Comprehensions & Lambdas
 
     pub(super) fn auto_deref(&self, ty: &Ty) -> Ty {
         let mut cur = self.unifier.resolve_shallow(ty);
@@ -952,6 +954,4 @@ impl<'a> TypeChecker<'a> {
             err: None,
         }
     }
-
-    // Table-Driven StdRegistry & Auto-JSON Helpers
 }

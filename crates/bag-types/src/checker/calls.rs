@@ -10,6 +10,8 @@ pub(super) struct MethodCallSite<'a> {
 }
 
 impl<'a> TypeChecker<'a> {
+    // Calls, Constructors, Methods, and Fallible Auto-Try
+
     pub(super) fn check_call(
         &mut self,
         call_expr: ExprId,
@@ -1618,6 +1620,8 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    // Table-Driven StdRegistry & Auto-JSON Helpers
+
     pub(super) fn bir_type_to_ty(&mut self, bir: &BirType, tp_map: &HashMap<String, Ty>) -> Ty {
         match bir {
             BirType::Unit => Ty::Unit,
@@ -2076,6 +2080,4 @@ impl<'a> TypeChecker<'a> {
         self.handle_fallible_call(call_expr, "from_json", &json_err, span);
         target_ty
     }
-
-    // Pattern Checking & Match Exhaustiveness
 }

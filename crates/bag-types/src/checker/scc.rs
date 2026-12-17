@@ -33,6 +33,8 @@ struct RootSite {
 }
 
 impl<'a> TypeChecker<'a> {
+    // Phase 3: Build Call Graph & Tarjan SCCs
+
     pub(super) fn build_sccs(&self) -> Vec<Vec<DefId>> {
         let mut edges: HashMap<DefId, HashSet<DefId>> = HashMap::new();
         for &fn_id in &self.fn_order {
@@ -746,6 +748,4 @@ impl<'a> TypeChecker<'a> {
             _ => {}
         }
     }
-
-    // Statement & Block Type Checking
 }

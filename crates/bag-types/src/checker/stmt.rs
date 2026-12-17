@@ -1,6 +1,8 @@
 use super::*;
 
 impl<'a> TypeChecker<'a> {
+    // Statement & Block Type Checking
+
     pub(super) fn check_fn_body(&mut self, block: &Block, expected_tail: &Ty) -> (Ty, bool) {
         let mut saw_return = false;
         for &stmt_id in &block.stmts {
@@ -296,6 +298,4 @@ impl<'a> TypeChecker<'a> {
         }
         self.check_block(&clause.body, None).1
     }
-
-    // Expression Type Checking
 }

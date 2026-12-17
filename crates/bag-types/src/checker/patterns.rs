@@ -1,6 +1,8 @@
 use super::*;
 
 impl<'a> TypeChecker<'a> {
+    // Pattern Checking & Match Exhaustiveness
+
     pub(super) fn check_pattern(&mut self, pat_id: PatternId, expected: &Ty) {
         self.pattern_raw_types.insert(pat_id, expected.clone());
         let pat = self.arena.pattern(pat_id);
@@ -393,6 +395,4 @@ impl<'a> TypeChecker<'a> {
             _ => {}
         }
     }
-
-    // Unification Helpers (with `T -> T?` and `T -> SmartPtr(T)` lifting)
 }

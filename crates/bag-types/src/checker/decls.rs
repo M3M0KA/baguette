@@ -1,6 +1,8 @@
 use super::*;
 
 impl<'a> TypeChecker<'a> {
+    // Phase 1: Collect Type & Function Headers
+
     pub(super) fn collect_type_headers(&mut self) {
         for &item_id in &self.module.items {
             match &self.arena.item(item_id).kind {
@@ -845,6 +847,4 @@ impl<'a> TypeChecker<'a> {
         };
         self.def_raw_types.insert(def_id, final_ty);
     }
-
-    // Phase 3: Build Call Graph & Tarjan SCCs
 }

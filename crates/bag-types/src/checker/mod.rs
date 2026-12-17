@@ -352,7 +352,7 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
-    // Phase 1: Collect Type & Function Headers
+    // Unification Helpers (with `T -> T?` and `T -> SmartPtr(T)` lifting)
 
     fn peel_option_and_smart_ptr(&self, ty: &Ty) -> Ty {
         let mut cur = self.unifier.resolve_shallow(ty);
