@@ -1,4 +1,4 @@
-//! Runtime implementation of `std.async_rt`: domain registry: `std.async` runtime, timers, channels & async TCP.
+//! Domain registry for `std.async`: runtime, timers, channels & async TCP.
 //!
 //! Registers `std.async` functions (`block_on`, `spawn_task`, `sleep_ms`, `yield_now`, `join_all`,
 //! `timeout_ms`, `worker_threads`, `async_channel`) and types (`Task[T]` with
@@ -11,7 +11,7 @@ use crate::{
     ty_named, ty_param, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by `async_rt` module.
+/// Returns the domain module specifications declared by the `async_rt` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_async()]
 }

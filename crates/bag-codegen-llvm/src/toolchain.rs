@@ -47,11 +47,7 @@ impl fmt::Display for NativeCompileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             NativeCompileError::InvalidIr(errs) => {
-                writeln!(
-                    f,
-                    "LLVM IR verification failed with {} error(s):",
-                    errs.len()
-                )?;
+                writeln!(f, "LLVM IR verification failed with {} error(s):", errs.len())?;
                 for e in errs {
                     writeln!(f, "  - {e}")?;
                 }

@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 
 use bag_ast::{
-    AstArena, Block, CompClause, ConstDecl, EnumDecl, ExceptClause, ExprId, ExprKind,
-    FStringSegment, FnDecl, GenericParam, ImplDecl, ImportDecl, ImportKind, ItemId, ItemKind,
-    MatchArm, Module, Param, PatternId, PatternKind, ProtocolDecl, StmtId, StmtKind, StructDecl,
-    Symbol, TypeAliasDecl, TypeId, TypeKind, VariantFields, Visibility, WithItem,
+    AstArena, Block, CompClause, ConstDecl, EnumDecl, ExceptClause, ExprId, ExprKind, FnDecl,
+    FStringSegment, GenericParam, ImplDecl, ImportDecl, ImportKind, ItemId, ItemKind, MatchArm,
+    Module, Param, PatternId, PatternKind, ProtocolDecl, StmtId, StmtKind, StructDecl, Symbol,
+    TypeAliasDecl, TypeId, TypeKind, VariantFields, Visibility, WithItem,
 };
 use bag_diag::{codes, Diagnostic, DiagnosticBag};
 use bag_span::Span;
@@ -204,9 +204,9 @@ impl<'a> Resolver<'a> {
         // in both value & type namespaces so `raises E`, `except E`, and `E.new(...)` work globally.
         for err_name in StdRegistry::global().standard_error_names() {
             let sym = self.arena.interner.get(err_name);
-            let id = self
-                .out
-                .alloc_def(err_name, sym, DefKind::Builtin, None, true, Span::dummy());
+            let id =
+                self.out
+                    .alloc_def(err_name, sym, DefKind::Builtin, None, true, Span::dummy());
             if let Some(s) = sym {
                 self.scopes[0].values.insert(s, id);
                 self.scopes[0].types.insert(s, id);
@@ -361,10 +361,7 @@ impl<'a> Resolver<'a> {
                 self.out.item_defs.insert(item_id, id);
                 self.bind_type_checked(decl.name, id, decl.span);
                 // Structs are also callable constructors in value position.
-                self.current_scope_mut()
-                    .values
-                    .entry(decl.name)
-                    .or_insert(id);
+                self.current_scope_mut().values.entry(decl.name).or_insert(id);
                 if is_top_level {
                     self.out.top_level_defs.entry(decl.name).or_insert(id);
                 }
@@ -381,10 +378,7 @@ impl<'a> Resolver<'a> {
                 self.out.item_defs.insert(item_id, id);
                 self.bind_type_checked(decl.name, id, decl.span);
                 // Enums can be referenced in value position (`MathError.DivZero`).
-                self.current_scope_mut()
-                    .values
-                    .entry(decl.name)
-                    .or_insert(id);
+                self.current_scope_mut().values.entry(decl.name).or_insert(id);
                 if is_top_level {
                     self.out.top_level_defs.entry(decl.name).or_insert(id);
                 }
@@ -484,8 +478,13 @@ impl<'a> Resolver<'a> {
             if let VariantFields::Struct(fields) = &variant.fields {
                 let mut seen: HashMap<Symbol, DefId> = HashMap::new();
                 for f in fields {
-                    let fid =
-                        self.alloc_named_def(f.name, DefKind::Field, Some(vid), f.vis, f.span);
+                    let fid = self.alloc_named_def(
+                        f.name,
+                        DefKind::Field,
+                        Some(vid),
+                        f.vis,
+                        f.span,
+                    );
                     self.out.decl_defs.insert(f.span, fid);
                     if let Some(&prev) = seen.get(&f.name) {
                         self.emit_duplicate(f.name, f.span, prev);
@@ -949,14 +948,22 @@ impl<'a> Resolver<'a> {
         if let Some(sp) = decl.self_param {
             if !allow_self {
                 self.diags.emit(
-                    Diagnostic::error(codes::E0204, "`self` parameter is only allowed in methods")
-                        .with_primary_label(sp.span, "invalid `self` parameter outside a method"),
+                    Diagnostic::error(
+                        codes::E0204,
+                        "`self` parameter is only allowed in methods",
+                    )
+                    .with_primary_label(sp.span, "invalid `self` parameter outside a method"),
                 );
             }
             let self_sym = self.arena.interner.get("self");
-            let self_id =
-                self.out
-                    .alloc_def("self", self_sym, DefKind::SelfParam, fn_id, false, sp.span);
+            let self_id = self.out.alloc_def(
+                "self",
+                self_sym,
+                DefKind::SelfParam,
+                fn_id,
+                false,
+                sp.span,
+            );
             self.out.decl_defs.insert(sp.span, self_id);
             self.current_self_param = Some(self_id);
         }
@@ -1731,10 +1738,7 @@ impl<'a> Resolver<'a> {
                     let head = path[0];
                     if let Some(def_id) = self.lookup_type(head).or_else(|| self.lookup_value(head))
                     {
-                        if matches!(
-                            self.out.def(def_id).kind,
-                            DefKind::Import | DefKind::Builtin
-                        ) {
+                        if matches!(self.out.def(def_id).kind, DefKind::Import | DefKind::Builtin) {
                             self.out.type_resolutions.insert(ty_id, def_id);
                         } else {
                             let path_str = path

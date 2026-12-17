@@ -490,27 +490,14 @@ fn bir_type_satisfies_trait(ty: &BirType, trait_name: &str) -> bool {
             // allow standard traits conservatively and reject arithmetic ops unless implemented.
             !matches!(
                 trait_name,
-                "Add"
-                    | "Sub"
-                    | "Mul"
-                    | "Div"
-                    | "Rem"
-                    | "Neg"
-                    | "BitAnd"
-                    | "BitOr"
-                    | "BitXor"
-                    | "Shl"
-                    | "Shr"
+                "Add" | "Sub" | "Mul" | "Div" | "Rem" | "Neg" | "BitAnd" | "BitOr" | "BitXor" | "Shl" | "Shr"
             )
         }
         BirType::List(_) | BirType::Option(_) | BirType::Tuple(_) => matches!(
             trait_name,
             "Debug" | "Clone" | "PartialEq" | "Eq" | "Default" | "Hash"
         ),
-        BirType::Dict { .. } => matches!(
-            trait_name,
-            "Debug" | "Clone" | "PartialEq" | "Eq" | "Default"
-        ),
+        BirType::Dict { .. } => matches!(trait_name, "Debug" | "Clone" | "PartialEq" | "Eq" | "Default"),
         BirType::Result { .. } => matches!(trait_name, "Debug" | "Clone" | "PartialEq" | "Eq"),
         BirType::SmartPtr { inner, .. } | BirType::Ref { inner, .. } => {
             bir_type_satisfies_trait(inner, trait_name)
@@ -570,32 +557,20 @@ impl<'a> PhantomSynth<'a> {
                 let canon = canonical_external_type_name(mod_path, &s.name);
                 let sym = self.arena.intern(&canon);
                 let span = self.fresh_span();
-                let did = self.resolved.alloc_def(
-                    canon.clone(),
-                    Some(sym),
-                    DefKind::Struct,
-                    None,
-                    false,
-                    span,
-                );
-                self.phantom_defs
-                    .insert((mod_path.clone(), s.name.clone()), did);
+                let did = self
+                    .resolved
+                    .alloc_def(canon.clone(), Some(sym), DefKind::Struct, None, false, span);
+                self.phantom_defs.insert((mod_path.clone(), s.name.clone()), did);
                 self.phantom_by_canon.insert(canon, did);
             }
             for e in &iface.enums {
                 let canon = canonical_external_type_name(mod_path, &e.name);
                 let sym = self.arena.intern(&canon);
                 let span = self.fresh_span();
-                let did = self.resolved.alloc_def(
-                    canon.clone(),
-                    Some(sym),
-                    DefKind::Enum,
-                    None,
-                    false,
-                    span,
-                );
-                self.phantom_defs
-                    .insert((mod_path.clone(), e.name.clone()), did);
+                let did = self
+                    .resolved
+                    .alloc_def(canon.clone(), Some(sym), DefKind::Enum, None, false, span);
+                self.phantom_defs.insert((mod_path.clone(), e.name.clone()), did);
                 self.phantom_by_canon.insert(canon, did);
             }
             for p in &iface.protocols {
@@ -610,8 +585,7 @@ impl<'a> PhantomSynth<'a> {
                     false,
                     span,
                 );
-                self.phantom_defs
-                    .insert((mod_path.clone(), p.name.clone()), did);
+                self.phantom_defs.insert((mod_path.clone(), p.name.clone()), did);
                 self.phantom_by_canon.insert(canon, did);
             }
             if let Some(ex) = extras {
@@ -627,8 +601,7 @@ impl<'a> PhantomSynth<'a> {
                         false,
                         span,
                     );
-                    self.phantom_defs
-                        .insert((mod_path.clone(), tname.clone()), did);
+                    self.phantom_defs.insert((mod_path.clone(), tname.clone()), did);
                     self.phantom_by_canon.insert(canon, did);
                 }
                 for (cname, _) in &ex.consts {
@@ -642,8 +615,7 @@ impl<'a> PhantomSynth<'a> {
                         false,
                         span,
                     );
-                    self.phantom_defs
-                        .insert((mod_path.clone(), cname.clone()), did);
+                    self.phantom_defs.insert((mod_path.clone(), cname.clone()), did);
                 }
             }
             for f in &iface.functions {
@@ -653,10 +625,7 @@ impl<'a> PhantomSynth<'a> {
                     continue;
                 }
                 // Avoid overwriting an existing struct/enum/const entry if names collide.
-                if self
-                    .phantom_defs
-                    .contains_key(&(mod_path.clone(), f.name.clone()))
-                {
+                if self.phantom_defs.contains_key(&(mod_path.clone(), f.name.clone())) {
                     continue;
                 }
                 let sym = self.arena.intern(&f.name);
@@ -669,8 +638,7 @@ impl<'a> PhantomSynth<'a> {
                     false,
                     span,
                 );
-                self.phantom_defs
-                    .insert((mod_path.clone(), f.name.clone()), did);
+                self.phantom_defs.insert((mod_path.clone(), f.name.clone()), did);
                 if !f.generics.is_empty() {
                     self.phantom_fn_generics
                         .insert(did, (f.name.clone(), f.generics.clone()));
@@ -757,10 +725,8 @@ impl<'a> PhantomSynth<'a> {
                         self.phantom_methods
                             .insert((mod_path.clone(), s.name.clone(), m.name.clone()), mdef);
                         if !m.generics.is_empty() {
-                            self.phantom_fn_generics.insert(
-                                mdef,
-                                (format!("{}.{}", s.name, m.name), m.generics.clone()),
-                            );
+                            self.phantom_fn_generics
+                                .insert(mdef, (format!("{}.{}", s.name, m.name), m.generics.clone()));
                         }
                         methods.push(mdecl);
                     }
@@ -868,10 +834,8 @@ impl<'a> PhantomSynth<'a> {
                         self.phantom_methods
                             .insert((mod_path.clone(), e.name.clone(), m.name.clone()), mdef);
                         if !m.generics.is_empty() {
-                            self.phantom_fn_generics.insert(
-                                mdef,
-                                (format!("{}.{}", e.name, m.name), m.generics.clone()),
-                            );
+                            self.phantom_fn_generics
+                                .insert(mdef, (format!("{}.{}", e.name, m.name), m.generics.clone()));
                         }
                         methods.push(mdecl);
                     }
@@ -1586,10 +1550,7 @@ impl ShadowRebinder<'_> {
     fn lookup_phantom_target(&self, full: &[String]) -> Option<DefId> {
         let (mod_path, rest) = self.externals.split_module_prefix(full)?;
         match rest {
-            [item] => self
-                .phantom_defs
-                .get(&(mod_path.to_vec(), item.clone()))
-                .copied(),
+            [item] => self.phantom_defs.get(&(mod_path.to_vec(), item.clone())).copied(),
             [item, member] => self
                 .phantom_variants
                 .get(&(mod_path.to_vec(), item.clone(), member.clone()))
@@ -1615,9 +1576,7 @@ impl ShadowRebinder<'_> {
                     expr_id,
                 ) {
                     if let Some(target_def) = self.lookup_phantom_target(&full) {
-                        self.shadow_resolved
-                            .expr_resolutions
-                            .insert(expr_id, target_def);
+                        self.shadow_resolved.expr_resolutions.insert(expr_id, target_def);
                     }
                 }
             }
@@ -1633,17 +1592,13 @@ impl ShadowRebinder<'_> {
                     if self.arena.resolve(*field) == "from_json" && full.len() >= 2 {
                         if let Some(owner_def) = self.lookup_phantom_target(&full[..full.len() - 1])
                         {
-                            self.shadow_resolved
-                                .expr_resolutions
-                                .insert(*object, owner_def);
+                            self.shadow_resolved.expr_resolutions.insert(*object, owner_def);
                             self.shadow_resolved.expr_resolutions.remove(&expr_id);
                             return;
                         }
                     }
                     if let Some(target_def) = self.lookup_phantom_target(&full) {
-                        self.shadow_resolved
-                            .expr_resolutions
-                            .insert(expr_id, target_def);
+                        self.shadow_resolved.expr_resolutions.insert(expr_id, target_def);
                         return;
                     }
                 }
@@ -1860,13 +1815,14 @@ impl ShadowRebinder<'_> {
         let ty = self.arena.ty(ty_id);
         match &ty.kind {
             TypeKind::Named { args, .. } => {
-                if let Some((_, full)) =
-                    resolve_type_import_chain(self.arena, self.orig_resolved, self.bindings, ty_id)
-                {
+                if let Some((_, full)) = resolve_type_import_chain(
+                    self.arena,
+                    self.orig_resolved,
+                    self.bindings,
+                    ty_id,
+                ) {
                     if let Some(target_def) = self.lookup_phantom_target(&full) {
-                        self.shadow_resolved
-                            .type_resolutions
-                            .insert(ty_id, target_def);
+                        self.shadow_resolved.type_resolutions.insert(ty_id, target_def);
                     }
                 }
                 for &a in args {
@@ -1909,9 +1865,7 @@ impl ShadowRebinder<'_> {
 mod tests {
     use super::*;
     use bag_ast::{CallArg, ImportDecl, ImportKind, Literal, Stmt};
-    use bag_bir::{
-        BagiFn, BagiInterface, BirType, BorrowMode, GenericParam, TraitBound, TypeParamId,
-    };
+    use bag_bir::{BagiFn, BagiInterface, BirType, BorrowMode, GenericParam, TraitBound, TypeParamId};
     use bag_resolve::modules::{ExternalItemInfo, ExternalModuleTable};
 
     fn sp(start: u32, end: u32) -> Span {
@@ -2188,7 +2142,8 @@ mod tests {
         // 3. Unsatisfied trait bound `utils.add(true, false)` triggers E0302.
         let (arena_bad_b, mod_bad_b) =
             build_call_main("add", vec![Literal::Bool(true), Literal::Bool(false)]);
-        let (_, bad_bound_diags) = check_call_against_utils(&arena_bad_b, &mod_bad_b, utils_iface);
+        let (_, bad_bound_diags) =
+            check_call_against_utils(&arena_bad_b, &mod_bad_b, utils_iface);
         assert!(
             bad_bound_diags
                 .diagnostics()

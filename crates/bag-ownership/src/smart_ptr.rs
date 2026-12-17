@@ -44,10 +44,7 @@ enum RecursiveFieldTarget {
 #[derive(Clone, Debug)]
 enum BoxWrapShape {
     /// Field changed from `T` to `Box<T>`.
-    Direct {
-        inner_ty: BirType,
-        boxed_ty: BirType,
-    },
+    Direct { inner_ty: BirType, boxed_ty: BirType },
     /// Field changed from `Option<T>` to `Option<Box<T>>`.
     OptionInner {
         boxed_ty: BirType,
@@ -122,9 +119,7 @@ pub(crate) fn insert_recursive_boxes(
                             ),
                         )
                         .with_primary_label(span, "recursive field wrapped in `Box`")
-                        .with_help(
-                            "annotate this field with `box[T]` to make heap indirection explicit",
-                        ),
+                        .with_help("annotate this field with `box[T]` to make heap indirection explicit"),
                         config,
                         diags,
                     );
@@ -169,7 +164,11 @@ pub(crate) fn insert_recursive_boxes(
 
     // Rewrite expressions & places across every function to wrap/unwrap newly boxed fields.
     for func in &mut module.functions {
-        rewrite_stmts_for_box_fields(&mut func.body, &wrapped_struct_fields, &wrapped_enum_fields);
+        rewrite_stmts_for_box_fields(
+            &mut func.body,
+            &wrapped_struct_fields,
+            &wrapped_enum_fields,
+        );
     }
 }
 
@@ -533,7 +532,10 @@ fn rewrite_expr_for_box_fields(
                     match shape {
                         BoxWrapShape::Direct { inner_ty, boxed_ty } => {
                             let inner_field = BirExpr::new(
-                                std::mem::replace(&mut expr.kind, BirExprKind::Lit(BirLit::Unit)),
+                                std::mem::replace(
+                                    &mut expr.kind,
+                                    BirExprKind::Lit(BirLit::Unit),
+                                ),
                                 boxed_ty.clone(),
                                 span,
                             );
@@ -700,15 +702,14 @@ pub(crate) fn insert_spawn_smart_ptrs(
             let Some(local) = module.functions[fidx].local(*lid) else {
                 continue;
             };
-            let is_explicit_shared =
-                matches!(
-                    local.ptr,
-                    SmartPtrKind::Rc
-                        | SmartPtrKind::RcRefCell
-                        | SmartPtrKind::Arc
-                        | SmartPtrKind::ArcMutex
-                        | SmartPtrKind::ArcRwLock
-                ) && local_has_explicit_wrap(&module.functions[fidx].body, *lid);
+            let is_explicit_shared = matches!(
+                local.ptr,
+                SmartPtrKind::Rc
+                    | SmartPtrKind::RcRefCell
+                    | SmartPtrKind::Arc
+                    | SmartPtrKind::ArcMutex
+                    | SmartPtrKind::ArcRwLock
+            ) && local_has_explicit_wrap(&module.functions[fidx].body, *lid);
 
             let inner_ty = match &local.ty {
                 BirType::SmartPtr { inner, .. } => inner.as_ref().clone(),
@@ -716,10 +717,7 @@ pub(crate) fn insert_spawn_smart_ptrs(
             };
             let is_copy = is_copy_type(&inner_ty, module, &func_generics);
 
-            let chosen = if is_copy
-                && !st.mutated_in_spawn
-                && !(st.mutated_outside && st.used_after_spawn)
-            {
+            let chosen = if is_copy && !st.mutated_in_spawn && !(st.mutated_outside && st.used_after_spawn) {
                 if is_explicit_shared {
                     Some(SmartPtrKind::Arc)
                 } else {
@@ -1024,8 +1022,7 @@ fn collect_referenced_outer_locals(
     for stmt in stmts {
         match &stmt.kind {
             BirStmtKind::Let { value, .. } => collect_expr_outer_locals(value, outer, out),
-            BirStmtKind::Assign { target, value }
-            | BirStmtKind::AugAssign { target, value, .. } => {
+            BirStmtKind::Assign { target, value } | BirStmtKind::AugAssign { target, value, .. } => {
                 collect_place_outer_locals(target, outer, out);
                 collect_expr_outer_locals(value, outer, out);
             }
@@ -1211,7 +1208,9 @@ fn collect_expr_outer_locals(
         BirExprKind::Closure { body, .. } => {
             collect_expr_outer_locals(body, outer, out);
         }
-        BirExprKind::Lit(_) | BirExprKind::ExternalPath(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Lit(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }
 
@@ -1231,14 +1230,7 @@ fn collect_spawn_stats(
                     entry.spawn_count += if in_loop { 2 } else { 1 };
                     already_spawned.insert(c);
                 }
-                collect_spawn_stats(
-                    body,
-                    true,
-                    in_loop,
-                    user_mut_methods,
-                    already_spawned,
-                    stats,
-                );
+                collect_spawn_stats(body, true, in_loop, user_mut_methods, already_spawned, stats);
             }
             BirStmtKind::Let { value, .. } => {
                 scan_expr_spawn_stats(
@@ -1250,8 +1242,7 @@ fn collect_spawn_stats(
                     stats,
                 );
             }
-            BirStmtKind::Assign { target, value }
-            | BirStmtKind::AugAssign { target, value, .. } => {
+            BirStmtKind::Assign { target, value } | BirStmtKind::AugAssign { target, value, .. } => {
                 let root = root_place_local(target);
                 if in_spawn {
                     if let Some(entry) = stats.get_mut(&root) {
@@ -1333,40 +1324,12 @@ fn collect_spawn_stats(
                 );
             }
             BirStmtKind::While { cond, body } => {
-                scan_expr_spawn_stats(
-                    cond,
-                    in_spawn,
-                    true,
-                    user_mut_methods,
-                    already_spawned,
-                    stats,
-                );
-                collect_spawn_stats(
-                    body,
-                    in_spawn,
-                    true,
-                    user_mut_methods,
-                    already_spawned,
-                    stats,
-                );
+                scan_expr_spawn_stats(cond, in_spawn, true, user_mut_methods, already_spawned, stats);
+                collect_spawn_stats(body, in_spawn, true, user_mut_methods, already_spawned, stats);
             }
             BirStmtKind::For { iter, body, .. } => {
-                scan_expr_spawn_stats(
-                    iter,
-                    in_spawn,
-                    true,
-                    user_mut_methods,
-                    already_spawned,
-                    stats,
-                );
-                collect_spawn_stats(
-                    body,
-                    in_spawn,
-                    true,
-                    user_mut_methods,
-                    already_spawned,
-                    stats,
-                );
+                scan_expr_spawn_stats(iter, in_spawn, true, user_mut_methods, already_spawned, stats);
+                collect_spawn_stats(body, in_spawn, true, user_mut_methods, already_spawned, stats);
             }
             BirStmtKind::Match { scrutinee, arms } => {
                 scan_expr_spawn_stats(
@@ -1407,24 +1370,10 @@ fn collect_spawn_stats(
                     already_spawned,
                     stats,
                 );
-                collect_spawn_stats(
-                    body,
-                    in_spawn,
-                    in_loop,
-                    user_mut_methods,
-                    already_spawned,
-                    stats,
-                );
+                collect_spawn_stats(body, in_spawn, in_loop, user_mut_methods, already_spawned, stats);
             }
             BirStmtKind::UnsafeBlock { body } => {
-                collect_spawn_stats(
-                    body,
-                    in_spawn,
-                    in_loop,
-                    user_mut_methods,
-                    already_spawned,
-                    stats,
-                );
+                collect_spawn_stats(body, in_spawn, in_loop, user_mut_methods, already_spawned, stats);
             }
             BirStmtKind::Return(None)
             | BirStmtKind::Break
@@ -1445,32 +1394,11 @@ fn scan_place_indices_spawn(
     match place {
         BirPlace::Local(_) => {}
         BirPlace::Field { base, .. } | BirPlace::Deref(base) => {
-            scan_place_indices_spawn(
-                base,
-                in_spawn,
-                in_loop,
-                user_mut_methods,
-                already_spawned,
-                stats,
-            );
+            scan_place_indices_spawn(base, in_spawn, in_loop, user_mut_methods, already_spawned, stats);
         }
         BirPlace::Index { base, index } => {
-            scan_place_indices_spawn(
-                base,
-                in_spawn,
-                in_loop,
-                user_mut_methods,
-                already_spawned,
-                stats,
-            );
-            scan_expr_spawn_stats(
-                index,
-                in_spawn,
-                in_loop,
-                user_mut_methods,
-                already_spawned,
-                stats,
-            );
+            scan_place_indices_spawn(base, in_spawn, in_loop, user_mut_methods, already_spawned, stats);
+            scan_expr_spawn_stats(index, in_spawn, in_loop, user_mut_methods, already_spawned, stats);
         }
     }
 }
@@ -1490,14 +1418,7 @@ fn scan_expr_spawn_stats(
                 entry.spawn_count += if in_loop { 2 } else { 1 };
                 already_spawned.insert(c);
             }
-            collect_spawn_stats(
-                body,
-                true,
-                in_loop,
-                user_mut_methods,
-                already_spawned,
-                stats,
-            );
+            collect_spawn_stats(body, true, in_loop, user_mut_methods, already_spawned, stats);
         }
         BirExprKind::Local(lid) => {
             if in_spawn {
@@ -1785,7 +1706,9 @@ fn scan_expr_spawn_stats(
                 stats,
             );
         }
-        BirExprKind::Lit(_) | BirExprKind::ExternalPath(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Lit(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }
 
@@ -2145,7 +2068,9 @@ fn scan_stmts_single_thread(
                             }
                         }
                     }
-                    BirExprKind::EnumInit { .. } | BirExprKind::List(_) | BirExprKind::Dict(_) => {
+                    BirExprKind::EnumInit { .. }
+                    | BirExprKind::List(_)
+                    | BirExprKind::Dict(_) => {
                         stats.entry(*local).or_default().init_aggregate = true;
                     }
                     BirExprKind::Local(src) if *src != *local => {
@@ -2329,8 +2254,9 @@ fn scan_expr_single_thread(
                 }
                 BirCallee::Method { receiver, name } => {
                     let is_mut_method = is_stdlib_mutating_method(name)
-                        || resolve_method_fn(module, &receiver.ty, name)
-                            .is_some_and(|fid| module.function(fid).is_some_and(fn_mutates_self));
+                        || resolve_method_fn(module, &receiver.ty, name).is_some_and(|fid| {
+                            module.function(fid).is_some_and(fn_mutates_self)
+                        });
                     if is_mut_method {
                         if let Some(root) = root_expr_local(receiver) {
                             stats.entry(root).or_default().mutated = true;
@@ -2454,7 +2380,9 @@ fn scan_expr_single_thread(
         BirExprKind::Closure { body, .. } => {
             scan_expr_single_thread(body, false, module, stats);
         }
-        BirExprKind::Lit(_) | BirExprKind::ExternalPath(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Lit(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }
 
@@ -2546,8 +2474,11 @@ fn rewrite_stmts_for_wrapped_locals(
                             if upgrades.contains_key(&src) {
                                 let wrapped_ty =
                                     BirType::smart_ptr(info.kind, info.inner_ty.clone());
-                                *value =
-                                    BirExpr::new(BirExprKind::Local(src), wrapped_ty, value.span);
+                                *value = BirExpr::new(
+                                    BirExprKind::Local(src),
+                                    wrapped_ty,
+                                    value.span,
+                                );
                                 continue;
                             }
                         }
@@ -2612,12 +2543,7 @@ fn rewrite_stmts_for_wrapped_locals(
                         }
                     }
                 }
-                rewrite_place_for_wrapped_locals(
-                    target,
-                    upgrades,
-                    preserve_slots,
-                    user_mut_methods,
-                );
+                rewrite_place_for_wrapped_locals(target, upgrades, preserve_slots, user_mut_methods);
                 rewrite_expr_for_wrapped_locals(
                     value,
                     upgrades,
@@ -2627,12 +2553,7 @@ fn rewrite_stmts_for_wrapped_locals(
                 );
             }
             BirStmtKind::AugAssign { target, value, .. } => {
-                rewrite_place_for_wrapped_locals(
-                    target,
-                    upgrades,
-                    preserve_slots,
-                    user_mut_methods,
-                );
+                rewrite_place_for_wrapped_locals(target, upgrades, preserve_slots, user_mut_methods);
                 rewrite_expr_for_wrapped_locals(
                     value,
                     upgrades,
@@ -2867,7 +2788,8 @@ fn rewrite_expr_for_wrapped_locals(
         BirExprKind::Call { callee, args, .. } => {
             match callee {
                 BirCallee::Method { receiver, name } => {
-                    let is_mut = is_stdlib_mutating_method(name) || user_mut_methods.contains(name);
+                    let is_mut =
+                        is_stdlib_mutating_method(name) || user_mut_methods.contains(name);
                     rewrite_expr_for_wrapped_locals(
                         receiver,
                         upgrades,
@@ -2927,8 +2849,20 @@ fn rewrite_expr_for_wrapped_locals(
             base: lhs,
             index: rhs,
         } => {
-            rewrite_expr_for_wrapped_locals(lhs, upgrades, preserve_slots, user_mut_methods, false);
-            rewrite_expr_for_wrapped_locals(rhs, upgrades, preserve_slots, user_mut_methods, false);
+            rewrite_expr_for_wrapped_locals(
+                lhs,
+                upgrades,
+                preserve_slots,
+                user_mut_methods,
+                false,
+            );
+            rewrite_expr_for_wrapped_locals(
+                rhs,
+                upgrades,
+                preserve_slots,
+                user_mut_methods,
+                false,
+            );
         }
         BirExprKind::Tuple(es) | BirExprKind::List(es) => {
             for e in es {
@@ -3043,7 +2977,9 @@ fn rewrite_expr_for_wrapped_locals(
                 false,
             );
         }
-        BirExprKind::Lit(_) | BirExprKind::ExternalPath(_) | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Lit(_)
+        | BirExprKind::ExternalPath(_)
+        | BirExprKind::InlineRust { .. } => {}
     }
 }
 

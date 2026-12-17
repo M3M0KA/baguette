@@ -1,4 +1,4 @@
-//! Runtime implementation of `std.collections`: domain registry: `std.collections` (`Set[T]`, `Deque[T]`,
+//! Domain registry for `std.collections` (`Set[T]`, `Deque[T]`,
 //! `Heap[T]`, `BTreeMap[K, V]`, `str` methods), `std.iter`, expanded `std.math`, and `std.parse`.
 
 use bag_bir::{BirType, BorrowMode};
@@ -8,7 +8,7 @@ use crate::{
     StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by `collections` module.
+/// Returns the domain module specifications declared by the `collections` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![
         register_collections(),

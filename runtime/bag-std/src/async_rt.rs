@@ -1,5 +1,5 @@
-//! Runtime implementation of `std.async_rt`: runtime implementation: `std.async` multi-threaded executor,
-//! Runtime implementation of `std.async_rt`: timer wheel, awaitable `Task[T]`, `join_all`, `timeout_ms`, async channels, and async TCP.
+//! Runtime implementation of `std.async`: multi-threaded executor,
+//! timer wheel, awaitable `Task[T]`, `join_all`, `timeout_ms`, async channels, and async TCP.
 //!
 //! Zero external dependencies and zero `unsafe` code: built purely on Rust `std` primitives
 //! (`std::task::Wake`, `Arc`, `Mutex`, `Condvar`, `BinaryHeap`, and worker threads).

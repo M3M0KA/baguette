@@ -1,4 +1,4 @@
-//! Runtime implementation of `std.http`: runtime module: `std.http` HTTP/1.1 client & threaded server.
+//! Runtime module for `std.http`: HTTP/1.1 client & threaded server.
 //!
 //! Zero-dependency plain HTTP/1.1 implementation built strictly on `std::net::{TcpListener, TcpStream}`.
 //! Requests targeting `https://` return an explicit [`HttpError`] pointing users to `bag.toml`

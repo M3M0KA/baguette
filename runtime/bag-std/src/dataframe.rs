@@ -1,4 +1,4 @@
-//! Runtime implementation of `std.dataframe`: runtime implementation: `std.dataframe`
+//! Runtime implementation of `std.dataframe`
 //! (`DataFrame`, `Series`, `Row`, `GroupBy`, joins, CSV/JSON I/O).
 //!
 //! Zero external dependencies — built purely on Rust `std` and `crate::data` CSV/JSON helpers.

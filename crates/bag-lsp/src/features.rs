@@ -359,11 +359,7 @@ fn format_def_hover(doc: &AnalyzedDocument, def_id: DefId) -> Option<String> {
         }
         DefKind::Struct => {
             if let Some(bir) = &doc.bir {
-                if let Some(s) = bir
-                    .structs
-                    .iter()
-                    .find(|s| s.span == def.span || s.name == def.name)
-                {
+                if let Some(s) = bir.structs.iter().find(|s| s.span == def.span || s.name == def.name) {
                     let mut head = String::new();
                     if s.is_pub {
                         head.push_str("pub ");
@@ -396,11 +392,7 @@ fn format_def_hover(doc: &AnalyzedDocument, def_id: DefId) -> Option<String> {
         }
         DefKind::Enum => {
             if let Some(bir) = &doc.bir {
-                if let Some(e) = bir
-                    .enums
-                    .iter()
-                    .find(|e| e.span == def.span || e.name == def.name)
-                {
+                if let Some(e) = bir.enums.iter().find(|e| e.span == def.span || e.name == def.name) {
                     let vis = if e.is_pub { "pub " } else { "" };
                     let gens = if e.generics.is_empty() {
                         String::new()
@@ -429,10 +421,7 @@ fn format_def_hover(doc: &AnalyzedDocument, def_id: DefId) -> Option<String> {
                     format_type(ty)
                 ))
             } else {
-                Some(format!(
-                    "```baguette\n(variant) {parent_name}::{}\n```",
-                    def.name
-                ))
+                Some(format!("```baguette\n(variant) {parent_name}::{}\n```", def.name))
             }
         }
         DefKind::Field => {
@@ -462,10 +451,7 @@ fn format_def_hover(doc: &AnalyzedDocument, def_id: DefId) -> Option<String> {
                     format_type(ty)
                 ))
             } else {
-                Some(format!(
-                    "```baguette\n(field) {parent_name}.{}\n```",
-                    def.name
-                ))
+                Some(format!("```baguette\n(field) {parent_name}.{}\n```", def.name))
             }
         }
         DefKind::Protocol => Some(format!("```baguette\nprotocol {}\n```", def.name)),
@@ -773,9 +759,9 @@ fn collect_fn_inlay_hints(
                 .find(|p| !p.is_self && (p.span == param.span || p.name == pname))
         }) {
             format!(": {}", format_param_type(&bp.ty, bp.borrow))
-        } else if let Some((_, _, ty)) =
-            fn_sig.and_then(|s| s.params.iter().find(|(_, n, _)| n == pname))
-        {
+        } else if let Some((_, _, ty)) = fn_sig.and_then(|s| {
+            s.params.iter().find(|(_, n, _)| n == pname)
+        }) {
             format!(": {}", format_type(ty))
         } else if let Some(ty) = doc
             .resolved
@@ -858,8 +844,7 @@ fn collect_stmt_inlay_hints(
             if ty.is_none() {
                 if let Some(def_id) = doc.resolved.introduces_local(stmt_id) {
                     let target_expr = doc.arena.expr(*target);
-                    if let Some(label) =
-                        format_local_inlay_label(doc, def_id, target_expr.span, bir_fn)
+                    if let Some(label) = format_local_inlay_label(doc, def_id, target_expr.span, bir_fn)
                     {
                         push_hint(
                             doc,
@@ -875,7 +860,9 @@ fn collect_stmt_inlay_hints(
             }
             collect_expr_inlay_hints(doc, *value, bir_fn, filter, hints);
         }
-        StmtKind::AugAssign { value, .. } | StmtKind::Expr(value) | StmtKind::Raise(value) => {
+        StmtKind::AugAssign { value, .. }
+        | StmtKind::Expr(value)
+        | StmtKind::Raise(value) => {
             collect_expr_inlay_hints(doc, *value, bir_fn, filter, hints);
         }
         StmtKind::Return(Some(e)) | StmtKind::Break(Some(e)) => {
@@ -1337,10 +1324,7 @@ fn item_to_document_symbol(doc: &AnalyzedDocument, item_id: ItemId) -> Option<Js
         ItemKind::Impl(imp) => {
             let target_name = format_ast_type_brief(doc, imp.target);
             let name = if let Some(proto) = imp.protocol {
-                format!(
-                    "impl {} for {target_name}",
-                    format_ast_type_brief(doc, proto)
-                )
+                format!("impl {} for {target_name}", format_ast_type_brief(doc, proto))
             } else {
                 format!("impl {target_name}")
             };
@@ -1518,7 +1502,10 @@ enum FieldOrMethodHit {
     },
 }
 
-fn find_field_or_method_at_offset(doc: &AnalyzedDocument, offset: u32) -> Option<FieldOrMethodHit> {
+fn find_field_or_method_at_offset(
+    doc: &AnalyzedDocument,
+    offset: u32,
+) -> Option<FieldOrMethodHit> {
     let mut best: Option<(bool, u32, FieldOrMethodHit)> = None;
 
     // Method calls: `Call { callee: Field { object, field }, .. }`
@@ -1569,9 +1556,14 @@ fn find_field_or_method_at_offset(doc: &AnalyzedDocument, offset: u32) -> Option
                 name: struct_name, ..
             } = base
             {
-                let struct_info = doc.typed.structs.values().find(|s| s.name == *struct_name);
-                let field_info =
-                    struct_info.and_then(|s| s.fields.iter().find(|f| f.name == field_name));
+                let struct_info = doc
+                    .typed
+                    .structs
+                    .values()
+                    .find(|s| s.name == *struct_name);
+                let field_info = struct_info.and_then(|s| {
+                    s.fields.iter().find(|f| f.name == field_name)
+                });
                 let bir_ptr = doc
                     .bir
                     .as_ref()
@@ -1614,7 +1606,11 @@ fn peel_bir_type(mut ty: &BirType) -> &BirType {
 }
 
 fn find_bir_fn_by_span(doc: &AnalyzedDocument, span: Span) -> Option<&BirFn> {
-    doc.bir.as_ref()?.functions.iter().find(|f| f.span == span)
+    doc.bir
+        .as_ref()?
+        .functions
+        .iter()
+        .find(|f| f.span == span)
 }
 
 fn find_bir_fn_for_def<'a>(doc: &'a AnalyzedDocument, def: &DefInfo) -> Option<&'a BirFn> {
@@ -1697,7 +1693,12 @@ fn span_match(span: Span, offset: u32) -> Option<bool> {
     }
 }
 
-fn consider_candidate<T>(best: &mut Option<(bool, u32, T)>, strict: bool, len: u32, candidate: T) {
+fn consider_candidate<T>(
+    best: &mut Option<(bool, u32, T)>,
+    strict: bool,
+    len: u32,
+    candidate: T,
+) {
     let replace = match best {
         None => true,
         Some((best_strict, best_len, _)) => {
@@ -1729,7 +1730,10 @@ fn find_ident_span(source: &str, outer: Span, name: &str) -> Span {
                 .is_some_and(is_ident_char);
         let after_idx = abs_rel + name.len();
         let after_ok = after_idx == slice.len()
-            || !slice[after_idx..].chars().next().is_some_and(is_ident_char);
+            || !slice[after_idx..]
+                .chars()
+                .next()
+                .is_some_and(is_ident_char);
         if before_ok && after_ok {
             let s = (start + abs_rel) as u32;
             let e = s + name.len() as u32;
@@ -1884,10 +1888,7 @@ fn format_import_target_hover(target: &ImportTarget) -> Option<String> {
             if let Some(f) = reg.find_fn(module, item) {
                 return Some(format_std_fn_hover(module, f));
             }
-            if let Some(t) = reg
-                .find_type_in_module(module, item)
-                .or_else(|| reg.find_type(item))
-            {
+            if let Some(t) = reg.find_type_in_module(module, item).or_else(|| reg.find_type(item)) {
                 return Some(format_std_type_hover(Some(module), t));
             }
             if let Some(c) = reg.find_const(module, item) {

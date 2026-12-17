@@ -213,11 +213,7 @@ fn interprocedural_borrow_mode_propagation() {
     bump.stmt_expr(expr_method(
         expr_local(bp, pt_ty.clone()),
         "scale",
-        vec![BirExpr::new(
-            BirExprKind::Lit(BirLit::Float(2.0)),
-            BirType::F64,
-            Span::dummy(),
-        )],
+        vec![BirExpr::new(BirExprKind::Lit(BirLit::Float(2.0)), BirType::F64, Span::dummy())],
         BirType::Unit,
     ));
     mb.push_fn(bump.build());
@@ -248,11 +244,7 @@ fn interprocedural_borrow_mode_propagation() {
                 type_args: vec![],
                 fields: vec![(
                     "x".into(),
-                    BirExpr::new(
-                        BirExprKind::Lit(BirLit::Float(3.0)),
-                        BirType::F64,
-                        Span::dummy(),
-                    ),
+                    BirExpr::new(BirExprKind::Lit(BirLit::Float(3.0)), BirType::F64, Span::dummy()),
                 )],
             },
             pt_ty.clone(),
@@ -276,38 +268,14 @@ fn interprocedural_borrow_mode_propagation() {
     assert!(!diags.has_errors());
     assert_eq!(diags.lint_count(), 0); // zero clones!
 
-    assert_eq!(
-        module.function(get_x_id).unwrap().params[0].borrow,
-        BorrowMode::SharedRef
-    );
-    assert_eq!(
-        module.function(scale_id).unwrap().params[0].borrow,
-        BorrowMode::MutRef
-    );
-    assert_eq!(
-        module.function(scale_id).unwrap().params[1].borrow,
-        BorrowMode::Owned
-    );
-    assert_eq!(
-        module.function(read_s_id).unwrap().params[0].borrow,
-        BorrowMode::SharedRef
-    );
-    assert_eq!(
-        module.function(wrap_read_id).unwrap().params[0].borrow,
-        BorrowMode::SharedRef
-    );
-    assert_eq!(
-        module.function(take_s_id).unwrap().params[0].borrow,
-        BorrowMode::Owned
-    );
-    assert_eq!(
-        module.function(wrap_take_id).unwrap().params[0].borrow,
-        BorrowMode::Owned
-    );
-    assert_eq!(
-        module.function(bump_id).unwrap().params[0].borrow,
-        BorrowMode::MutRef
-    );
+    assert_eq!(module.function(get_x_id).unwrap().params[0].borrow, BorrowMode::SharedRef);
+    assert_eq!(module.function(scale_id).unwrap().params[0].borrow, BorrowMode::MutRef);
+    assert_eq!(module.function(scale_id).unwrap().params[1].borrow, BorrowMode::Owned);
+    assert_eq!(module.function(read_s_id).unwrap().params[0].borrow, BorrowMode::SharedRef);
+    assert_eq!(module.function(wrap_read_id).unwrap().params[0].borrow, BorrowMode::SharedRef);
+    assert_eq!(module.function(take_s_id).unwrap().params[0].borrow, BorrowMode::Owned);
+    assert_eq!(module.function(wrap_take_id).unwrap().params[0].borrow, BorrowMode::Owned);
+    assert_eq!(module.function(bump_id).unwrap().params[0].borrow, BorrowMode::MutRef);
 
     let printed = pretty_print(&module);
     assert!(printed.contains("wrap_read(&(_0));"));
@@ -368,11 +336,7 @@ fn last_use_move_vs_post_move_auto_clone_and_strict_mode() {
     // Case 3: `--strict` via `OwnershipConfig { strict: true }` promotes `L0001` to Error!
     let mut m_strict = build_module(true);
     let mut d_strict = DiagnosticBag::new();
-    analyze(
-        &mut m_strict,
-        &OwnershipConfig { strict: true },
-        &mut d_strict,
-    );
+    analyze(&mut m_strict, &OwnershipConfig { strict: true }, &mut d_strict);
     assert!(d_strict.has_errors());
     assert_eq!(d_strict.error_count(), 1);
     assert_eq!(d_strict.diagnostics()[0].code, Some(codes::L0001));
@@ -538,14 +502,8 @@ fn simultaneous_conflicting_borrows_hoist_implicit_clone() {
     let mut diags = DiagnosticBag::new();
     analyze(&mut module, &OwnershipConfig::default(), &mut diags);
 
-    assert_eq!(
-        module.function(ext_id).unwrap().params[0].borrow,
-        BorrowMode::MutRef
-    );
-    assert_eq!(
-        module.function(ext_id).unwrap().params[1].borrow,
-        BorrowMode::SharedRef
-    );
+    assert_eq!(module.function(ext_id).unwrap().params[0].borrow, BorrowMode::MutRef);
+    assert_eq!(module.function(ext_id).unwrap().params[1].borrow, BorrowMode::SharedRef);
     assert_eq!(diags.lint_count(), 1);
     assert_eq!(diags.diagnostics()[0].code, Some(codes::L0001));
 
@@ -566,19 +524,11 @@ fn for_loop_borrows_when_live_after_and_moves_on_last_use() {
 
     main.stmt_let(
         xs,
-        BirExpr::new(
-            BirExprKind::List(vec![expr_i32(1)]),
-            BirType::list(BirType::I32),
-            Span::dummy(),
-        ),
+        BirExpr::new(BirExprKind::List(vec![expr_i32(1)]), BirType::list(BirType::I32), Span::dummy()),
     );
     main.stmt_let(
         ys,
-        BirExpr::new(
-            BirExprKind::List(vec![expr_i32(2)]),
-            BirType::list(BirType::I32),
-            Span::dummy(),
-        ),
+        BirExpr::new(BirExprKind::List(vec![expr_i32(2)]), BirType::list(BirType::I32), Span::dummy()),
     );
     // `xs` is used AFTER the loop -> must borrow (`SharedRef`)!
     main.push_stmt(BirStmt::new(
@@ -587,11 +537,7 @@ fn for_loop_borrows_when_live_after_and_moves_on_last_use() {
             iter: expr_local(xs, BirType::list(BirType::I32)),
             by_ref: BorrowMode::Owned,
             body: vec![BirStmt::new(
-                BirStmtKind::Expr(expr_call_builtin(
-                    "print",
-                    vec![expr_local(x, BirType::I32)],
-                    BirType::Unit,
-                )),
+                BirStmtKind::Expr(expr_call_builtin("print", vec![expr_local(x, BirType::I32)], BirType::Unit)),
                 Span::dummy(),
             )],
         },
@@ -609,11 +555,7 @@ fn for_loop_borrows_when_live_after_and_moves_on_last_use() {
             iter: expr_local(ys, BirType::list(BirType::I32)),
             by_ref: BorrowMode::Owned,
             body: vec![BirStmt::new(
-                BirStmtKind::Expr(expr_call_builtin(
-                    "print",
-                    vec![expr_local(y, BirType::I32)],
-                    BirType::Unit,
-                )),
+                BirStmtKind::Expr(expr_call_builtin("print", vec![expr_local(y, BirType::I32)], BirType::Unit)),
                 Span::dummy(),
             )],
         },
@@ -662,14 +604,7 @@ fn recursive_struct_inserts_box_and_l0002_while_explicit_box_has_no_lint() {
             ("value", BirType::I32, true),
             ("next", BirType::option(node_ty.clone()), true),
         ],
-        vec![
-            DeriveKind::Debug,
-            DeriveKind::Clone,
-            DeriveKind::PartialEq,
-            DeriveKind::Eq,
-            DeriveKind::Hash,
-            DeriveKind::Default,
-        ],
+        vec![DeriveKind::Debug, DeriveKind::Clone, DeriveKind::PartialEq, DeriveKind::Eq, DeriveKind::Hash, DeriveKind::Default],
     );
 
     let mut main = mb.start_fn("main", BirType::Unit);
@@ -886,10 +821,7 @@ fn single_thread_multi_owner_inserts_rc_and_rcrefcell() {
     analyze(&mut m_ro, &OwnershipConfig::default(), &mut d_ro);
     assert_eq!(d_ro.lint_count(), 1);
     assert_eq!(d_ro.diagnostics()[0].code, Some(codes::L0002));
-    assert_eq!(
-        m_ro.functions[0].local(LocalId(0)).unwrap().ptr,
-        SmartPtrKind::Rc
-    );
+    assert_eq!(m_ro.functions[0].local(LocalId(0)).unwrap().ptr, SmartPtrKind::Rc);
     assert_eq!(m_ro.structs[1].fields[0].ptr, SmartPtrKind::Rc);
     assert!(m_ro.structs[1].derives.contains(&DeriveKind::Hash));
 
@@ -995,11 +927,7 @@ fn spawn_shared_captures_select_arc_arcmutex_arcrwlock_or_move() {
     let cfg = f3.add_local("cfg", BirType::list(BirType::I32), false);
     f3.stmt_let(
         cfg,
-        BirExpr::new(
-            BirExprKind::List(vec![expr_i32(7)]),
-            BirType::list(BirType::I32),
-            Span::dummy(),
-        ),
+        BirExpr::new(BirExprKind::List(vec![expr_i32(7)]), BirType::list(BirType::I32), Span::dummy()),
     );
     f3.push_stmt(BirStmt::new(
         BirStmtKind::Spawn {
@@ -1141,17 +1069,9 @@ fn recursive_enum_and_mutual_struct_recursion_insert_box_and_strict_l0002() {
         true,
         vec![
             ("Nil", vec![]),
-            (
-                "Cons",
-                vec![("head", BirType::I32), ("tail", list_ty.clone())],
-            ),
+            ("Cons", vec![("head", BirType::I32), ("tail", list_ty.clone())]),
         ],
-        vec![
-            DeriveKind::Debug,
-            DeriveKind::Clone,
-            DeriveKind::PartialEq,
-            DeriveKind::Eq,
-        ],
+        vec![DeriveKind::Debug, DeriveKind::Clone, DeriveKind::PartialEq, DeriveKind::Eq],
     );
 
     let mut main = mb.start_fn("main", BirType::Unit);
@@ -1207,28 +1127,10 @@ fn recursive_enum_and_mutual_struct_recursion_insert_box_and_strict_l0002() {
 
     // 2. Mutual recursion `struct A { b: B? }` <-> `struct B { a: A? }`
     let mut mb2 = ModuleBuilder::new("mutual_rec", FileId(0));
-    let a_ty = BirType::Struct {
-        id: bag_bir::StructId(0),
-        name: "A".into(),
-        type_args: vec![],
-    };
-    let b_ty = BirType::Struct {
-        id: bag_bir::StructId(1),
-        name: "B".into(),
-        type_args: vec![],
-    };
-    mb2.add_struct(
-        "A",
-        true,
-        vec![("b", BirType::option(b_ty), true)],
-        vec![DeriveKind::Debug],
-    );
-    mb2.add_struct(
-        "B",
-        true,
-        vec![("a", BirType::option(a_ty), true)],
-        vec![DeriveKind::Debug],
-    );
+    let a_ty = BirType::Struct { id: bag_bir::StructId(0), name: "A".into(), type_args: vec![] };
+    let b_ty = BirType::Struct { id: bag_bir::StructId(1), name: "B".into(), type_args: vec![] };
+    mb2.add_struct("A", true, vec![("b", BirType::option(b_ty), true)], vec![DeriveKind::Debug]);
+    mb2.add_struct("B", true, vec![("a", BirType::option(a_ty), true)], vec![DeriveKind::Debug]);
 
     let mut m2 = mb2.build();
     let mut d2 = DiagnosticBag::new();
@@ -1332,10 +1234,7 @@ fn spawn_single_move_and_copy_read_only_emit_no_arc_and_no_lint() {
 
     assert!(!diags.has_errors());
     assert_eq!(diags.lint_count(), 0);
-    assert_eq!(
-        module.functions[0].local(n).unwrap().ptr,
-        SmartPtrKind::None
-    );
+    assert_eq!(module.functions[0].local(n).unwrap().ptr, SmartPtrKind::None);
     assert_eq!(
         module.functions[0].local(msg).unwrap().ptr,
         SmartPtrKind::None
@@ -1540,11 +1439,7 @@ fn print_non_copy_field_and_last_use_field_move_emit_no_false_l0001() {
     let mut diags = DiagnosticBag::new();
     analyze(&mut module, &OwnershipConfig { strict: true }, &mut diags);
 
-    assert!(
-        !diags.has_errors(),
-        "unexpected diagnostics: {:?}",
-        diags.diagnostics()
-    );
+    assert!(!diags.has_errors(), "unexpected diagnostics: {:?}", diags.diagnostics());
     assert_eq!(diags.lint_count(), 0);
     let printed = pretty_print(&module);
     assert!(printed.contains("return move(_0.text);"));
@@ -1560,13 +1455,7 @@ fn single_thread_local_aliasing_infers_rc_and_rc_refcell_and_preserves_explicit_
             "Cell",
             true,
             vec![("v", BirType::I32, true)],
-            vec![
-                DeriveKind::Debug,
-                DeriveKind::Clone,
-                DeriveKind::PartialEq,
-                DeriveKind::Eq,
-                DeriveKind::Hash,
-            ],
+            vec![DeriveKind::Debug, DeriveKind::Clone, DeriveKind::PartialEq, DeriveKind::Eq, DeriveKind::Hash],
         );
         let cell_ty = BirType::Struct {
             id: cell_id,
@@ -1659,11 +1548,7 @@ fn single_thread_local_aliasing_infers_rc_and_rc_refcell_and_preserves_explicit_
         vec![("v", BirType::I32, true)],
         vec![DeriveKind::Debug, DeriveKind::Clone],
     );
-    let item_ty = BirType::Struct {
-        id: item_id,
-        name: "Item".into(),
-        type_args: vec![],
-    };
+    let item_ty = BirType::Struct { id: item_id, name: "Item".into(), type_args: vec![] };
     let mut f_single = mb_single.start_fn("main", BirType::Unit);
     let orig = f_single.add_local("orig", item_ty.clone(), false);
     let moved = f_single.add_local("moved", item_ty.clone(), false);
@@ -1696,21 +1581,11 @@ fn single_thread_local_aliasing_infers_rc_and_rc_refcell_and_preserves_explicit_
     mb_single.push_fn(f_single.build());
     let mut m_single = mb_single.build();
     let mut d_single = DiagnosticBag::new();
-    analyze(
-        &mut m_single,
-        &OwnershipConfig { strict: true },
-        &mut d_single,
-    );
+    analyze(&mut m_single, &OwnershipConfig { strict: true }, &mut d_single);
     assert!(!d_single.has_errors());
     assert_eq!(d_single.lint_count(), 0);
-    assert_eq!(
-        m_single.functions[0].local(orig).unwrap().ptr,
-        SmartPtrKind::None
-    );
-    assert_eq!(
-        m_single.functions[0].local(moved).unwrap().ptr,
-        SmartPtrKind::None
-    );
+    assert_eq!(m_single.functions[0].local(orig).unwrap().ptr, SmartPtrKind::None);
+    assert_eq!(m_single.functions[0].local(moved).unwrap().ptr, SmartPtrKind::None);
 
     // 3. Explicit `shared[Item]` aliased (`let item: shared[Item] = Item(9); let alias = item; print(alias.v)`)
     // must keep `Rc` handle on `alias` without unwrapping `item` and emit ZERO lints under `--strict`!
@@ -1721,11 +1596,7 @@ fn single_thread_local_aliasing_infers_rc_and_rc_refcell_and_preserves_explicit_
         vec![("v", BirType::I32, true)],
         vec![DeriveKind::Debug, DeriveKind::Clone],
     );
-    let e_item_ty = BirType::Struct {
-        id: e_item_id,
-        name: "Item".into(),
-        type_args: vec![],
-    };
+    let e_item_ty = BirType::Struct { id: e_item_id, name: "Item".into(), type_args: vec![] };
     let rc_item_ty = BirType::smart_ptr(SmartPtrKind::Rc, e_item_ty.clone());
     let mut f_exp = mb_exp.start_fn("main", BirType::Unit);
     let it = f_exp.add_local("item", rc_item_ty.clone(), false);
@@ -1806,11 +1677,7 @@ fn non_clone_vec_pushed_then_moved_does_not_wrap_in_rcrefcell() {
     let item = main.add_local("item", task_ty.clone(), false);
     main.stmt_let(
         tasks,
-        BirExpr::new(
-            BirExprKind::List(vec![]),
-            list_task_ty.clone(),
-            Span::dummy(),
-        ),
+        BirExpr::new(BirExprKind::List(vec![]), list_task_ty.clone(), Span::dummy()),
     );
     main.stmt_let(
         item,

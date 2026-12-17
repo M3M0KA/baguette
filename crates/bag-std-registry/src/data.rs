@@ -1,10 +1,10 @@
-//! Runtime implementation of `std.data`: domain registry: `std.json`, `std.csv`, `std.toml`.
+//! Domain registry for `std.json`, `std.csv`, `std.toml`.
 
 use bag_bir::{BirType, BorrowMode};
 
 use crate::{ty_named, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec};
 
-/// Returns domain module specifications owned by `data` module.
+/// Returns the domain module specifications declared by the `data` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_json(), register_csv(), register_toml()]
 }

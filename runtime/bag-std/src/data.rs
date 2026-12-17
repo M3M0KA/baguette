@@ -1,8 +1,8 @@
-//! Runtime implementation of `std.data`: runtime module: `std.json`, `std.csv`, `std.toml`.
+//! Runtime module for `std.json`, `std.csv`, `std.toml`.
 //!
 //! Provides a full zero-dependency RFC 8259 JSON parser/serializer and `JsonValue` type,
 //! RFC 4180 CSV parser/serializer, general TOML parser and `TomlValue` type, plus the
-//! Runtime implementation of `std.data`: raw JSON helpers (`json_escape_string`, `parse_json_string_raw`, `parse_json_array_raw`,
+//! raw JSON helpers (`json_escape_string`, `parse_json_string_raw`, `parse_json_array_raw`,
 //! `parse_json_object_raw`) powering [`crate::json_traits`] and auto-derived JSON codecs.
 
 use std::collections::{BTreeMap, HashMap};

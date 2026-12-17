@@ -1,7 +1,7 @@
 //! Auto-derived JSON codec traits (`BagToJson` / `BagFromJson`) and primitive/container impls.
 //!
 //! Low-level string escaping and raw JSON container splitting live in [`crate::data`], which
-//! upgrades to a full RFC 8259 engine while preserving these trait hooks.
+//! implements a full RFC 8259 engine while preserving these trait hooks.
 
 use std::collections::HashMap;
 

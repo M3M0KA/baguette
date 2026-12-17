@@ -1,8 +1,8 @@
-//! Runtime implementation of `std.ndarray`: domain registry: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
+//! Domain registry for `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
 //!
 //! Registers `NdArray` (`f64`) and `IntArray` (`i32`) with declarative `StdOpSpec` operator
-//! Runtime implementation of `std.ndarray`: overloads (`+`, `-`, `*`, `/`, unary `-`, indexing), module-level & static constructors,
-//! Runtime implementation of `std.ndarray`: elementwise math/activations, reductions, and high-speed `matmul` / `par_matmul`.
+//! overloads (`+`, `-`, `*`, `/`, unary `-`, indexing), module-level & static constructors,
+//! elementwise math/activations, reductions, and high-speed `matmul` / `par_matmul`.
 
 use bag_bir::{BirType, BorrowMode};
 
@@ -11,7 +11,7 @@ use crate::{
     StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by `ndarray` module.
+/// Returns the domain module specifications declared by the `ndarray` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_ndarray()]
 }

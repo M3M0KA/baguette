@@ -786,6 +786,17 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
                 .and_then(|m| m.profile.dev.codegen_backend.as_deref())
                 == Some("cranelift"));
 
+    let ctx = BackendBuildCtx {
+        opts,
+        manifest: manifest.as_ref(),
+        effective_release,
+        want_cranelift,
+        output_is_ll,
+        binary_path: &binary_path,
+        cache_dir: &cache_dir,
+        pgo_mode,
+    };
+
     let backend_out = match backend {
         BackendKind::Rust => {
             if let Some(m) = manifest
@@ -808,33 +819,12 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
                     tool_args: bridged.tool_args,
                 }
             } else {
-                build_with_rust_backend(
-                    &mut compile,
-                    opts,
-                    manifest.as_ref(),
-                    effective_release,
-                    want_cranelift,
-                    output_is_ll,
-                    &binary_path,
-                    &cache_dir,
-                    pgo_mode,
-                    use_extern_bag_std,
-                )?
+                build_with_rust_backend(&mut compile, &ctx, use_extern_bag_std)?
             }
         }
-        BackendKind::Llvm => build_with_llvm_backend(
-            &mut compile,
-            opts,
-            manifest.as_ref(),
-            effective_release,
-            want_cranelift,
-            output_is_ll,
-            &module_stem,
-            &artifact_dir,
-            &binary_path,
-            &cache_dir,
-            pgo_mode,
-        )?,
+        BackendKind::Llvm => {
+            build_with_llvm_backend(&mut compile, &ctx, &module_stem, &artifact_dir)?
+        }
     };
 
     let rendered_diagnostics = compile.diagnostics.render_all(&compile.sources);
@@ -854,6 +844,18 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
     })
 }
 
+/// Inputs shared by the Rust and LLVM backend build functions.
+struct BackendBuildCtx<'a> {
+    opts: &'a BuildOptions,
+    manifest: Option<&'a BagManifest>,
+    effective_release: bool,
+    want_cranelift: bool,
+    output_is_ll: bool,
+    binary_path: &'a Path,
+    cache_dir: &'a Path,
+    pgo_mode: PgoCacheMode,
+}
+
 struct BackendBuildResult {
     binary_path: Option<PathBuf>,
     llvm_ir_path: Option<PathBuf>,
@@ -861,19 +863,22 @@ struct BackendBuildResult {
     tool_args: Vec<String>,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_with_rust_backend(
     compile: &mut CompileResult,
-    opts: &BuildOptions,
-    manifest: Option<&BagManifest>,
-    effective_release: bool,
-    want_cranelift: bool,
-    output_is_ll: bool,
-    binary_path: &Path,
-    cache_dir: &Path,
-    pgo_mode: PgoCacheMode,
+    ctx: &BackendBuildCtx<'_>,
     use_extern_bag_std: bool,
 ) -> Result<BackendBuildResult, String> {
+    let BackendBuildCtx {
+        opts,
+        manifest,
+        effective_release,
+        want_cranelift,
+        output_is_ll,
+        binary_path,
+        cache_dir,
+        ..
+    } = *ctx;
+    let pgo_mode = ctx.pgo_mode.clone();
     let mut effective_externs = opts.externs.clone();
     if use_extern_bag_std && !effective_externs.iter().any(|(n, _)| n == "bag_std") {
         let rlib = std_rlib::ensure_bag_std_rlib(cache_dir, effective_release)?;
@@ -1036,20 +1041,23 @@ fn build_with_rust_backend(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_with_llvm_backend(
     compile: &mut CompileResult,
-    opts: &BuildOptions,
-    manifest: Option<&BagManifest>,
-    effective_release: bool,
-    want_cranelift: bool,
-    output_is_ll: bool,
+    ctx: &BackendBuildCtx<'_>,
     module_stem: &str,
     artifact_dir: &Path,
-    binary_path: &Path,
-    cache_dir: &Path,
-    pgo_mode: PgoCacheMode,
 ) -> Result<BackendBuildResult, String> {
+    let BackendBuildCtx {
+        opts,
+        manifest,
+        effective_release,
+        want_cranelift,
+        output_is_ll,
+        binary_path,
+        cache_dir,
+        ..
+    } = *ctx;
+    let pgo_mode = ctx.pgo_mode.clone();
     if want_cranelift {
         compile.diagnostics.emit(Diagnostic::note(
             "ignoring `--cranelift` because `--backend llvm` is active",
@@ -1597,8 +1605,8 @@ mod tests {
 
     #[test]
     fn rustc_compile_run_and_incremental_cache_work_end_to_end() {
-        let _guard = crate::test_util::TempDirGuard::new("rustc-run");
-        let dir = &_guard.path;
+        let guard = crate::test_util::TempDirGuard::new("rustc-run");
+        let dir = &guard.path;
         let exe = normalize_exe_path(dir.join("hello_bin"));
         let cache_dir = dir.join("cache");
         let src = "fn main() {\n    println!(\"baguette-rustc-ok\");\n}\n";
@@ -1649,8 +1657,8 @@ mod tests {
 
     #[test]
     fn rustc_error_json_is_mapped_to_bag_span() {
-        let _guard = crate::test_util::TempDirGuard::new("rustc-err");
-        let dir = &_guard.path;
+        let guard = crate::test_util::TempDirGuard::new("rustc-err");
+        let dir = &guard.path;
         let exe = normalize_exe_path(dir.join("bad_bin"));
         let cache_dir = dir.join("cache");
 
@@ -1687,8 +1695,8 @@ mod tests {
 
     #[test]
     fn build_file_emits_bir_rust_bagi_and_loads_manifest() {
-        let _guard = crate::test_util::TempDirGuard::new("emit");
-        let dir = &_guard.path;
+        let guard = crate::test_util::TempDirGuard::new("emit");
+        let dir = &guard.path;
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(
             dir.join("bag.toml"),
@@ -1765,8 +1773,8 @@ mod tests {
 
     #[test]
     fn build_rust_emit_llvm_ir_produces_real_ll_on_recursion_fib() {
-        let _guard = crate::test_util::TempDirGuard::new("rust-llvm-ir");
-        let dir = &_guard.path;
+        let guard = crate::test_util::TempDirGuard::new("rust-llvm-ir");
+        let dir = &guard.path;
         let cache_dir = dir.join("cache");
         let out_bin = dir.join("fib_out");
         let fib_path = recursion_fib_spec_path();
@@ -1837,8 +1845,8 @@ mod tests {
 
     #[test]
     fn build_pgo_generate_creates_instrumented_binary_and_profraw() {
-        let _guard = crate::test_util::TempDirGuard::new("pgo-gen");
-        let dir = &_guard.path;
+        let guard = crate::test_util::TempDirGuard::new("pgo-gen");
+        let dir = &guard.path;
         let prof_dir = dir.join("pgo-raw");
         let out_bin = dir.join("fib_pgo_gen");
         let cache_dir = dir.join("cache");
@@ -1881,8 +1889,8 @@ mod tests {
 
     #[test]
     fn build_cranelift_falls_back_gracefully_and_respects_manifest_dev_profile() {
-        let _guard = crate::test_util::TempDirGuard::new("cranelift");
-        let dir = &_guard.path;
+        let guard = crate::test_util::TempDirGuard::new("cranelift");
+        let dir = &guard.path;
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(
             dir.join("bag.toml"),
@@ -1927,8 +1935,8 @@ mod tests {
 
     #[test]
     fn build_llvm_backend_emits_and_verifies_ir_with_or_without_native_tools() {
-        let _guard = crate::test_util::TempDirGuard::new("llvm-backend");
-        let dir = &_guard.path;
+        let guard = crate::test_util::TempDirGuard::new("llvm-backend");
+        let dir = &guard.path;
         let fib_path = recursion_fib_spec_path();
         let ll_out = dir.join("custom_fib.ll");
 
@@ -1974,8 +1982,8 @@ mod tests {
 
     #[test]
     fn run_pgo_preserves_profraw_and_guides_when_llvm_profdata_missing() {
-        let _guard = crate::test_util::TempDirGuard::new("run-pgo");
-        let dir = &_guard.path;
+        let guard = crate::test_util::TempDirGuard::new("run-pgo");
+        let dir = &guard.path;
         let prof_dir = dir.join("profdata");
         let fib_path = recursion_fib_spec_path();
         let out_bin = dir.join("fib_pgo_final");
@@ -2024,8 +2032,8 @@ mod tests {
 
     #[test]
     fn build_pgo_use_errors_when_profdata_missing() {
-        let _guard = crate::test_util::TempDirGuard::new("missing-profdata");
-        let dir = &_guard.path;
+        let guard = crate::test_util::TempDirGuard::new("missing-profdata");
+        let dir = &guard.path;
         let fib_path = recursion_fib_spec_path();
         let err = build_file(
             &fib_path,

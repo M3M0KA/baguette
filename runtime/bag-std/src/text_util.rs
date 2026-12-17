@@ -1,4 +1,4 @@
-//! Runtime implementation of `std.text_util`: runtime implementations: `std.regex`, `std.rand`, `std.hash`,
+//! Runtime implementations of `std.regex`, `std.rand`, `std.hash`,
 //! `std.encoding`, `std.cli`, `std.log`.
 
 pub mod regex {

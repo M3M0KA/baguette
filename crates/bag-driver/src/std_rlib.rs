@@ -195,19 +195,14 @@ pub fn ensure_bag_std_rlib(cache_dir: &Path, release: bool) -> Result<PathBuf, S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn builds_and_caches_bag_std_rlib() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let cache_dir = env::temp_dir().join(format!("bag-std-rlib-test-{nanos}"));
+        let guard = crate::test_util::TempDirGuard::new("bag-std-rlib");
+        let cache_dir = guard.path.join("cache");
         let rlib1 = ensure_bag_std_rlib(&cache_dir, false).expect("first rlib build");
         assert!(rlib1.is_file());
         let rlib2 = ensure_bag_std_rlib(&cache_dir, false).expect("cached rlib hit");
         assert_eq!(rlib1, rlib2);
-        let _ = fs::remove_dir_all(&cache_dir);
     }
 }

@@ -15,7 +15,7 @@ use bag_bir::{
     FnId, LocalId, StructId,
 };
 use bag_codegen_rust::multi_module::{emit_multi_module, ModuleCodegenUnit};
-use bag_diag::{codes, Diagnostic, DiagnosticBag, LintKind};
+use bag_diag::{codes, Diagnostic, DiagnosticBag};
 use bag_diagmap::{SpanMapTable, SpanMapping};
 use bag_ownership::OwnershipConfig;
 use bag_resolve::modules::{
@@ -25,7 +25,7 @@ use bag_resolve::modules::{
 use bag_resolve::ResolvedModule;
 use bag_span::{FileId, SourceMap, Span};
 use bag_std_registry::StdRegistry;
-use bag_token::{BlockStyle, TokenKind};
+use bag_token::BlockStyle;
 use bag_types::modules::{
     extract_external_extras, typecheck_with_external_modules, ExternalModuleInterfaces,
 };
@@ -102,8 +102,8 @@ pub fn emit_project_bagi_files(
 
 /// Compiles a Baguette file or multi-file project rooted at `entry_path`.
 ///
-/// Keeps the fast single-file [`crate::compile_source`] path unchanged whenever `entry_source`
-/// has no local `.bag` imports.
+/// When `entry_source` has no local `.bag` imports, the already lexed/parsed entry AST is reused
+/// via [`crate::compile_from_parsed`] instead of re-parsing.
 pub fn compile_project(
     entry_path: &Path,
     entry_source: &str,
@@ -111,6 +111,15 @@ pub fn compile_project(
     opts: &CompileOptions,
 ) -> Result<CompileResult, String> {
     Ok(compile_project_detailed(entry_path, entry_source, project_root, opts)?.compile)
+}
+
+/// Lexed and parsed entry file plus the diagnostics gathered so far.
+struct EntryParse {
+    sources: SourceMap,
+    file_id: FileId,
+    lex: bag_lexer::LexOutput,
+    parse: bag_parser::ParseOutput,
+    diagnostics: DiagnosticBag,
 }
 
 /// Compiles a Baguette file or multi-file project and also returns `.bagi` interfaces for all
@@ -123,35 +132,19 @@ pub fn compile_project_detailed(
 ) -> Result<ProjectCompileOutput, String> {
     let display_name = entry_path.to_string_lossy().replace('\\', "/");
 
-    // Quick parse check: keep the single-file fast path completely unchanged when there are no
-    // local `.bag` imports.
-    let mut sources = SourceMap::new();
-    let entry_file_id = sources.add_file(&display_name, entry_source);
-    let mut diagnostics = DiagnosticBag::with_strict(opts.strict);
+    // Lex and parse the entry once; the AST is reused by `compile_from_parsed` on the
+    // single-file fast path (no local `.bag` imports) and seeds module discovery otherwise.
+    let entry = lex_parse_entry(&display_name, entry_source, opts);
 
-    let entry_lex = bag_lexer::lex(entry_file_id, entry_source, &mut diagnostics);
-    crate::check_project_style(
-        entry_file_id,
-        &entry_lex,
-        opts.project_style,
-        &mut diagnostics,
-    );
-    let entry_parse = bag_parser::parse(
-        entry_file_id,
-        entry_source,
-        &entry_lex.tokens,
-        &mut diagnostics,
-    );
-
-    if !has_local_imports(&entry_parse.arena, &entry_parse.module) {
+    if !has_local_imports(&entry.parse.arena, &entry.parse.module) {
         let module_name = crate::module_name_from_path_str(&display_name);
         let compile = crate::compile_from_parsed(
-            sources,
-            entry_file_id,
+            entry.sources,
+            entry.file_id,
             module_name,
-            entry_lex,
-            entry_parse,
-            diagnostics,
+            entry.lex,
+            entry.parse,
+            entry.diagnostics,
             opts,
         );
         return Ok(ProjectCompileOutput {
@@ -160,7 +153,112 @@ pub fn compile_project_detailed(
         });
     }
 
-    let entry_name = crate::module_name_from_path_str(&display_name);
+    let entry_name = module_stem_from_path(entry_path);
+    let entry_file_id = entry.file_id;
+    let entry_style = entry.lex.style;
+    let discovery = discover_modules(entry_path, project_root, &entry_name, entry, opts)?;
+
+    let ModuleDiscovery {
+        sources,
+        mut diagnostics,
+        mut parsed,
+        topo_order,
+        ..
+    } = discovery;
+
+    if diagnostics.has_errors() {
+        return Ok(error_result(
+            sources,
+            entry_style,
+            entry_name,
+            entry_file_id,
+            diagnostics,
+            Vec::new(),
+        ));
+    }
+
+    let compiled = compile_modules_topo(&mut parsed, topo_order, opts, &mut diagnostics);
+    Ok(assemble_entry_output(
+        sources,
+        entry_name,
+        entry_file_id,
+        entry_style,
+        compiled,
+        diagnostics,
+        opts,
+    ))
+}
+
+/// Builds an early-return `CompileResult` with an empty BIR for `entry_name` and no codegen.
+fn error_result(
+    sources: SourceMap,
+    style: BlockStyle,
+    entry_name: String,
+    entry_file_id: FileId,
+    diagnostics: DiagnosticBag,
+    module_interfaces: Vec<(Vec<String>, BagiInterface)>,
+) -> ProjectCompileOutput {
+    let bir = BirModule::new(entry_name, entry_file_id);
+    let interface = BagiInterface::from_module(&bir);
+    finish_with_errors(
+        sources,
+        style,
+        bir,
+        interface,
+        diagnostics,
+        module_interfaces,
+    )
+}
+
+/// Wraps already-lowered BIR and diagnostics into a codegen-less `ProjectCompileOutput`.
+fn finish_with_errors(
+    sources: SourceMap,
+    style: BlockStyle,
+    bir: BirModule,
+    interface: BagiInterface,
+    diagnostics: DiagnosticBag,
+    module_interfaces: Vec<(Vec<String>, BagiInterface)>,
+) -> ProjectCompileOutput {
+    ProjectCompileOutput {
+        compile: CompileResult {
+            sources,
+            style,
+            bir,
+            interface,
+            codegen: bag_codegen_rust::CodegenOutput::default(),
+            span_table: SpanMapTable::default(),
+            diagnostics,
+        },
+        module_interfaces,
+    }
+}
+
+/// Lexes, style-checks, and parses the entry file.
+fn lex_parse_entry(display_name: &str, entry_source: &str, opts: &CompileOptions) -> EntryParse {
+    let mut sources = SourceMap::new();
+    let file_id = sources.add_file(display_name, entry_source);
+    let mut diagnostics = DiagnosticBag::with_strict(opts.strict);
+
+    let lex = bag_lexer::lex(file_id, entry_source, &mut diagnostics);
+    crate::check_project_style(file_id, &lex, opts.project_style, &mut diagnostics);
+    let parse = bag_parser::parse(file_id, entry_source, &lex.tokens, &mut diagnostics);
+    EntryParse {
+        sources,
+        file_id,
+        lex,
+        parse,
+        diagnostics,
+    }
+}
+
+/// Seeds a [`ModuleDiscovery`] with the parsed entry module and walks its local imports.
+fn discover_modules(
+    entry_path: &Path,
+    project_root: &Path,
+    entry_name: &str,
+    entry: EntryParse,
+    opts: &CompileOptions,
+) -> Result<ModuleDiscovery, String> {
     let entry_dir = entry_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -170,10 +268,10 @@ pub fn compile_project_detailed(
     let mut discovery = ModuleDiscovery {
         entry_dir,
         project_root: project_root.to_path_buf(),
-        entry_name: entry_name.clone(),
+        entry_name: entry_name.to_owned(),
         project_style: opts.project_style,
-        sources,
-        diagnostics,
+        sources: entry.sources,
+        diagnostics: entry.diagnostics,
         parsed: HashMap::new(),
         path_to_key: HashMap::new(),
         visiting: Vec::new(),
@@ -189,50 +287,44 @@ pub fn compile_project_detailed(
         entry_key.clone(),
         ParsedMod {
             file_path: entry_path.to_path_buf(),
-            mod_name: entry_name.clone(),
-            style: entry_lex.style,
-            arena: entry_parse.arena,
-            module: entry_parse.module,
+            mod_name: entry_name.to_owned(),
+            style: entry.lex.style,
+            arena: entry.parse.arena,
+            module: entry.parse.module,
         },
     );
 
-    discovery.dfs_visit(entry_key.clone())?;
+    discovery.dfs_visit(entry_key)?;
+    Ok(discovery)
+}
 
-    let ModuleDiscovery {
-        sources,
-        mut diagnostics,
-        mut parsed,
-        topo_order,
-        ..
-    } = discovery;
+/// Result of compiling every discovered module in topological order.
+struct CompiledModules {
+    entry_bir: Option<BirModule>,
+    entry_interface: Option<BagiInterface>,
+    entry_style: Option<BlockStyle>,
+    compiled_submodules: Vec<(Vec<String>, BirModule)>,
+    module_interfaces: Vec<(Vec<String>, BagiInterface)>,
+}
 
-    if diagnostics.has_errors() {
-        let bir = BirModule::new(entry_name, entry_file_id);
-        let interface = BagiInterface::from_module(&bir);
-        return Ok(ProjectCompileOutput {
-            compile: CompileResult {
-                sources,
-                style: entry_lex.style,
-                bir,
-                interface,
-                codegen: bag_codegen_rust::CodegenOutput::default(),
-                span_table: SpanMapTable::default(),
-                diagnostics,
-            },
-            module_interfaces: Vec::new(),
-        });
-    }
-
-    // Topological compilation: leaves first -> entry last.
+/// Resolves, type-checks, lowers, and ownership-analyzes each module, leaves first and the entry
+/// last, threading cross-module exports/interfaces/BIR through the dependency tables.
+fn compile_modules_topo(
+    parsed: &mut HashMap<Vec<String>, ParsedMod>,
+    topo_order: Vec<Vec<String>>,
+    opts: &CompileOptions,
+    diagnostics: &mut DiagnosticBag,
+) -> CompiledModules {
     let mut external_resolve = ExternalModuleTable::new();
     let mut external_types = ExternalModuleInterfaces::new();
     let mut dep_birs: HashMap<Vec<String>, BirModule> = HashMap::new();
-    let mut compiled_submodules: Vec<(Vec<String>, BirModule)> = Vec::new();
-    let mut module_interfaces: Vec<(Vec<String>, BagiInterface)> = Vec::new();
-
-    let mut entry_bir: Option<BirModule> = None;
-    let mut entry_interface: Option<BagiInterface> = None;
-    let mut entry_style = entry_lex.style;
+    let mut out = CompiledModules {
+        entry_bir: None,
+        entry_interface: None,
+        entry_style: None,
+        compiled_submodules: Vec::new(),
+        module_interfaces: Vec::new(),
+    };
 
     for mod_key in topo_order {
         let Some(pm) = parsed.remove(&mod_key) else {
@@ -240,18 +332,14 @@ pub fn compile_project_detailed(
         };
         let is_entry = mod_key.is_empty();
 
-        let resolved = resolve_with_external_modules(
-            &pm.arena,
-            &pm.module,
-            &external_resolve,
-            &mut diagnostics,
-        );
+        let resolved =
+            resolve_with_external_modules(&pm.arena, &pm.module, &external_resolve, diagnostics);
         let typed = typecheck_with_external_modules(
             &pm.arena,
             &pm.module,
             &resolved,
             &external_types,
-            &mut diagnostics,
+            diagnostics,
         );
 
         let exports = extract_module_exports(&pm.arena, &pm.module, &resolved);
@@ -273,7 +361,7 @@ pub fn compile_project_detailed(
             &pm.module,
             &resolved,
             &typed,
-            &mut diagnostics,
+            diagnostics,
         );
 
         let mut orig_type_lens = None;
@@ -290,7 +378,7 @@ pub fn compile_project_detailed(
             &OwnershipConfig {
                 strict: opts.strict,
             },
-            &mut diagnostics,
+            diagnostics,
         );
 
         if let Some((orig_s, orig_e)) = orig_type_lens {
@@ -308,34 +396,51 @@ pub fn compile_project_detailed(
         }
 
         if is_entry {
-            entry_style = pm.style;
-            entry_bir = Some(bir);
-            entry_interface = Some(interface);
+            out.entry_style = Some(pm.style);
+            out.entry_bir = Some(bir);
+            out.entry_interface = Some(interface);
         } else {
             external_resolve.insert_module(mod_key.clone(), exports);
             external_types.insert_with_extras(mod_key.clone(), interface.clone(), extras);
             dep_birs.insert(mod_key.clone(), bir.clone());
-            compiled_submodules.push((mod_key.clone(), bir));
-            module_interfaces.push((mod_key, interface));
+            out.compiled_submodules.push((mod_key.clone(), bir));
+            out.module_interfaces.push((mod_key, interface));
         }
     }
+    out
+}
+
+/// Emits multi-module Rust codegen (when error-free) and packages the final project output.
+fn assemble_entry_output(
+    sources: SourceMap,
+    entry_name: String,
+    entry_file_id: FileId,
+    parsed_entry_style: BlockStyle,
+    compiled: CompiledModules,
+    mut diagnostics: DiagnosticBag,
+    opts: &CompileOptions,
+) -> ProjectCompileOutput {
+    let CompiledModules {
+        entry_bir,
+        entry_interface,
+        entry_style,
+        compiled_submodules,
+        module_interfaces,
+    } = compiled;
+    let entry_style = entry_style.unwrap_or(parsed_entry_style);
 
     let final_bir = entry_bir.unwrap_or_else(|| BirModule::new(entry_name, entry_file_id));
     let final_interface = entry_interface.unwrap_or_else(|| BagiInterface::from_module(&final_bir));
 
     if diagnostics.has_errors() {
-        return Ok(ProjectCompileOutput {
-            compile: CompileResult {
-                sources,
-                style: entry_style,
-                bir: final_bir,
-                interface: final_interface,
-                codegen: bag_codegen_rust::CodegenOutput::default(),
-                span_table: SpanMapTable::default(),
-                diagnostics,
-            },
+        return finish_with_errors(
+            sources,
+            entry_style,
+            final_bir,
+            final_interface,
+            diagnostics,
             module_interfaces,
-        });
+        );
     }
 
     let units: Vec<ModuleCodegenUnit<'_>> = compiled_submodules
@@ -358,7 +463,7 @@ pub fn compile_project_detailed(
         .collect();
     let span_table = SpanMapTable::new(mappings);
 
-    Ok(ProjectCompileOutput {
+    ProjectCompileOutput {
         compile: CompileResult {
             sources,
             style: entry_style,
@@ -369,7 +474,7 @@ pub fn compile_project_detailed(
             diagnostics,
         },
         module_interfaces,
-    })
+    }
 }
 
 // Module Discovery & Dependency Graph (DFS + Cycle Detection + Topo Sort)
@@ -473,7 +578,12 @@ impl ModuleDiscovery {
             let dep_display = dep_file.to_string_lossy().replace('\\', "/");
             let dep_fid = self.sources.add_file(&dep_display, &dep_source);
             let dep_lex = bag_lexer::lex(dep_fid, &dep_source, &mut self.diagnostics);
-            check_style_mismatch(dep_fid, &dep_lex, self.project_style, &mut self.diagnostics);
+            crate::check_project_style(
+                dep_fid,
+                &dep_lex,
+                self.project_style,
+                &mut self.diagnostics,
+            );
             let dep_parse =
                 bag_parser::parse(dep_fid, &dep_source, &dep_lex.tokens, &mut self.diagnostics);
 
@@ -566,40 +676,11 @@ impl ModuleDiscovery {
     }
 }
 
-fn check_style_mismatch(
-    file_id: FileId,
-    lex_out: &bag_lexer::LexOutput,
-    project_style: Option<BlockStyle>,
-    diagnostics: &mut DiagnosticBag,
-) {
-    let Some(expected) = project_style else {
-        return;
-    };
-    if lex_out.style == expected {
-        return;
-    }
-    let span = lex_out
-        .tokens
-        .iter()
-        .find(|t| matches!(t.kind, TokenKind::StylePragma(_)))
-        .or_else(|| lex_out.tokens.iter().find(|t| !t.is_eof()))
-        .map(|t| t.span)
-        .unwrap_or_else(|| Span::point(file_id, 0));
-
-    diagnostics.emit(
-        Diagnostic::lint(
-            LintKind::StyleMismatch,
-            format!(
-                "file uses `{}` block style, but project specifies `{}`",
-                lex_out.style, expected
-            ),
-        )
-        .with_primary_label(span, format!("expected `{expected}` block style here"))
-        .with_help(format!(
-            "convert this file to `{expected}` style or set `style = \"{}\"` in `bag.toml`",
-            lex_out.style
-        )),
-    );
+fn module_stem_from_path(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("main")
+        .to_owned()
 }
 
 // Pre-Ownership Cross-Module BIR Canonicalization & Struct/Enum Init Lowering

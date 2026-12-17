@@ -12,7 +12,9 @@ mod protocol;
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 
-use crate::analysis::{analyze_document_with_workspace, diagnostics_to_lsp, AnalyzedDocument};
+use crate::analysis::{
+    analyze_document_with_workspace, diagnostics_to_lsp, AnalyzedDocument,
+};
 use crate::json::{parse_json, JsonValue};
 use crate::position::{LspPosition, LspRange};
 use crate::protocol::{
@@ -40,8 +42,7 @@ impl LspServer {
             let msg = match parse_json(&raw) {
                 Ok(v) => v,
                 Err(e) => {
-                    let err =
-                        response_err(JsonValue::Null, PARSE_ERROR, format!("parse error: {e}"));
+                    let err = response_err(JsonValue::Null, PARSE_ERROR, format!("parse error: {e}"));
                     write_message(&mut writer, &err)?;
                     continue;
                 }
@@ -126,8 +127,7 @@ impl LspServer {
                 let version = td.get_i64("version");
                 let text = td.get_str("text")?.to_owned();
                 let open_sources = self.open_sources_snapshot();
-                let doc =
-                    analyze_document_with_workspace(uri.clone(), version, text, &open_sources);
+                let doc = analyze_document_with_workspace(uri.clone(), version, text, &open_sources);
                 let notif = publish_diagnostics_notification(&doc);
                 self.documents.insert(uri, doc);
                 Some(notif)
@@ -255,10 +255,7 @@ fn publish_diagnostics_notification(doc: &AnalyzedDocument) -> JsonValue {
     if let Some(v) = doc.version {
         entries.push(("version", JsonValue::from(v)));
     }
-    notification(
-        "textDocument/publishDiagnostics",
-        JsonValue::object(entries),
-    )
+    notification("textDocument/publishDiagnostics", JsonValue::object(entries))
 }
 
 fn server_initialize_result() -> JsonValue {
@@ -355,22 +352,11 @@ mod tests {
     fn lifecycle_initialize_shutdown_exit_and_unknown_methods() {
         let msgs = run_session(vec![
             // Unknown request before initialize -> SERVER_NOT_INITIALIZED (-32002)
-            req(
-                0,
-                "textDocument/hover",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            req(0, "textDocument/hover", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             // Initialize
-            req(
-                1,
-                "initialize",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            req(1, "initialize", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             // Initialized notification
-            notif(
-                "initialized",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            notif("initialized", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             // Unknown notification -> ignored (no output)
             notif("$/customPing", JsonValue::Null),
             // Unknown request -> MethodNotFound (-32601)
@@ -382,16 +368,10 @@ mod tests {
         ]);
 
         let r0 = find_response(&msgs, 0);
-        assert_eq!(
-            r0.get("error").and_then(|e| e.get_i64("code")),
-            Some(SERVER_NOT_INITIALIZED)
-        );
+        assert_eq!(r0.get("error").and_then(|e| e.get_i64("code")), Some(SERVER_NOT_INITIALIZED));
 
         let r1 = find_response(&msgs, 1);
-        let caps = r1
-            .get("result")
-            .and_then(|r| r.get("capabilities"))
-            .unwrap();
+        let caps = r1.get("result").and_then(|r| r.get("capabilities")).unwrap();
         assert_eq!(caps.get_u32("textDocumentSync"), Some(1));
         assert_eq!(caps.get_bool("hoverProvider"), Some(true));
         assert_eq!(caps.get_bool("definitionProvider"), Some(true));
@@ -400,10 +380,7 @@ mod tests {
         assert_eq!(caps.get_bool("documentFormattingProvider"), Some(true));
 
         let r2 = find_response(&msgs, 2);
-        assert_eq!(
-            r2.get("error").and_then(|e| e.get_i64("code")),
-            Some(METHOD_NOT_FOUND)
-        );
+        assert_eq!(r2.get("error").and_then(|e| e.get_i64("code")), Some(METHOD_NOT_FOUND));
 
         let r3 = find_response(&msgs, 3);
         assert_eq!(r3.get("result"), Some(&JsonValue::Null));
@@ -451,15 +428,8 @@ def main():
         let scale_call_pos = crate::position::offset_to_position(&file, scale_call_off);
 
         let msgs = run_session(vec![
-            req(
-                1,
-                "initialize",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
-            notif(
-                "initialized",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            req(1, "initialize", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
+            notif("initialized", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             notif(
                 "textDocument/didOpen",
                 JsonValue::object([(
@@ -477,10 +447,7 @@ def main():
                 2,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", add_call_pos.to_json()),
                 ]),
             ),
@@ -489,10 +456,7 @@ def main():
                 3,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", greet_decl_pos.to_json()),
                 ]),
             ),
@@ -501,10 +465,7 @@ def main():
                 4,
                 "textDocument/definition",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", add_call_pos.to_json()),
                 ]),
             ),
@@ -513,10 +474,7 @@ def main():
                 5,
                 "textDocument/definition",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", scale_call_pos.to_json()),
                 ]),
             ),
@@ -652,15 +610,8 @@ def main():
         let mixed_style_err = "def main():\n    if true {\n        pass\n    }\n";
 
         let msgs = run_session(vec![
-            req(
-                1,
-                "initialize",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
-            notif(
-                "initialized",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            req(1, "initialize", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
+            notif("initialized", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             notif(
                 "textDocument/didOpen",
                 JsonValue::object([(
@@ -724,50 +675,19 @@ def main():
         let diag_notifs = find_all_diagnostics(&msgs);
         assert_eq!(diag_notifs.len(), 4);
 
-        let d1 = diag_notifs[0]
-            .get("params")
-            .unwrap()
-            .get("diagnostics")
-            .unwrap()
-            .as_array()
-            .unwrap();
-        assert!(
-            d1.is_empty(),
-            "valid file should have 0 diagnostics: {d1:#?}"
-        );
+        let d1 = diag_notifs[0].get("params").unwrap().get("diagnostics").unwrap().as_array().unwrap();
+        assert!(d1.is_empty(), "valid file should have 0 diagnostics: {d1:#?}");
 
-        let d2 = diag_notifs[1]
-            .get("params")
-            .unwrap()
-            .get("diagnostics")
-            .unwrap()
-            .as_array()
-            .unwrap();
+        let d2 = diag_notifs[1].get("params").unwrap().get("diagnostics").unwrap().as_array().unwrap();
         assert!(
-            d2.iter()
-                .any(|d| d.get_str("code") == Some("E0001") && d.get_u32("severity") == Some(1)),
+            d2.iter().any(|d| d.get_str("code") == Some("E0001") && d.get_u32("severity") == Some(1)),
             "expected E0001 mixed-style error, got: {d2:#?}"
         );
 
-        let d3 = diag_notifs[2]
-            .get("params")
-            .unwrap()
-            .get("diagnostics")
-            .unwrap()
-            .as_array()
-            .unwrap();
-        assert!(
-            d3.is_empty(),
-            "fixing error should clear diagnostics: {d3:#?}"
-        );
+        let d3 = diag_notifs[2].get("params").unwrap().get("diagnostics").unwrap().as_array().unwrap();
+        assert!(d3.is_empty(), "fixing error should clear diagnostics: {d3:#?}");
 
-        let d4 = diag_notifs[3]
-            .get("params")
-            .unwrap()
-            .get("diagnostics")
-            .unwrap()
-            .as_array()
-            .unwrap();
+        let d4 = diag_notifs[3].get("params").unwrap().get("diagnostics").unwrap().as_array().unwrap();
         assert!(d4.is_empty(), "didClose should publish empty diagnostics");
     }
 
@@ -777,15 +697,8 @@ def main():
         let source = "def main():\n    pass\n";
 
         let msgs = run_session(vec![
-            req(
-                1,
-                "initialize",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
-            notif(
-                "initialized",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            req(1, "initialize", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
+            notif("initialized", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             notif(
                 "textDocument/didOpen",
                 JsonValue::object([(
@@ -801,10 +714,7 @@ def main():
                 2,
                 "textDocument/formatting",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     (
                         "options",
                         JsonValue::object([
@@ -845,15 +755,8 @@ def main():
         let count_pos = crate::position::offset_to_position(&file, count_off + 1);
 
         let msgs = run_session(vec![
-            req(
-                1,
-                "initialize",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
-            notif(
-                "initialized",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            req(1, "initialize", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
+            notif("initialized", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             notif(
                 "textDocument/didOpen",
                 JsonValue::object([(
@@ -869,10 +772,7 @@ def main():
                 2,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", next_pos.to_json()),
                 ]),
             ),
@@ -880,10 +780,7 @@ def main():
                 3,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", count_pos.to_json()),
                 ]),
             ),
@@ -939,15 +836,8 @@ def parse_dim(raw: str) -> f64 raises str:
         let parse_dim_pos = crate::position::offset_to_position(&file, parse_dim_off);
 
         let msgs = run_session(vec![
-            req(
-                1,
-                "initialize",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
-            notif(
-                "initialized",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            req(1, "initialize", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
+            notif("initialized", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             notif(
                 "textDocument/didOpen",
                 JsonValue::object([(
@@ -971,10 +861,7 @@ def parse_dim(raw: str) -> f64 raises str:
                 3,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", parse_dim_pos.to_json()),
                 ]),
             ),
@@ -983,10 +870,7 @@ def parse_dim(raw: str) -> f64 raises str:
                 4,
                 "textDocument/inlayHint",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     (
                         "range",
                         LspRange::new(LspPosition::new(0, 0), LspPosition::new(0, 30)).to_json(),
@@ -1044,15 +928,10 @@ def parse_dim(raw: str) -> f64 raises str:
     #[test]
     fn malformed_json_returns_parse_error_and_continues() {
         let bad_body = "{not valid json";
-        let bad_frame =
-            format!("Content-Length: {}\r\n\r\n{}", bad_body.len(), bad_body).into_bytes();
+        let bad_frame = format!("Content-Length: {}\r\n\r\n{}", bad_body.len(), bad_body).into_bytes();
         let msgs = run_session(vec![
             bad_frame,
-            req(
-                1,
-                "initialize",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            req(1, "initialize", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             req(2, "shutdown", JsonValue::Null),
             notif("exit", JsonValue::Null),
         ]);
@@ -1062,10 +941,7 @@ def parse_dim(raw: str) -> f64 raises str:
             Some(PARSE_ERROR)
         );
         assert!(find_response(&msgs, 1).get("result").is_some());
-        assert_eq!(
-            find_response(&msgs, 2).get("result"),
-            Some(&JsonValue::Null)
-        );
+        assert_eq!(find_response(&msgs, 2).get("result"), Some(&JsonValue::Null));
     }
 
     #[test]
@@ -1303,15 +1179,8 @@ def main():
     println(total)
 ";
         let msgs = run_session(vec![
-            req(
-                1,
-                "initialize",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
-            notif(
-                "initialized",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            req(1, "initialize", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
+            notif("initialized", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             notif(
                 "textDocument/didOpen",
                 JsonValue::object([(
@@ -1344,10 +1213,7 @@ def main():
             .iter()
             .filter(|h| {
                 h.get("position").and_then(|p| p.get_u32("line")) == Some(3)
-                    && h.get("position")
-                        .and_then(|p| p.get_u32("character"))
-                        .unwrap_or(0)
-                        > 20
+                    && h.get("position").and_then(|p| p.get_u32("character")).unwrap_or(0) > 20
             })
             .filter_map(|h| h.get_str("label"))
             .collect();
@@ -1361,10 +1227,7 @@ def main():
             .iter()
             .filter(|h| {
                 h.get("position").and_then(|p| p.get_u32("line")) == Some(4)
-                    && h.get("position")
-                        .and_then(|p| p.get_u32("character"))
-                        .unwrap_or(0)
-                        > 25
+                    && h.get("position").and_then(|p| p.get_u32("character")).unwrap_or(0) > 25
             })
             .filter_map(|h| h.get_str("label"))
             .collect();
@@ -1406,15 +1269,8 @@ def demo() raises IoError:
         let mul_op_pos = crate::position::offset_to_position(&file, mul_op_off);
 
         let msgs = run_session(vec![
-            req(
-                1,
-                "initialize",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
-            notif(
-                "initialized",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            req(1, "initialize", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
+            notif("initialized", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             notif(
                 "textDocument/didOpen",
                 JsonValue::object([(
@@ -1430,10 +1286,7 @@ def demo() raises IoError:
                 2,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", read_pos.to_json()),
                 ]),
             ),
@@ -1441,10 +1294,7 @@ def demo() raises IoError:
                 3,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", path_pos.to_json()),
                 ]),
             ),
@@ -1452,10 +1302,7 @@ def demo() raises IoError:
                 4,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", as_str_pos.to_json()),
                 ]),
             ),
@@ -1463,10 +1310,7 @@ def demo() raises IoError:
                 5,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", div_op_pos.to_json()),
                 ]),
             ),
@@ -1474,10 +1318,7 @@ def demo() raises IoError:
                 6,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(uri))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(uri))])),
                     ("position", mul_op_pos.to_json()),
                 ]),
             ),
@@ -1607,15 +1448,8 @@ def main():
         let describe_pos = crate::position::offset_to_position(&main_file, describe_off);
 
         let msgs = run_session(vec![
-            req(
-                1,
-                "initialize",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
-            notif(
-                "initialized",
-                JsonValue::object(Vec::<(&str, JsonValue)>::new()),
-            ),
+            req(1, "initialize", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
+            notif("initialized", JsonValue::object(Vec::<(&str, JsonValue)>::new())),
             notif(
                 "textDocument/didOpen",
                 JsonValue::object([(
@@ -1632,10 +1466,7 @@ def main():
                 2,
                 "textDocument/definition",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))])),
                     ("position", greet_call_pos.to_json()),
                 ]),
             ),
@@ -1644,10 +1475,7 @@ def main():
                 3,
                 "textDocument/definition",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))])),
                     ("position", helper_call_pos.to_json()),
                 ]),
             ),
@@ -1656,10 +1484,7 @@ def main():
                 4,
                 "textDocument/definition",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))])),
                     ("position", user_ctor_pos.to_json()),
                 ]),
             ),
@@ -1668,10 +1493,7 @@ def main():
                 5,
                 "textDocument/definition",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))])),
                     ("position", describe_pos.to_json()),
                 ]),
             ),
@@ -1680,10 +1502,7 @@ def main():
                 6,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))])),
                     ("position", greet_call_pos.to_json()),
                 ]),
             ),
@@ -1692,10 +1511,7 @@ def main():
                 7,
                 "textDocument/hover",
                 JsonValue::object([
-                    (
-                        "textDocument",
-                        JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))]),
-                    ),
+                    ("textDocument", JsonValue::object([("uri", JsonValue::from(main_uri.as_str()))])),
                     ("position", helper_call_pos.to_json()),
                 ]),
             ),
@@ -1723,74 +1539,48 @@ def main():
         // 1. `utils.greet` -> `utils.bag` exact URI and line/col of `pub def greet`.
         let def_greet = find_response(&msgs, 2).get("result").unwrap();
         assert_eq!(def_greet.get_str("uri"), Some(expected_utils_uri.as_str()));
-        let expected_greet_pos = crate::position::offset_to_position(
-            &utils_file,
-            utils_src.find("pub def greet").unwrap() as u32,
-        );
+        let expected_greet_pos =
+            crate::position::offset_to_position(&utils_file, utils_src.find("pub def greet").unwrap() as u32);
         assert_eq!(
-            def_greet
-                .get("range")
-                .and_then(|r| r.get("start"))
-                .and_then(|s| s.get_u32("line")),
+            def_greet.get("range").and_then(|r| r.get("start")).and_then(|s| s.get_u32("line")),
             Some(expected_greet_pos.line)
         );
         assert_eq!(
-            def_greet
-                .get("range")
-                .and_then(|r| r.get("start"))
-                .and_then(|s| s.get_u32("character")),
+            def_greet.get("range").and_then(|r| r.get("start")).and_then(|s| s.get_u32("character")),
             Some(expected_greet_pos.character)
         );
 
         // 2. `helper(21)` -> `utils.bag` exact URI and line/col of `pub def helper`.
         let def_helper = find_response(&msgs, 3).get("result").unwrap();
         assert_eq!(def_helper.get_str("uri"), Some(expected_utils_uri.as_str()));
-        let expected_helper_pos = crate::position::offset_to_position(
-            &utils_file,
-            utils_src.find("pub def helper").unwrap() as u32,
-        );
+        let expected_helper_pos =
+            crate::position::offset_to_position(&utils_file, utils_src.find("pub def helper").unwrap() as u32);
         assert_eq!(
-            def_helper
-                .get("range")
-                .and_then(|r| r.get("start"))
-                .and_then(|s| s.get_u32("line")),
+            def_helper.get("range").and_then(|r| r.get("start")).and_then(|s| s.get_u32("line")),
             Some(expected_helper_pos.line)
         );
         assert_eq!(
-            def_helper
-                .get("range")
-                .and_then(|r| r.get("start"))
-                .and_then(|s| s.get_u32("character")),
+            def_helper.get("range").and_then(|r| r.get("start")).and_then(|s| s.get_u32("character")),
             Some(expected_helper_pos.character)
         );
 
         // 3. `models.user.User` -> `models/user.bag` exact URI and line of `pub struct User`.
         let def_user = find_response(&msgs, 4).get("result").unwrap();
         assert_eq!(def_user.get_str("uri"), Some(expected_user_uri.as_str()));
-        let expected_user_pos = crate::position::offset_to_position(
-            &user_file,
-            user_src.find("pub struct User").unwrap() as u32,
-        );
+        let expected_user_pos =
+            crate::position::offset_to_position(&user_file, user_src.find("pub struct User").unwrap() as u32);
         assert_eq!(
-            def_user
-                .get("range")
-                .and_then(|r| r.get("start"))
-                .and_then(|s| s.get_u32("line")),
+            def_user.get("range").and_then(|r| r.get("start")).and_then(|s| s.get_u32("line")),
             Some(expected_user_pos.line)
         );
 
         // 4. `u.describe()` -> `models/user.bag` exact URI and line of `pub def describe`.
         let def_desc = find_response(&msgs, 5).get("result").unwrap();
         assert_eq!(def_desc.get_str("uri"), Some(expected_user_uri.as_str()));
-        let expected_desc_pos = crate::position::offset_to_position(
-            &user_file,
-            user_src.find("pub def describe").unwrap() as u32,
-        );
+        let expected_desc_pos =
+            crate::position::offset_to_position(&user_file, user_src.find("pub def describe").unwrap() as u32);
         assert_eq!(
-            def_desc
-                .get("range")
-                .and_then(|r| r.get("start"))
-                .and_then(|s| s.get_u32("line")),
+            def_desc.get("range").and_then(|r| r.get("start")).and_then(|s| s.get_u32("line")),
             Some(expected_desc_pos.line)
         );
 

@@ -1,4 +1,4 @@
-//! Runtime implementation of `std.os_fs`: runtime module: `std.path`, `std.fs` extensions, `std.os`,
+//! Runtime module for `std.path`, `std.fs` extensions, `std.os`,
 //! `std.env`, `std.process`, and `std.time`.
 
 use std::fmt;

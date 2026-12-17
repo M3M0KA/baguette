@@ -1,4 +1,4 @@
-//! Runtime implementation of `std.ndarray`: runtime implementation: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
+//! Runtime implementation of `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
 //!
 //! Provides contiguous row-major `NdArray` (`f64`) and `IntArray` (`i32`) with:
 //! - NumPy-style right-aligned broadcasting on elementwise arithmetic operators

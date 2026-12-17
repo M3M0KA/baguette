@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use bag_ast::{
-    AstArena, Block, ExprId, ExprKind, FStringSegment, FnDecl, ItemKind, Module, StmtId, StmtKind,
+    AstArena, Block, ExprId, ExprKind, FnDecl, FStringSegment, ItemKind, Module, StmtId, StmtKind,
 };
 use bag_resolve::{DefId, DefKind, ResolvedModule};
 

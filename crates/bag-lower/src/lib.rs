@@ -157,12 +157,7 @@ impl<'a> Lowerer<'a> {
         id
     }
 
-    fn find_item_def(
-        &self,
-        item_id: ItemId,
-        name_sym: Option<Symbol>,
-        span: Span,
-    ) -> Option<DefId> {
+    fn find_item_def(&self, item_id: ItemId, name_sym: Option<Symbol>, span: Span) -> Option<DefId> {
         self.resolved
             .item_defs
             .get(&item_id)
@@ -187,12 +182,7 @@ impl<'a> Lowerer<'a> {
             .map(|d| d.id)
     }
 
-    fn find_variant_def(
-        &self,
-        parent_def: Option<DefId>,
-        vname_sym: Symbol,
-        span: Span,
-    ) -> Option<DefId> {
+    fn find_variant_def(&self, parent_def: Option<DefId>, vname_sym: Symbol, span: Span) -> Option<DefId> {
         if let Some(&d) = self.resolved.decl_defs.get(&span) {
             return Some(d);
         }
@@ -940,7 +930,10 @@ impl<'a> Lowerer<'a> {
                     .map(|&s| self.arena.resolve(s))
                     .collect::<Vec<_>>()
                     .join("::");
-                let type_args = args.iter().map(|&a| self.lower_type(a, self_ty)).collect();
+                let type_args = args
+                    .iter()
+                    .map(|&a| self.lower_type(a, self_ty))
+                    .collect();
                 TraitBound {
                     trait_name,
                     type_args,
@@ -1100,10 +1093,9 @@ impl<'a> Lowerer<'a> {
             }
             TypeKind::Optional(inner) => BirType::option(self.lower_type(*inner, self_ty)),
             TypeKind::List(elem) => BirType::list(self.lower_type(*elem, self_ty)),
-            TypeKind::Dict { key, value } => BirType::dict(
-                self.lower_type(*key, self_ty),
-                self.lower_type(*value, self_ty),
-            ),
+            TypeKind::Dict { key, value } => {
+                BirType::dict(self.lower_type(*key, self_ty), self.lower_type(*value, self_ty))
+            }
             TypeKind::Tuple(elems) => {
                 if elems.is_empty() {
                     BirType::Unit
@@ -1207,7 +1199,9 @@ impl<'a> Lowerer<'a> {
                 params: params.iter().map(|p| self.remap_type(p)).collect(),
                 ret: Box::new(self.remap_type(ret)),
             },
-            BirType::SmartPtr { kind, inner } => BirType::smart_ptr(*kind, self.remap_type(inner)),
+            BirType::SmartPtr { kind, inner } => {
+                BirType::smart_ptr(*kind, self.remap_type(inner))
+            }
             BirType::Future(inner) => BirType::future(self.remap_type(inner)),
             BirType::Ref { mode, inner } => BirType::borrowed(*mode, self.remap_type(inner)),
             BirType::Named { name, type_args } => BirType::Named {

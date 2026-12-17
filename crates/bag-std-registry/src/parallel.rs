@@ -1,8 +1,8 @@
-//! Runtime implementation of `std.parallel`: domain registry: `std.parallel` scoped thread-pool data parallelism.
+//! Domain registry for `std.parallel` scoped thread-pool data parallelism.
 //!
 //! Registers `num_threads`, `par_map`, `par_filter`, `par_reduce`, `par_map_reduce`,
 //! `par_for_each`, `par_sort`, `par_sum_int`, `par_sum_f64`, `par_any`, `par_all`,
-//! Runtime implementation of `std.parallel`: and `par_range_sum`.
+//! and `par_range_sum`.
 
 use bag_bir::BirType;
 
@@ -25,7 +25,7 @@ fn fn_spec(
     }
 }
 
-/// Returns domain module specifications owned by `parallel` module.
+/// Returns the domain module specifications declared by the `parallel` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     let t = ty_param(0, "T");
     let u = ty_param(1, "U");

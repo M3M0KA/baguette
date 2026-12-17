@@ -61,7 +61,10 @@ impl LspRange {
     }
 
     pub fn to_json(self) -> JsonValue {
-        JsonValue::object([("start", self.start.to_json()), ("end", self.end.to_json())])
+        JsonValue::object([
+            ("start", self.start.to_json()),
+            ("end", self.end.to_json()),
+        ])
     }
 
     pub fn contains_position(self, pos: LspPosition) -> bool {
@@ -122,10 +125,7 @@ pub fn position_to_offset(file: &SourceFile, pos: LspPosition) -> u32 {
 
 /// Returns the LSP range covering the entire document.
 pub fn full_document_range(file: &SourceFile) -> LspRange {
-    LspRange::new(
-        LspPosition::ZERO,
-        offset_to_position(file, file.len() as u32),
-    )
+    LspRange::new(LspPosition::ZERO, offset_to_position(file, file.len() as u32))
 }
 
 #[cfg(test)]

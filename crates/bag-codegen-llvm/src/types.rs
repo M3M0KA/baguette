@@ -355,11 +355,9 @@ impl TypeContext {
             | BirType::Named { .. }
             | BirType::Opaque(_) => 8,
             BirType::List(_) | BirType::Dict { .. } => 24,
-            BirType::Option(inner) => self.aggregate_size(
-                module,
-                [&BirType::Bool, inner.as_ref()].into_iter(),
-                depth + 1,
-            ),
+            BirType::Option(inner) => {
+                self.aggregate_size(module, [&BirType::Bool, inner.as_ref()].into_iter(), depth + 1)
+            }
             BirType::Result { ok, err } => self.aggregate_size(
                 module,
                 [&BirType::Bool, ok.as_ref(), err.as_ref()].into_iter(),

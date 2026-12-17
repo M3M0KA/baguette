@@ -1,4 +1,4 @@
-//! Runtime implementation of `std.os_fs`: domain registry: `std.path`, `std.fs` extensions, `std.os`,
+//! Domain registry for `std.path`, `std.fs` extensions, `std.os`,
 //! `std.env`, `std.process`, `std.time`.
 
 use bag_bir::{BirType, BorrowMode};
@@ -8,7 +8,7 @@ use crate::{
     StdParamSpec, StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by `os_fs` module.
+/// Returns the domain module specifications declared by the `os_fs` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![
         register_path(),

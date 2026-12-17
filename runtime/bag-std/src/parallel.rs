@@ -1,4 +1,4 @@
-//! Runtime implementation of `std.parallel`: runtime implementation: `std.parallel` scoped thread-pool parallelism.
+//! Runtime implementation of `std.parallel`: scoped thread-pool parallelism.
 //!
 //! Zero external dependencies — built purely on `std::thread::scope` and `std::sync::atomic`.
 

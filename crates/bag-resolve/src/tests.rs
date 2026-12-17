@@ -139,11 +139,7 @@ fn resolves_builtins_and_hello_world() {
     let mut diags = DiagnosticBag::new();
 
     let resolved = resolve(&b.arena, &module, &mut diags);
-    assert!(
-        !diags.has_errors(),
-        "unexpected errors: {:?}",
-        diags.diagnostics()
-    );
+    assert!(!diags.has_errors(), "unexpected errors: {:?}", diags.diagnostics());
 
     let main_def = resolved.item_defs[&main_item];
     assert_eq!(resolved.def(main_def).kind, DefKind::Fn);
@@ -227,27 +223,11 @@ fn resolves_forward_references_and_mutual_recursion() {
     let mut diags = DiagnosticBag::new();
     let resolved = resolve(&b.arena, &module, &mut diags);
 
-    assert!(
-        !diags.has_errors(),
-        "unexpected errors: {:?}",
-        diags.diagnostics()
-    );
-    assert_eq!(
-        resolved.expr_resolutions[&is_odd_ref],
-        resolved.item_defs[&fn2]
-    );
-    assert_eq!(
-        resolved.expr_resolutions[&is_even_ref],
-        resolved.item_defs[&fn1]
-    );
-    assert_eq!(
-        resolved.expr_resolutions[&n_ref_1],
-        resolved.decl_defs[&p1_sp]
-    );
-    assert_eq!(
-        resolved.expr_resolutions[&n_ref_2],
-        resolved.decl_defs[&p2_sp]
-    );
+    assert!(!diags.has_errors(), "unexpected errors: {:?}", diags.diagnostics());
+    assert_eq!(resolved.expr_resolutions[&is_odd_ref], resolved.item_defs[&fn2]);
+    assert_eq!(resolved.expr_resolutions[&is_even_ref], resolved.item_defs[&fn1]);
+    assert_eq!(resolved.expr_resolutions[&n_ref_1], resolved.decl_defs[&p1_sp]);
+    assert_eq!(resolved.expr_resolutions[&n_ref_2], resolved.decl_defs[&p2_sp]);
     assert_eq!(resolved.def(resolved.type_resolutions[&p1_ty]).name, "int");
 }
 
@@ -330,11 +310,7 @@ fn distinguishes_first_assignment_from_reassignment() {
     let mut diags = DiagnosticBag::new();
     let resolved = resolve(&b.arena, &module, &mut diags);
 
-    assert!(
-        !diags.has_errors(),
-        "unexpected errors: {:?}",
-        diags.diagnostics()
-    );
+    assert!(!diags.has_errors(), "unexpected errors: {:?}", diags.diagnostics());
 
     let total_def = resolved
         .introduces_local(stmt_init)
@@ -401,9 +377,7 @@ fn resolves_struct_enum_methods_patterns_try_with() {
                 is_async: false,
                 name: m_sym,
                 generics: vec![],
-                self_param: Some(SelfParam {
-                    span: self_param_sp,
-                }),
+                self_param: Some(SelfParam { span: self_param_sp }),
                 params: vec![],
                 ret_ty: Some(f64_ty2),
                 raises_ty: None,
@@ -507,39 +481,14 @@ fn resolves_struct_enum_methods_patterns_try_with() {
     let mut diags = DiagnosticBag::new();
     let resolved = resolve(&b.arena, &module, &mut diags);
 
-    assert!(
-        !diags.has_errors(),
-        "unexpected errors: {:?}",
-        diags.diagnostics()
-    );
-    assert_eq!(
-        resolved.def(resolved.decl_defs[&field_sp]).kind,
-        DefKind::Field
-    );
-    assert_eq!(
-        resolved.def(resolved.decl_defs[&m_sp]).kind,
-        DefKind::Method
-    );
-    assert_eq!(
-        resolved.def(resolved.decl_defs[&self_param_sp]).kind,
-        DefKind::SelfParam
-    );
-    assert_eq!(
-        resolved.expr_resolutions[&self_expr],
-        resolved.decl_defs[&self_param_sp]
-    );
-    assert_eq!(
-        resolved.expr_resolutions[&me_dz],
-        resolved.decl_defs[&var_sp]
-    );
-    assert_eq!(
-        resolved.expr_resolutions[&e_use],
-        resolved.decl_defs[&exc_sp]
-    );
-    assert_eq!(
-        resolved.expr_resolutions[&res_use],
-        resolved.decl_defs[&with_item_sp]
-    );
+    assert!(!diags.has_errors(), "unexpected errors: {:?}", diags.diagnostics());
+    assert_eq!(resolved.def(resolved.decl_defs[&field_sp]).kind, DefKind::Field);
+    assert_eq!(resolved.def(resolved.decl_defs[&m_sp]).kind, DefKind::Method);
+    assert_eq!(resolved.def(resolved.decl_defs[&self_param_sp]).kind, DefKind::SelfParam);
+    assert_eq!(resolved.expr_resolutions[&self_expr], resolved.decl_defs[&self_param_sp]);
+    assert_eq!(resolved.expr_resolutions[&me_dz], resolved.decl_defs[&var_sp]);
+    assert_eq!(resolved.expr_resolutions[&e_use], resolved.decl_defs[&exc_sp]);
+    assert_eq!(resolved.expr_resolutions[&res_use], resolved.decl_defs[&with_item_sp]);
 }
 
 #[test]
@@ -603,19 +552,14 @@ fn reports_undefined_duplicate_self_and_break_errors() {
     let mut diags = DiagnosticBag::new();
     let _resolved = resolve(&b.arena, &module, &mut diags);
 
-    let diag_codes: Vec<_> = diags.diagnostics().iter().filter_map(|d| d.code).collect();
-    assert!(
-        diag_codes.contains(&codes::E0201),
-        "expected duplicate def E0201: {diag_codes:?}"
-    );
-    assert!(
-        diag_codes.contains(&codes::E0200),
-        "expected unresolved / break E0200: {diag_codes:?}"
-    );
-    assert!(
-        diag_codes.contains(&codes::E0204),
-        "expected invalid self E0204: {diag_codes:?}"
-    );
+    let diag_codes: Vec<_> = diags
+        .diagnostics()
+        .iter()
+        .filter_map(|d| d.code)
+        .collect();
+    assert!(diag_codes.contains(&codes::E0201), "expected duplicate def E0201: {diag_codes:?}");
+    assert!(diag_codes.contains(&codes::E0200), "expected unresolved / break E0200: {diag_codes:?}");
+    assert!(diag_codes.contains(&codes::E0204), "expected invalid self E0204: {diag_codes:?}");
     assert_eq!(diags.error_count(), 5);
 }
 
@@ -671,9 +615,7 @@ fn resolves_impl_protocol_type_alias_const_import_and_or_patterns() {
                 is_async: false,
                 name: show_m_sym,
                 generics: vec![],
-                self_param: Some(SelfParam {
-                    span: proto_self_sp,
-                }),
+                self_param: Some(SelfParam { span: proto_self_sp }),
                 params: vec![],
                 ret_ty: Some(str_ty),
                 raises_ty: None,
@@ -791,28 +733,13 @@ fn resolves_impl_protocol_type_alias_const_import_and_or_patterns() {
 
     // Only 1 error: `break` inside `spawn` even when enclosed in `while`.
     assert_eq!(diags.error_count(), 1, "diags: {:?}", diags.diagnostics());
-    assert_eq!(
-        resolved.def(resolved.item_defs[&imp_item]).kind,
-        DefKind::Import
-    );
-    assert_eq!(
-        resolved.def(resolved.item_defs[&ta_item]).kind,
-        DefKind::TypeAlias
-    );
-    assert_eq!(
-        resolved.def(resolved.item_defs[&proto_item]).kind,
-        DefKind::Protocol
-    );
-    assert_eq!(
-        resolved.type_resolutions[&num_ref_ty],
-        resolved.item_defs[&ta_item]
-    );
+    assert_eq!(resolved.def(resolved.item_defs[&imp_item]).kind, DefKind::Import);
+    assert_eq!(resolved.def(resolved.item_defs[&ta_item]).kind, DefKind::TypeAlias);
+    assert_eq!(resolved.def(resolved.item_defs[&proto_item]).kind, DefKind::Protocol);
+    assert_eq!(resolved.type_resolutions[&num_ref_ty], resolved.item_defs[&ta_item]);
     let impl_m_def = resolved.decl_defs[&impl_m_sp];
     assert_eq!(resolved.def(impl_m_def).kind, DefKind::Method);
-    assert_eq!(
-        resolved.def(impl_m_def).parent,
-        Some(resolved.item_defs[&struct_item])
-    );
+    assert_eq!(resolved.def(impl_m_def).parent, Some(resolved.item_defs[&struct_item]));
 }
 
 #[test]
@@ -880,11 +807,7 @@ fn resolves_dotted_module_import_root() {
     let mut diags = DiagnosticBag::new();
     let resolved = resolve(&b.arena, &module, &mut diags);
 
-    assert!(
-        !diags.has_errors(),
-        "unexpected errors: {:?}",
-        diags.diagnostics()
-    );
+    assert!(!diags.has_errors(), "unexpected errors: {:?}", diags.diagnostics());
     let imp_def = resolved.item_defs[&imp_item];
     assert_eq!(resolved.expr_resolutions[&std_e], imp_def);
     assert_eq!(resolved.expr_resolutions[&std_math], imp_def);

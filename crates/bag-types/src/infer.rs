@@ -370,7 +370,9 @@ impl Unifier {
             Ty::Result { ok, err } => Ty::result(self.resolve_deep(&ok), self.resolve_deep(&err)),
             Ty::Tuple(elems) => Ty::Tuple(elems.iter().map(|e| self.resolve_deep(e)).collect()),
             Ty::List(elem) => Ty::list(self.resolve_deep(&elem)),
-            Ty::Dict { key, value } => Ty::dict(self.resolve_deep(&key), self.resolve_deep(&value)),
+            Ty::Dict { key, value } => {
+                Ty::dict(self.resolve_deep(&key), self.resolve_deep(&value))
+            }
             Ty::Range(elem) => Ty::range(self.resolve_deep(&elem)),
             Ty::Struct {
                 def_id,
@@ -530,10 +532,9 @@ impl Unifier {
     /// Substitutes `TypeParamId -> Ty` inside `ty`.
     pub(crate) fn substitute_type_params(&self, ty: &Ty, subst: &HashMap<TypeParamId, Ty>) -> Ty {
         match self.resolve_shallow(ty) {
-            Ty::TypeParam { id, name } => subst
-                .get(&id)
-                .cloned()
-                .unwrap_or(Ty::TypeParam { id, name }),
+            Ty::TypeParam { id, name } => {
+                subst.get(&id).cloned().unwrap_or(Ty::TypeParam { id, name })
+            }
             Ty::Option(inner) => Ty::option(self.substitute_type_params(&inner, subst)),
             Ty::Result { ok, err } => Ty::result(
                 self.substitute_type_params(&ok, subst),
@@ -731,9 +732,16 @@ impl Unifier {
                     ))),
                 }
             }
-            (Ty::Named { name: n1, args: a1 }, Ty::Named { name: n2, args: a2 })
-                if n1 == n2 && a1.len() == a2.len() =>
-            {
+            (
+                Ty::Named {
+                    name: n1,
+                    args: a1,
+                },
+                Ty::Named {
+                    name: n2,
+                    args: a2,
+                },
+            ) if n1 == n2 && a1.len() == a2.len() => {
                 for (x, y) in a1.iter().zip(a2.iter()) {
                     self.unify(x, y)?;
                 }
@@ -846,9 +854,7 @@ impl Unifier {
             Ty::Result { ok, err } => {
                 BirType::result(self.lower_to_bir(&ok), self.lower_to_bir(&err))
             }
-            Ty::Tuple(elems) => {
-                BirType::Tuple(elems.iter().map(|e| self.lower_to_bir(e)).collect())
-            }
+            Ty::Tuple(elems) => BirType::Tuple(elems.iter().map(|e| self.lower_to_bir(e)).collect()),
             Ty::List(elem) => BirType::list(self.lower_to_bir(&elem)),
             Ty::Dict { key, value } => {
                 BirType::dict(self.lower_to_bir(&key), self.lower_to_bir(&value))
@@ -1049,10 +1055,14 @@ pub(crate) fn concrete_satisfies_trait(
                 ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Char | Ty::Str | Ty::Unit)
             }
             "Ord" => ty.is_integer() || matches!(ty, Ty::Bool | Ty::Char | Ty::Str | Ty::Unit),
-            "Display" => ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Char | Ty::Str),
+            "Display" => {
+                ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Char | Ty::Str)
+            }
             "Debug" | "Clone" => true,
             "Copy" => ty.is_numeric() || matches!(ty, Ty::Bool | Ty::Char | Ty::Unit),
-            "Hash" => ty.is_integer() || matches!(ty, Ty::Bool | Ty::Char | Ty::Str | Ty::Unit),
+            "Hash" => {
+                ty.is_integer() || matches!(ty, Ty::Bool | Ty::Char | Ty::Str | Ty::Unit)
+            }
             "Index" => matches!(ty, Ty::List(_) | Ty::Dict { .. } | Ty::Str),
             "IntoIterator" | "Iterator" => {
                 matches!(ty, Ty::List(_) | Ty::Dict { .. } | Ty::Range(_) | Ty::Str)

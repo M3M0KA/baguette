@@ -1,4 +1,4 @@
-//! Runtime implementation of `std.http`: domain registry: `std.http` (HTTP/1.1 client & threaded server).
+//! Domain registry for `std.http` (HTTP/1.1 client & threaded server).
 
 use bag_bir::{BirType, BorrowMode};
 
@@ -25,7 +25,7 @@ fn method_spec(
     }
 }
 
-/// Returns domain module specifications owned by `http` module.
+/// Returns the domain module specifications declared by the `http` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     let str_dict = BirType::dict(BirType::Str, BirType::Str);
     let req_ty = ty_named("Request", vec![]);

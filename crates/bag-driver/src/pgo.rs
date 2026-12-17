@@ -62,6 +62,8 @@ fn next_pgo_temp_dir(target: &Path) -> PathBuf {
 struct PgoArtifactGuard {
     inst_dir: PathBuf,
     inst_cache: PathBuf,
+    /// Temp-owned `profraw` dir (`None` when the user supplied `pgo_data_dir`).
+    profraw_dir: Option<PathBuf>,
     temp_root: PathBuf,
 }
 
@@ -69,12 +71,12 @@ impl Drop for PgoArtifactGuard {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.inst_dir);
         let _ = fs::remove_dir_all(&self.inst_cache);
-        if let Ok(entries) = fs::read_dir(&self.temp_root) {
-            let count = entries.filter_map(|e| e.ok()).count();
-            if count == 0 {
-                let _ = fs::remove_dir_all(&self.temp_root);
-            }
+        // `remove_dir` only succeeds on empty directories, so any preserved `.profraw` files or
+        // `merged.profdata` keep their directories alive.
+        if let Some(profraw_dir) = &self.profraw_dir {
+            let _ = fs::remove_dir(profraw_dir);
         }
+        let _ = fs::remove_dir(&self.temp_root);
     }
 }
 
@@ -96,6 +98,7 @@ pub fn run_pgo(target: &Path, opts: &PgoOptions) -> Result<PgoOutput, String> {
     let _guard = PgoArtifactGuard {
         inst_dir: inst_dir.clone(),
         inst_cache: inst_cache.clone(),
+        profraw_dir: opts.pgo_data_dir.is_none().then(|| profraw_dir.clone()),
         temp_root: temp_root.clone(),
     };
 

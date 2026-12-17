@@ -584,10 +584,7 @@ mod tests {
     #[test]
     fn renders_error_with_primary_and_secondary_labels() {
         let mut sources = SourceMap::new();
-        let file = sources.add_file(
-            "mixed.bag",
-            "def main():\n    if true {\n        pass\n    }\n",
-        );
+        let file = sources.add_file("mixed.bag", "def main():\n    if true {\n        pass\n    }\n");
         let brace_pos = sources.file(file).source().find('{').unwrap() as u32;
         let colon_pos = sources.file(file).source().find(':').unwrap() as u32;
 

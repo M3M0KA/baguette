@@ -1,4 +1,4 @@
-//! Runtime implementation of `std.collections`: runtime module: `BagSet`, `BagDeque`, `BagHeap`, `BagBTreeMap`,
+//! Runtime module providing `BagSet`, `BagDeque`, `BagHeap`, `BagBTreeMap`,
 //! `std.iter`, expanded `std.math`, `std.parse`, and `str` UFCS helpers.
 
 use std::collections::{

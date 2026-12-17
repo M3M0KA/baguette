@@ -1,5 +1,5 @@
-//! Runtime implementation of `std.sync_net`: runtime implementation: `std.sync` channels, atomics, barriers
-//! Runtime implementation of `std.sync_net`: and `std.net` TCP/UDP sockets.
+//! Runtime implementation of `std.sync`: channels, atomics, barriers
+//! and `std.net` TCP/UDP sockets.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};

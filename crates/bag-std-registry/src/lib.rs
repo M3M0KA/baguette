@@ -125,7 +125,7 @@ pub struct StdConstSpec {
     pub ty: BirType,
 }
 
-/// Operator kinds supported for declarative stdlib operator overloading .
+/// Operator kinds supported for declarative stdlib operator overloading.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum StdOpKind {
     Add,

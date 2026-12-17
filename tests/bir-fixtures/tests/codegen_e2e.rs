@@ -11,11 +11,7 @@ use bag_diag::DiagnosticBag;
 
 static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn compile_and_run(
-    name: &str,
-    module: &BirModule,
-    config: &CodegenConfig,
-) -> (CodegenOutput, String) {
+fn compile_and_run(name: &str, module: &BirModule, config: &CodegenConfig) -> (CodegenOutput, String) {
     let mut diags = DiagnosticBag::new();
     let out = emit_rust(module, config, &mut diags);
     assert!(
@@ -138,9 +134,7 @@ fn e2e_raises_and_try_propagate() {
     let module = bag_bir_fixtures::raises_try_module();
     let (out, stdout) = compile_and_run("raises_try", &module, &CodegenConfig::default());
     assert!(out.rust_source.contains("-> Result<(), MathErr>"));
-    assert!(out
-        .rust_source
-        .contains("return Result::Err(MathErr::DivByZero);"));
+    assert!(out.rust_source.contains("return Result::Err(MathErr::DivByZero);"));
     // 84 / 2 + 8 = 50
     assert_eq!(stdout.trim_end(), "50");
 }

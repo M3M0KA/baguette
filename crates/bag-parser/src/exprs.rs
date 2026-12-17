@@ -289,8 +289,7 @@ impl Parser<'_, '_, '_> {
                             },
                             span,
                         });
-                    } else if self.is_type_name_expr(expr) && self.is_generic_static_method_ahead()
-                    {
+                    } else if self.is_type_name_expr(expr) && self.is_generic_static_method_ahead() {
                         self.advance(); // consume `[`
                         let type_args = self.parse_type_list(TokenKind::RBracket);
                         self.expect(TokenKind::RBracket);
@@ -918,9 +917,7 @@ impl Parser<'_, '_, '_> {
                 None
             };
             // Optional `:` or `=>` before arm body
-            let _ = self
-                .eat(TokenKind::Colon)
-                .or_else(|| self.eat(TokenKind::FatArrow));
+            let _ = self.eat(TokenKind::Colon).or_else(|| self.eat(TokenKind::FatArrow));
             let body = self.parse_block();
             let arm_end = body.span;
             arms.push(MatchArm {

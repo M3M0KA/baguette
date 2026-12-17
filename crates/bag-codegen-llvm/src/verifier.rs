@@ -60,9 +60,7 @@ pub fn verify_llvm_ir(ir: &str) -> Result<(), Vec<String>> {
 
         // Top-level items
         if trimmed == "}" {
-            errors.push(format!(
-                "line {line_no}: unexpected stray closing `}}` at module scope"
-            ));
+            errors.push(format!("line {line_no}: unexpected stray closing `}}` at module scope"));
             continue;
         }
 
@@ -409,10 +407,7 @@ fn check_line_brackets(line_no: usize, line: &str, errors: &mut Vec<String>) {
 fn extract_fn_symbol(header: &str) -> Option<String> {
     let at_pos = header.find('@')?;
     let rest = &header[at_pos + 1..];
-    let name: String = rest
-        .chars()
-        .take_while(|&c| is_llvm_ident_char(c))
-        .collect();
+    let name: String = rest.chars().take_while(|&c| is_llvm_ident_char(c)).collect();
     if name.is_empty() {
         None
     } else {
@@ -559,8 +554,10 @@ fn collect_inst_refs(
             if let Some((_, rhs)) = entry.rsplit_once(',') {
                 let tok = rhs.trim();
                 if let Some(lbl) = tok.strip_prefix('%') {
-                    let clean: String =
-                        lbl.chars().take_while(|&c| is_llvm_ident_char(c)).collect();
+                    let clean: String = lbl
+                        .chars()
+                        .take_while(|&c| is_llvm_ident_char(c))
+                        .collect();
                     if !clean.is_empty() {
                         label_refs.push((line_no, clean));
                     }

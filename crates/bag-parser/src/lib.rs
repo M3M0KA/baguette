@@ -66,8 +66,7 @@ mod tests {
             let start = self.source.len() as u32;
             self.source.push_str(text);
             let end = self.source.len() as u32;
-            self.tokens
-                .push(Token::new(kind, Span::new(self.file, start, end)));
+            self.tokens.push(Token::new(kind, Span::new(self.file, start, end)));
             if !text.is_empty() && !text.ends_with('\n') {
                 self.source.push(' ');
             }
@@ -131,42 +130,39 @@ mod tests {
         // pub def fetch[T: Clone + Display](self, url: str, retries = 3) -> T? raises IoError:
         //     return None
         let mut b = TokenBuilder::new();
-        b.push(
-            TokenKind::StylePragma(BlockStyle::Indent),
-            "#! style: indent",
-        )
-        .nl()
-        .push(TokenKind::KwPub, "pub")
-        .push(TokenKind::KwDef, "def")
-        .ident("fetch")
-        .push(TokenKind::LBracket, "[")
-        .ident("T")
-        .push(TokenKind::Colon, ":")
-        .ident("Clone")
-        .push(TokenKind::Plus, "+")
-        .ident("Display")
-        .push(TokenKind::RBracket, "]")
-        .push(TokenKind::LParen, "(")
-        .push(TokenKind::KwSelf, "self")
-        .push(TokenKind::Comma, ",")
-        .ident("url")
-        .push(TokenKind::Colon, ":")
-        .ident("str")
-        .push(TokenKind::Comma, ",")
-        .ident("retries")
-        .push(TokenKind::Eq, "=")
-        .int("3")
-        .push(TokenKind::RParen, ")")
-        .push(TokenKind::Arrow, "->")
-        .ident("T")
-        .push(TokenKind::Question, "?")
-        .push(TokenKind::KwRaises, "raises")
-        .ident("IoError")
-        .open()
-        .push(TokenKind::KwReturn, "return")
-        .push(TokenKind::KwNone, "None")
-        .nl()
-        .close();
+        b.push(TokenKind::StylePragma(BlockStyle::Indent), "#! style: indent")
+            .nl()
+            .push(TokenKind::KwPub, "pub")
+            .push(TokenKind::KwDef, "def")
+            .ident("fetch")
+            .push(TokenKind::LBracket, "[")
+            .ident("T")
+            .push(TokenKind::Colon, ":")
+            .ident("Clone")
+            .push(TokenKind::Plus, "+")
+            .ident("Display")
+            .push(TokenKind::RBracket, "]")
+            .push(TokenKind::LParen, "(")
+            .push(TokenKind::KwSelf, "self")
+            .push(TokenKind::Comma, ",")
+            .ident("url")
+            .push(TokenKind::Colon, ":")
+            .ident("str")
+            .push(TokenKind::Comma, ",")
+            .ident("retries")
+            .push(TokenKind::Eq, "=")
+            .int("3")
+            .push(TokenKind::RParen, ")")
+            .push(TokenKind::Arrow, "->")
+            .ident("T")
+            .push(TokenKind::Question, "?")
+            .push(TokenKind::KwRaises, "raises")
+            .ident("IoError")
+            .open()
+            .push(TokenKind::KwReturn, "return")
+            .push(TokenKind::KwNone, "None")
+            .nl()
+            .close();
 
         let out = parse_ok(b);
         assert_eq!(out.module.items.len(), 1);
@@ -319,18 +315,9 @@ mod tests {
 
         let out = parse_ok(b);
         assert_eq!(out.module.items.len(), 8);
-        assert!(matches!(
-            out.arena.item(out.module.items[0]).kind,
-            ItemKind::Import(_)
-        ));
-        assert!(matches!(
-            out.arena.item(out.module.items[1]).kind,
-            ItemKind::Import(_)
-        ));
-        assert!(matches!(
-            out.arena.item(out.module.items[2]).kind,
-            ItemKind::Const(_)
-        ));
+        assert!(matches!(out.arena.item(out.module.items[0]).kind, ItemKind::Import(_)));
+        assert!(matches!(out.arena.item(out.module.items[1]).kind, ItemKind::Import(_)));
+        assert!(matches!(out.arena.item(out.module.items[2]).kind, ItemKind::Const(_)));
         if let ItemKind::TypeAlias(ta) = &out.arena.item(out.module.items[3]).kind {
             if let TypeKind::Box(inner) = out.arena.ty(ta.ty).kind {
                 assert!(matches!(out.arena.ty(inner).kind, TypeKind::Shared(_)));
@@ -987,10 +974,7 @@ mod tests {
             } => {
                 assert_eq!(type_args.len(), 1);
                 assert!(args.is_empty());
-                assert!(matches!(
-                    out.arena.expr(*callee).kind,
-                    ExprKind::Field { .. }
-                ));
+                assert!(matches!(out.arena.expr(*callee).kind, ExprKind::Field { .. }));
             }
             other => panic!("expected generic static call, got {other:?}"),
         }
@@ -1005,10 +989,7 @@ mod tests {
                 let ExprKind::Field { object, .. } = out.arena.expr(*callee).kind else {
                     panic!("expected field callee");
                 };
-                assert!(matches!(
-                    out.arena.expr(object).kind,
-                    ExprKind::Index { .. }
-                ));
+                assert!(matches!(out.arena.expr(object).kind, ExprKind::Index { .. }));
             }
             other => panic!("expected indexed method call, got {other:?}"),
         }

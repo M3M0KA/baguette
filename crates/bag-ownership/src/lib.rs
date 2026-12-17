@@ -12,8 +12,8 @@ mod tests;
 use std::collections::HashMap;
 
 use bag_bir::{
-    BirExpr, BirExprKind, BirModule, BirPlace, BirType, BorrowMode, DeriveKind, EnumId, FnId,
-    GenericParam, LocalId, SmartPtrKind, StructId,
+    BirExpr, BirExprKind, BirModule, BirPlace, BirType, BorrowMode, DeriveKind, EnumId,
+    FnId, GenericParam, LocalId, SmartPtrKind, StructId,
 };
 use bag_diag::{codes, Diagnostic, DiagnosticBag};
 use bag_span::Span;
@@ -459,8 +459,8 @@ pub(crate) fn builtin_arg_mode(builtin_name: &str, arg_is_copy: bool) -> BorrowM
         return BorrowMode::Owned;
     }
     match builtin_name {
-        "print" | "println" | "len" | "str" | "int" | "float" | "bool" | "abs" | "min" | "max"
-        | "debug" | "assert" | "assert_eq" => BorrowMode::SharedRef,
+        "print" | "println" | "len" | "str" | "int" | "float" | "bool" | "abs" | "min"
+        | "max" | "debug" | "assert" | "assert_eq" => BorrowMode::SharedRef,
         _ => BorrowMode::Owned,
     }
 }
@@ -469,9 +469,9 @@ pub(crate) fn builtin_arg_mode(builtin_name: &str, arg_is_copy: bool) -> BorrowM
 pub(crate) fn root_place_local(place: &BirPlace) -> LocalId {
     match place {
         BirPlace::Local(id) => *id,
-        BirPlace::Field { base, .. } | BirPlace::Index { base, .. } | BirPlace::Deref(base) => {
-            root_place_local(base)
-        }
+        BirPlace::Field { base, .. }
+        | BirPlace::Index { base, .. }
+        | BirPlace::Deref(base) => root_place_local(base),
     }
 }
 
@@ -663,7 +663,9 @@ fn ty_supports_derive(
                     .iter()
                     .all(|a| ty_supports_derive(a, derive, s_has, e_has))
         }
-        BirType::F32 | BirType::F64 => !matches!(derive, DeriveKind::Eq | DeriveKind::Hash),
+        BirType::F32 | BirType::F64 => {
+            !matches!(derive, DeriveKind::Eq | DeriveKind::Hash)
+        }
         BirType::Named { name, .. } => {
             let Some(spec) = bag_std_registry::StdRegistry::global().find_type(name) else {
                 return false;
