@@ -48,12 +48,6 @@ pub struct AnalyzedDocument {
     pub external_modules: HashMap<Vec<String>, ExternalModuleDoc>,
 }
 
-/// Runs the full Baguette frontend pipeline on `text` without external open-document overlays.
-#[allow(dead_code)]
-pub fn analyze_document(uri: String, version: Option<i64>, text: String) -> AnalyzedDocument {
-    analyze_document_with_workspace(uri, version, text, &HashMap::new())
-}
-
 /// Runs the full Baguette frontend pipeline on `text`, resolving local `.bag` module imports
 /// against open in-memory documents first and falling back to `<dir>/<mod>.bag` or
 /// `<dir>/<mod>/mod.bag` on disk.
@@ -79,16 +73,15 @@ pub fn analyze_document_with_workspace(
 
     if let Some(base_dir) = uri_to_path(&uri).and_then(|p| p.parent().map(Path::to_path_buf)) {
         let mut visited: HashSet<Vec<String>> = HashSet::new();
-        load_local_imports_for_module(
-            &base_dir,
-            &parse_out.arena,
-            &parse_out.module,
+        let mut loader = ImportLoader {
+            base_dir: &base_dir,
             open_docs,
-            &mut visited,
-            &mut external_modules,
-            &mut ext_table,
-            &mut ext_ifaces,
-        );
+            visited: &mut visited,
+            external_modules: &mut external_modules,
+            ext_table: &mut ext_table,
+            ext_ifaces: &mut ext_ifaces,
+        };
+        loader.load(&parse_out.arena, &parse_out.module);
     }
 
     let resolved = if ext_table.modules.is_empty() {
@@ -140,97 +133,89 @@ pub fn analyze_document_with_workspace(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn load_local_imports_for_module(
-    base_dir: &Path,
-    arena: &AstArena,
-    module: &Module,
-    open_docs: &HashMap<String, String>,
-    visited: &mut HashSet<Vec<String>>,
-    external_modules: &mut HashMap<Vec<String>, ExternalModuleDoc>,
-    ext_table: &mut ExternalModuleTable,
-    ext_ifaces: &mut ExternalModuleInterfaces,
-) {
-    let import_paths = collect_local_import_paths(arena, module);
-    for mod_path in import_paths {
-        if !visited.insert(mod_path.clone()) {
-            continue;
-        }
-        let Some((dep_uri, dep_filename, dep_source)) =
-            resolve_local_module_source(base_dir, &mod_path, open_docs)
-        else {
-            continue;
-        };
+struct ImportLoader<'a> {
+    base_dir: &'a Path,
+    open_docs: &'a HashMap<String, String>,
+    visited: &'a mut HashSet<Vec<String>>,
+    external_modules: &'a mut HashMap<Vec<String>, ExternalModuleDoc>,
+    ext_table: &'a mut ExternalModuleTable,
+    ext_ifaces: &'a mut ExternalModuleInterfaces,
+}
 
-        let dep_file_id = FileId(0);
-        let dep_file = SourceFile::new(dep_file_id, dep_filename, dep_source);
-        let mut dep_diags = DiagnosticBag::new();
-        let dep_lex = bag_lexer::lex(dep_file_id, dep_file.source(), &mut dep_diags);
-        let dep_parse =
-            bag_parser::parse(dep_file_id, dep_file.source(), &dep_lex.tokens, &mut dep_diags);
+impl<'a> ImportLoader<'a> {
+    fn load(&mut self, arena: &AstArena, module: &Module) {
+        let import_paths = collect_local_import_paths(arena, module);
+        for mod_path in import_paths {
+            if !self.visited.insert(mod_path.clone()) {
+                continue;
+            }
+            let Some((dep_uri, dep_filename, dep_source)) =
+                resolve_local_module_source(self.base_dir, &mod_path, self.open_docs)
+            else {
+                continue;
+            };
 
-        // Recursively load transitive local imports so dependency modules resolve cleanly too.
-        load_local_imports_for_module(
-            base_dir,
-            &dep_parse.arena,
-            &dep_parse.module,
-            open_docs,
-            visited,
-            external_modules,
-            ext_table,
-            ext_ifaces,
-        );
+            let dep_file_id = FileId(0);
+            let dep_file = SourceFile::new(dep_file_id, dep_filename, dep_source);
+            let mut dep_diags = DiagnosticBag::new();
+            let dep_lex = bag_lexer::lex(dep_file_id, dep_file.source(), &mut dep_diags);
+            let dep_parse =
+                bag_parser::parse(dep_file_id, dep_file.source(), &dep_lex.tokens, &mut dep_diags);
 
-        let dep_resolved = if ext_table.modules.is_empty() {
-            bag_resolve::resolve(&dep_parse.arena, &dep_parse.module, &mut dep_diags)
-        } else {
-            resolve_with_external_modules(
-                &dep_parse.arena,
-                &dep_parse.module,
-                ext_table,
-                &mut dep_diags,
-            )
-        };
+            // Recursively load transitive local imports so dependency modules resolve cleanly too.
+            self.load(&dep_parse.arena, &dep_parse.module);
 
-        let dep_typed = if ext_ifaces.interfaces.is_empty() {
-            bag_types::typecheck(
-                &dep_parse.arena,
-                &dep_parse.module,
-                &dep_resolved,
-                &mut dep_diags,
-            )
-        } else {
-            typecheck_with_external_modules(
-                &dep_parse.arena,
-                &dep_parse.module,
-                &dep_resolved,
-                ext_ifaces,
-                &mut dep_diags,
-            )
-        };
+            let dep_resolved = if self.ext_table.modules.is_empty() {
+                bag_resolve::resolve(&dep_parse.arena, &dep_parse.module, &mut dep_diags)
+            } else {
+                resolve_with_external_modules(
+                    &dep_parse.arena,
+                    &dep_parse.module,
+                    self.ext_table,
+                    &mut dep_diags,
+                )
+            };
 
-        let exports = extract_module_exports(&dep_parse.arena, &dep_parse.module, &dep_resolved);
-        ext_table.insert_module(mod_path.clone(), exports);
+            let dep_typed = if self.ext_ifaces.interfaces.is_empty() {
+                bag_types::typecheck(
+                    &dep_parse.arena,
+                    &dep_parse.module,
+                    &dep_resolved,
+                    &mut dep_diags,
+                )
+            } else {
+                typecheck_with_external_modules(
+                    &dep_parse.arena,
+                    &dep_parse.module,
+                    &dep_resolved,
+                    self.ext_ifaces,
+                    &mut dep_diags,
+                )
+            };
 
-        if let Some(iface) = dep_typed.interface.clone() {
-            let extras = extract_external_extras(
-                &dep_parse.arena,
-                &dep_parse.module,
-                &dep_resolved,
-                &dep_typed,
+            let exports = extract_module_exports(&dep_parse.arena, &dep_parse.module, &dep_resolved);
+            self.ext_table.insert_module(mod_path.clone(), exports);
+
+            if let Some(iface) = dep_typed.interface.clone() {
+                let extras = extract_external_extras(
+                    &dep_parse.arena,
+                    &dep_parse.module,
+                    &dep_resolved,
+                    &dep_typed,
+                );
+                self.ext_ifaces.insert_with_extras(mod_path.clone(), iface, extras);
+            }
+
+            self.external_modules.insert(
+                mod_path,
+                ExternalModuleDoc {
+                    uri: dep_uri,
+                    file: dep_file,
+                    resolved: dep_resolved,
+                    typed: dep_typed,
+                },
             );
-            ext_ifaces.insert_with_extras(mod_path.clone(), iface, extras);
         }
-
-        external_modules.insert(
-            mod_path,
-            ExternalModuleDoc {
-                uri: dep_uri,
-                file: dep_file,
-                resolved: dep_resolved,
-                typed: dep_typed,
-            },
-        );
     }
 }
 

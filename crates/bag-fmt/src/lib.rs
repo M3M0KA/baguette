@@ -10,7 +10,7 @@ use bag_diag::DiagnosticBag;
 use bag_span::FileId;
 use bag_token::BlockStyle;
 
-use crate::formatter::Formatter;
+use crate::formatter::{Formatter, FormatterConfig};
 use crate::trivia::Trivia;
 
 /// Configuration options for formatting Baguette source code.
@@ -93,11 +93,13 @@ pub fn format_source(source: &str, filename: &str, opts: &FormatOptions) -> Form
         &lex_out.tokens,
         &parse_out.arena,
         &trivia,
-        detected_style,
-        output_style,
-        opts.indent_width,
-        opts.use_tabs,
-        opts.emit_style_pragma,
+        FormatterConfig {
+            detected_style,
+            target_style: output_style,
+            indent_width: opts.indent_width,
+            use_tabs: opts.use_tabs,
+            emit_style_pragma: opts.emit_style_pragma,
+        },
     );
     let formatted = formatter.format_module(&parse_out.module);
     let changed = formatted != src;

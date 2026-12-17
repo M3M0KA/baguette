@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 bag-span.workspace = true
 bag-diag.workspace = true
+bag-json.workspace = true
 
 [lints]
 workspace = true

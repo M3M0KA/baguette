@@ -1,4 +1,4 @@
-//! Zero-dependency JSON value representation, parser, and serializer for LSP JSON-RPC 2.0.
+//! Zero-dependency JSON value representation, parser, and serializer.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -515,5 +515,36 @@ mod tests {
         // Surrogate pair decoding for 🥖 (U+1F956 -> \uD83E\uDD56)
         let surrogate = parse_json(r#""\uD83E\uDD56""#).unwrap();
         assert_eq!(surrogate.as_str(), Some("🥖"));
+    }
+
+    #[test]
+    fn test_trailing_tokens() {
+        let res = parse_json("true false");
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_nesting_limit() {
+        let mut nested = String::new();
+        for _ in 0..150 {
+            nested.push('[');
+        }
+        for _ in 0..150 {
+            nested.push(']');
+        }
+        let res = parse_json(&nested);
+        assert!(res.is_err());
+    }
+
+    #[allow(clippy::approx_constant)]
+    #[test]
+    fn test_serializer_roundtrips() {
+        let v = JsonValue::object([
+            ("a", JsonValue::Bool(false)),
+            ("b", JsonValue::Float(3.141592653589793)),
+            ("c", JsonValue::Float(f64::NAN)), // serializes to null
+        ]);
+        let s = v.to_json_string();
+        assert!(s.contains("null"));
     }
 }

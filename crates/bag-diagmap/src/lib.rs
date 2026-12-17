@@ -1,6 +1,6 @@
-//! Maps `rustc --error-format=json` diagnostics back to original `.bag` spans (Lane F).
+//! Maps rustc --error-format=json diagnostics back to original .bag spans.
 
-pub mod json;
+pub use bag_json as json;
 mod translate;
 
 use bag_diag::{DiagnosticBag, Label, Severity};
