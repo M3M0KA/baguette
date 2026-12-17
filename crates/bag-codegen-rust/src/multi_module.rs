@@ -1,4 +1,4 @@
-//! Multi-module Rust code generation for Lane 7 (`modules`).
+//! Multi-module Rust code generation.
 //!
 //! Combines an entry [`BirModule`] and its local `.bag` dependency submodules into a single
 //! warning-free Rust crate with nested `pub mod <name> { ... }` blocks, a single shared runtime
@@ -38,6 +38,92 @@ impl<'a> ModTreeNode<'a> {
     }
 }
 
+struct MultiModuleEmitter<'a> {
+    local_roots: &'a HashSet<String>,
+    config: &'a CodegenConfig,
+    diags: &'a mut DiagnosticBag,
+    out: &'a mut String,
+    span_map: &'a mut Vec<GeneratedSpan>,
+    current_line: &'a mut u32,
+}
+
+impl<'a> MultiModuleEmitter<'a> {
+    fn emit_mod_node(&mut self, name: &str, node: &ModTreeNode<'_>, depth: usize) {
+        let pad = "    ".repeat(depth);
+        let inner_pad = "    ".repeat(depth + 1);
+
+        self.out.push('\n');
+        *self.current_line += 1;
+
+        self.out.push_str(&pad);
+        self.out.push_str("#[allow(dead_code, unused_imports)]\n");
+        *self.current_line += 1;
+
+        self.out.push_str(&pad);
+        self.out.push_str("pub mod ");
+        self.out.push_str(&sanitize_mod_ident(name));
+        self.out.push_str(" {\n");
+        *self.current_line += 1;
+
+        if let Some(sub_bir) = node.module {
+            let mut sub_clone = sub_bir.clone();
+            rewrite_module_imports(&mut sub_clone, self.local_roots, false);
+            promote_public_type_members(&mut sub_clone);
+            // Ensure a library submodule never introduces a conflicting top-level entry `main` if
+            // anything expects only the crate root `main`. (Inside `pub mod`, a private `fn main`
+            // would still trigger dead-code unless stripped or allowed; keep only non-entry fns.)
+            sub_clone.functions.retain(|f| f.name != "main" || f.is_pub);
+
+            let sub_out = crate::emit_rust(&sub_clone, self.config, self.diags);
+            let (body, stripped_lines) =
+                strip_emitted_prelude(&sub_out.rust_source, &sub_clone.name, self.config);
+
+            // Bring the shared crate runtime prelude into scope without re-emitting it.
+            self.out.push_str(&inner_pad);
+            self.out.push_str("#[allow(unused_imports)]\n");
+            *self.current_line += 1;
+
+            self.out.push_str(&inner_pad);
+            if self.config.link_extern_bag_std {
+                self.out.push_str("use bag_std::prelude::*;\n");
+            } else {
+                self.out.push_str("use crate::__bag_rt::*;\n");
+            }
+            *self.current_line += 1;
+
+            let body_start_line = *self.current_line;
+            let col_shift = ((depth + 1) * 4) as u32;
+
+            for line in body.lines() {
+                if !line.is_empty() {
+                    self.out.push_str(&inner_pad);
+                    self.out.push_str(line);
+                }
+                self.out.push('\n');
+                *self.current_line += 1;
+            }
+
+            for g in sub_out.span_map {
+                if g.rs_line > stripped_lines {
+                    self.span_map.push(GeneratedSpan {
+                        rs_line: (g.rs_line - stripped_lines) + (body_start_line - 1),
+                        rs_col: g.rs_col + col_shift,
+                        bag_span: g.bag_span,
+                    });
+                }
+            }
+        }
+
+        for (child_name, child_node) in &node.children {
+            self.emit_mod_node(child_name, child_node, depth + 1);
+        }
+
+        self.out.push_str(&pad);
+        self.out.push_str("}\n");
+        *self.current_line += 1;
+    }
+}
+
 /// Emits a combined, warning-free Rust crate from an entry module plus imported local submodules.
 pub fn emit_multi_module(
     entry: &BirModule,
@@ -66,7 +152,8 @@ pub fn emit_multi_module(
 
     let entry_out = crate::emit_rust(&entry_bir, config, diags);
 
-    let mut rust_source = String::with_capacity(entry_out.rust_source.len() + submodules.len() * 1024);
+    let mut rust_source =
+        String::with_capacity(entry_out.rust_source.len() + submodules.len() * 1024);
     let mut span_map = Vec::with_capacity(entry_out.span_map.len() + submodules.len() * 16);
 
     // Silence unused-import warnings on `use crate::...;` lines when cross-module calls are
@@ -87,119 +174,23 @@ pub fn emit_multi_module(
 
     let mut current_line: u32 = rust_source.bytes().filter(|&b| b == b'\n').count() as u32 + 1;
 
+    let mut emitter = MultiModuleEmitter {
+        local_roots: &local_roots,
+        config,
+        diags,
+        out: &mut rust_source,
+        span_map: &mut span_map,
+        current_line: &mut current_line,
+    };
+
     for (name, node) in &tree.children {
-        emit_mod_node(
-            name,
-            node,
-            0,
-            &local_roots,
-            config,
-            diags,
-            &mut rust_source,
-            &mut span_map,
-            &mut current_line,
-        );
+        emitter.emit_mod_node(name, node, 0);
     }
 
     CodegenOutput {
         rust_source,
         span_map,
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_mod_node(
-    name: &str,
-    node: &ModTreeNode<'_>,
-    depth: usize,
-    local_roots: &HashSet<String>,
-    config: &CodegenConfig,
-    diags: &mut DiagnosticBag,
-    out: &mut String,
-    span_map: &mut Vec<GeneratedSpan>,
-    current_line: &mut u32,
-) {
-    let pad = "    ".repeat(depth);
-    let inner_pad = "    ".repeat(depth + 1);
-
-    out.push('\n');
-    *current_line += 1;
-
-    out.push_str(&pad);
-    out.push_str("#[allow(dead_code, unused_imports)]\n");
-    *current_line += 1;
-
-    out.push_str(&pad);
-    out.push_str("pub mod ");
-    out.push_str(&sanitize_mod_ident(name));
-    out.push_str(" {\n");
-    *current_line += 1;
-
-    if let Some(sub_bir) = node.module {
-        let mut sub_clone = sub_bir.clone();
-        rewrite_module_imports(&mut sub_clone, local_roots, false);
-        promote_public_type_members(&mut sub_clone);
-        // Ensure a library submodule never introduces a conflicting top-level entry `main` if
-        // anything expects only the crate root `main`. (Inside `pub mod`, a private `fn main`
-        // would still trigger dead-code unless stripped or allowed; keep only non-entry fns.)
-        sub_clone.functions.retain(|f| f.name != "main" || f.is_pub);
-
-        let sub_out = crate::emit_rust(&sub_clone, config, diags);
-        let (body, stripped_lines) = strip_emitted_prelude(&sub_out.rust_source, &sub_clone.name, config);
-
-        // Bring the shared crate runtime prelude into scope without re-emitting it.
-        out.push_str(&inner_pad);
-        out.push_str("#[allow(unused_imports)]\n");
-        *current_line += 1;
-
-        out.push_str(&inner_pad);
-        if config.link_extern_bag_std {
-            out.push_str("use bag_std::prelude::*;\n");
-        } else {
-            out.push_str("use crate::__bag_rt::*;\n");
-        }
-        *current_line += 1;
-
-        let body_start_line = *current_line;
-        let col_shift = ((depth + 1) * 4) as u32;
-
-        for line in body.lines() {
-            if !line.is_empty() {
-                out.push_str(&inner_pad);
-                out.push_str(line);
-            }
-            out.push('\n');
-            *current_line += 1;
-        }
-
-        for g in sub_out.span_map {
-            if g.rs_line > stripped_lines {
-                span_map.push(GeneratedSpan {
-                    rs_line: (g.rs_line - stripped_lines) + (body_start_line - 1),
-                    rs_col: g.rs_col + col_shift,
-                    bag_span: g.bag_span,
-                });
-            }
-        }
-    }
-
-    for (child_name, child_node) in &node.children {
-        emit_mod_node(
-            child_name,
-            child_node,
-            depth + 1,
-            local_roots,
-            config,
-            diags,
-            out,
-            span_map,
-            current_line,
-        );
-    }
-
-    out.push_str(&pad);
-    out.push_str("}\n");
-    *current_line += 1;
 }
 
 /// Rewrites local `.bag` [`bag_bir::BirImport`] paths for multi-module Rust crates.
@@ -299,7 +290,8 @@ fn strip_emitted_prelude<'a>(
     module_name: &str,
     config: &CodegenConfig,
 ) -> (&'a str, u32) {
-    let comment = format!("// Generated by Baguette (bag-codegen-rust) for module `{module_name}`\n");
+    let comment =
+        format!("// Generated by Baguette (bag-codegen-rust) for module `{module_name}`\n");
     let header = if config.link_extern_bag_std {
         format!(
             "{comment}extern crate bag_std;\n#[allow(unused_imports)]\nuse bag_std::prelude::*;\n\n"
@@ -335,7 +327,9 @@ fn sanitize_mod_ident(name: &str) -> String {
 mod tests {
     use super::*;
     use bag_bir::builder::*;
-    use bag_bir::{BirCallee, BirExpr, BirExprKind, BirImport, BirStmt, BirStmtKind, BirType, BorrowMode};
+    use bag_bir::{
+        BirCallee, BirExpr, BirExprKind, BirImport, BirStmt, BirStmtKind, BirType, BorrowMode,
+    };
     use bag_span::{FileId, Span};
 
     #[test]

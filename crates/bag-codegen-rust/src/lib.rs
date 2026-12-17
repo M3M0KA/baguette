@@ -1,4 +1,4 @@
-//! Rust code generator consuming BIR (Lane E).
+//! Rust code generator consuming BIR.
 //!
 //! Writes emitted Rust directly into a pre-sized `String` buffer without a `syn`/`quote`
 //! round-trip and records generated-line to `.bag` [`Span`] mappings for `bag-diagmap`.
@@ -144,7 +144,10 @@ mod tests {
         assert!(out.rust_source.contains("pub trait Greeter {"));
         assert!(out.rust_source.contains("impl Greeter for Dog {"));
         // Trait impl method must NOT have `pub fn` and must NOT be emitted twice.
-        assert_eq!(out.rust_source.matches("fn speak(&self) -> String").count(), 2); // 1 in trait + 1 in impl
+        assert_eq!(
+            out.rust_source.matches("fn speak(&self) -> String").count(),
+            2
+        ); // 1 in trait + 1 in impl
         assert!(!out.rust_source.contains("pub fn speak("));
         assert_eq!(out.span_map.len(), 1);
         assert_eq!(out.span_map[0].bag_span, Span::new(FileId(0), 10, 25));
@@ -288,7 +291,10 @@ mod tests {
         let mut mb = ModuleBuilder::new("async_demo", FileId(0));
 
         // pub async def helper(x: i32) -> i32 { return x; }
-        let mut h = mb.start_fn("helper", BirType::I32).set_pub(true).set_async(true);
+        let mut h = mb
+            .start_fn("helper", BirType::I32)
+            .set_pub(true)
+            .set_async(true);
         let x = h.add_param("x", BirType::I32, BorrowMode::Owned);
         h.stmt_return(Some(expr_copy(expr_local(x, BirType::I32))));
         let helper_id = mb.push_fn(h.build());
@@ -319,7 +325,9 @@ mod tests {
         };
         let out_builtin = emit_rust(&module, &builtin_cfg, &mut diags);
         assert!(!diags.has_errors());
-        assert!(out_builtin.rust_source.contains("pub async fn helper(x: i32) -> i32"));
+        assert!(out_builtin
+            .rust_source
+            .contains("pub async fn helper(x: i32) -> i32"));
         assert!(out_builtin.rust_source.contains("(helper(42)).await"));
         assert!(out_builtin.rust_source.contains("fn main() {"));
         assert!(out_builtin
@@ -337,6 +345,8 @@ mod tests {
         assert!(!diags.has_errors());
         assert!(out_tokio.rust_source.contains("#[tokio::main]"));
         assert!(out_tokio.rust_source.contains("async fn main() {"));
-        assert!(!out_tokio.rust_source.contains("bag_std::async_rt::block_on"));
+        assert!(!out_tokio
+            .rust_source
+            .contains("bag_std::async_rt::block_on"));
     }
 }
