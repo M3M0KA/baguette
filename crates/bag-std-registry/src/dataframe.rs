@@ -1,4 +1,4 @@
-//! domain registry: `std.dataframe`
+//! Runtime implementation of `std.dataframe`: domain registry: `std.dataframe`
 //! (`DataFrame`, `Series`, `Row`, `GroupBy`, joins, CSV/JSON I/O).
 
 use bag_bir::{BirType, BorrowMode};
@@ -7,7 +7,7 @@ use crate::{
     ty_fn, ty_named, StdMethodSpec, StdModuleSpec, StdOpKind, StdOpSpec, StdParamSpec, StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by .
+/// Returns domain module specifications owned by `dataframe` module.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_dataframe()]
 }
@@ -379,7 +379,10 @@ fn register_dataframe() -> StdModuleSpec {
         static_method_path(
             "from_series",
             "bag_std::dataframe::dataframe_from_series_owned",
-            vec![StdParamSpec::owned("cols", BirType::list(series_ty.clone()))],
+            vec![StdParamSpec::owned(
+                "cols",
+                BirType::list(series_ty.clone()),
+            )],
             df_ty.clone(),
             Some(csv_err.clone()),
         ),

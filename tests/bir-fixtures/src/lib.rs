@@ -265,7 +265,10 @@ pub fn enum_match_module() -> BirModule {
 
     area_fn.push_stmt(BirStmt::new(
         BirStmtKind::Match {
-            scrutinee: expr_local(s_param, BirType::borrowed(BorrowMode::SharedRef, shape_ty.clone())),
+            scrutinee: expr_local(
+                s_param,
+                BirType::borrowed(BorrowMode::SharedRef, shape_ty.clone()),
+            ),
             arms: vec![
                 BirMatchArm {
                     pattern: BirPattern::Variant {
@@ -396,11 +399,26 @@ pub fn enum_match_module() -> BirModule {
         BirBinOp::Add,
         expr_binary(
             BirBinOp::Add,
-            expr_call_fn(area_id, "area", vec![expr_borrow(expr_local(r, shape_ty.clone()))], BirType::I32),
-            expr_call_fn(area_id, "area", vec![expr_borrow(expr_local(sq, shape_ty.clone()))], BirType::I32),
+            expr_call_fn(
+                area_id,
+                "area",
+                vec![expr_borrow(expr_local(r, shape_ty.clone()))],
+                BirType::I32,
+            ),
+            expr_call_fn(
+                area_id,
+                "area",
+                vec![expr_borrow(expr_local(sq, shape_ty.clone()))],
+                BirType::I32,
+            ),
             BirType::I32,
         ),
-        expr_call_fn(area_id, "area", vec![expr_borrow(expr_local(pt, shape_ty))], BirType::I32),
+        expr_call_fn(
+            area_id,
+            "area",
+            vec![expr_borrow(expr_local(pt, shape_ty))],
+            BirType::I32,
+        ),
         BirType::I32,
     );
     main_fn.stmt_expr(expr_call_builtin("print", vec![total], BirType::Unit));
@@ -433,7 +451,12 @@ pub fn auto_clone_module() -> BirModule {
         BirType::Str,
         Span::dummy(),
     );
-    main_fn.stmt_expr(expr_call_fn(consume_id, "consume", vec![cloned], BirType::Unit));
+    main_fn.stmt_expr(expr_call_fn(
+        consume_id,
+        "consume",
+        vec![cloned],
+        BirType::Unit,
+    ));
     main_fn.stmt_expr(expr_call_fn(
         consume_id,
         "consume",
@@ -555,7 +578,11 @@ pub fn recursive_box_list_module() -> BirModule {
                 ("val".into(), expr_i32(30)),
                 (
                     "next".into(),
-                    BirExpr::new(BirExprKind::Lit(BirLit::None), next_ty.clone(), Span::dummy()),
+                    BirExpr::new(
+                        BirExprKind::Lit(BirLit::None),
+                        next_ty.clone(),
+                        Span::dummy(),
+                    ),
                 ),
             ],
         },
@@ -931,7 +958,10 @@ pub fn method_len_i32_module() -> BirModule {
     str_len_fn.stmt_return(Some(BirExpr::new(
         BirExprKind::Call {
             callee: BirCallee::Method {
-                receiver: Box::new(expr_local(s, BirType::borrowed(BorrowMode::SharedRef, BirType::Str))),
+                receiver: Box::new(expr_local(
+                    s,
+                    BirType::borrowed(BorrowMode::SharedRef, BirType::Str),
+                )),
                 name: "len".into(),
             },
             type_args: Vec::new(),

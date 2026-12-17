@@ -30,10 +30,16 @@ macro_rules! define_bag_error {
 }
 
 define_bag_error!(IoError, "Runtime I/O error exposed to Baguette programs.");
-define_bag_error!(ParseError, "Runtime parsing error (integers, floats, formats).");
+define_bag_error!(
+    ParseError,
+    "Runtime parsing error (integers, floats, formats)."
+);
 define_bag_error!(JsonError, "JSON parsing or serialization error.");
 define_bag_error!(NetError, "Networking / socket error.");
-define_bag_error!(RegexError, "Regular expression compilation or matching error.");
+define_bag_error!(
+    RegexError,
+    "Regular expression compilation or matching error."
+);
 define_bag_error!(HttpError, "HTTP client or server error.");
 define_bag_error!(ProcessError, "Subprocess spawning or execution error.");
 define_bag_error!(CsvError, "CSV parsing or formatting error.");

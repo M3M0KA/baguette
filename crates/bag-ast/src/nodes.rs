@@ -76,7 +76,9 @@ pub enum ItemKind {
     TypeAlias(TypeAliasDecl),
     Const(ConstDecl),
     Import(ImportDecl),
-    InlineRust { code: Symbol },
+    InlineRust {
+        code: Symbol,
+    },
     /// Parser error-recovery placeholder.
     Error,
 }

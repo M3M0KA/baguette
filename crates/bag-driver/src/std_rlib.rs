@@ -77,8 +77,8 @@ fn rustc_version_fingerprint() -> &'static str {
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let entries = fs::read_dir(dir)
-        .map_err(|e| format!("failed to read `{}`: {e}", dir.display()))?;
+    let entries =
+        fs::read_dir(dir).map_err(|e| format!("failed to read `{}`: {e}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("dir entry error in `{}`: {e}", dir.display()))?;
         let path = entry.path();
@@ -112,8 +112,8 @@ pub fn hash_bag_std_sources(src_dir: &Path, release: bool) -> Result<u64, String
             .replace('\\', "/");
         blob.extend_from_slice(rel.as_bytes());
         blob.push(0xfe);
-        let bytes = fs::read(&file)
-            .map_err(|e| format!("failed to read `{}`: {e}", file.display()))?;
+        let bytes =
+            fs::read(&file).map_err(|e| format!("failed to read `{}`: {e}", file.display()))?;
         blob.extend_from_slice(&bytes);
         blob.push(0xff);
     }

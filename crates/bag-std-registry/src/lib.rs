@@ -125,7 +125,7 @@ pub struct StdConstSpec {
     pub ty: BirType,
 }
 
-/// Operator kinds supported for declarative stdlib operator overloading (M7-0).
+/// Operator kinds supported for declarative stdlib operator overloading .
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum StdOpKind {
     Add,
@@ -163,9 +163,7 @@ pub struct StdOpSpec {
 
 /// Normalizes a [`StdOpSpec::rust_fn`] path into a canonical `bag_std::...` Rust path.
 pub fn canonical_op_rust_path(rust_fn: &str) -> String {
-    if rust_fn.starts_with("bag_std::")
-        || rust_fn.starts_with("::")
-        || rust_fn.starts_with("std::")
+    if rust_fn.starts_with("bag_std::") || rust_fn.starts_with("::") || rust_fn.starts_with("std::")
     {
         rust_fn.to_owned()
     } else {
@@ -341,7 +339,11 @@ impl StdRegistry {
                 existing.rust_module = incoming.rust_module;
             }
             for incoming_ty in incoming.types {
-                if let Some(et) = existing.types.iter_mut().find(|t| t.name == incoming_ty.name) {
+                if let Some(et) = existing
+                    .types
+                    .iter_mut()
+                    .find(|t| t.name == incoming_ty.name)
+                {
                     merge_type_spec(et, incoming_ty);
                 } else {
                     existing.types.push(incoming_ty);
@@ -635,16 +637,9 @@ fn bir_type_matches_pattern(pattern: &BirType, actual: &BirType) -> bool {
             bir_type_matches_pattern(p, a)
         }
         (BirType::Future(p), BirType::Future(a)) => bir_type_matches_pattern(p, a),
-        (
-            BirType::Dict {
-                key: pk,
-                value: pv,
-            },
-            BirType::Dict {
-                key: ak,
-                value: av,
-            },
-        ) => bir_type_matches_pattern(pk, ak) && bir_type_matches_pattern(pv, av),
+        (BirType::Dict { key: pk, value: pv }, BirType::Dict { key: ak, value: av }) => {
+            bir_type_matches_pattern(pk, ak) && bir_type_matches_pattern(pv, av)
+        }
         (BirType::Tuple(ps), BirType::Tuple(as_)) => {
             ps.len() == as_.len()
                 && ps
@@ -691,7 +686,11 @@ fn merge_type_spec(existing: &mut StdTypeSpec, incoming: StdTypeSpec) {
         }
     }
     for sm in incoming.static_methods {
-        if let Some(em) = existing.static_methods.iter_mut().find(|x| x.name == sm.name) {
+        if let Some(em) = existing
+            .static_methods
+            .iter_mut()
+            .find(|x| x.name == sm.name)
+        {
             *em = sm;
         } else {
             existing.static_methods.push(sm);
@@ -962,9 +961,7 @@ mod tests {
             .expect("unary Neg");
         assert_eq!(neg.rust_fn, "test::vec_neg");
 
-        let idx = reg
-            .find_index_op(&arr_ty, &BirType::I32)
-            .expect("Index op");
+        let idx = reg.find_index_op(&arr_ty, &BirType::I32).expect("Index op");
         assert_eq!(idx.rust_fn, "test::vec_get");
         assert_eq!(idx.ret_ty, BirType::F64);
 
@@ -973,9 +970,6 @@ mod tests {
             .expect("canonical path lookup");
         assert_eq!(by_path.rust_fn, "test::scalar_mul_vec");
 
-        assert_eq!(
-            reg.find_type("TaskLike").unwrap().future_output,
-            Some(t)
-        );
+        assert_eq!(reg.find_type("TaskLike").unwrap().future_output, Some(t));
     }
 }

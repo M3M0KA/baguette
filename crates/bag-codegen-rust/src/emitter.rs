@@ -38,11 +38,7 @@ impl<'a> FnCtx<'a> {
         for local in &func.locals {
             *counts.entry(local.name.as_str()).or_insert(0) += 1;
         }
-        let self_local = func
-            .params
-            .iter()
-            .find(|p| p.is_self)
-            .map(|p| p.local);
+        let self_local = func.params.iter().find(|p| p.is_self).map(|p| p.local);
 
         let mut local_names = HashMap::with_capacity(func.locals.len());
         for local in &func.locals {
@@ -770,8 +766,8 @@ impl<'a> Emitter<'a> {
     }
 
     fn emit_param(&mut self, p: &BirParam, ctx: Option<&FnCtx<'_>>, in_trait_or_trait_impl: bool) {
-        let is_owned_mut = p.borrow == BorrowMode::Owned
-            && ctx.is_some_and(|c| c.local_is_mut(p.local));
+        let is_owned_mut =
+            p.borrow == BorrowMode::Owned && ctx.is_some_and(|c| c.local_is_mut(p.local));
         if p.is_self {
             match p.borrow {
                 BorrowMode::Owned => {
@@ -1217,10 +1213,9 @@ impl<'a> Emitter<'a> {
                     match expr_opt {
                         None => self.writeln("return Result::Ok(());"),
                         Some(expr) => {
-                            let already_result = matches!(
-                                expr.kind,
-                                BirExprKind::Ok(_) | BirExprKind::Err(_)
-                            ) || matches!(expr.ty, BirType::Result { .. });
+                            let already_result =
+                                matches!(expr.kind, BirExprKind::Ok(_) | BirExprKind::Err(_))
+                                    || matches!(expr.ty, BirType::Result { .. });
                             if already_result {
                                 self.write("return ");
                                 self.emit_expr(expr, ctx, 0);
@@ -1746,7 +1741,9 @@ impl<'a> Emitter<'a> {
                 self.emit_receiver(inner, ctx);
                 self.write(".clone()");
             }
-            BirExprKind::WrapPtr { kind, expr: inner, .. } => match kind {
+            BirExprKind::WrapPtr {
+                kind, expr: inner, ..
+            } => match kind {
                 SmartPtrKind::None => self.emit_expr(inner, ctx, min_prec),
                 SmartPtrKind::Box => {
                     self.write("Box::new(");
@@ -2511,10 +2508,11 @@ impl<'a> Emitter<'a> {
         match callee {
             BirCallee::Fn(id, name) => {
                 self.write(&sanitize_ident(name));
-                let callee_has_fn_param = self
-                    .module
-                    .function(*id)
-                    .is_some_and(|f| f.params.iter().any(|p| matches!(p.ty, BirType::FnPtr { .. })));
+                let callee_has_fn_param = self.module.function(*id).is_some_and(|f| {
+                    f.params
+                        .iter()
+                        .any(|p| matches!(p.ty, BirType::FnPtr { .. }))
+                });
                 if !callee_has_fn_param {
                     self.emit_turbofish(type_args);
                 }
@@ -2635,10 +2633,9 @@ impl<'a> Emitter<'a> {
                         }
                         for (i, a) in args.iter().enumerate() {
                             self.write(", ");
-                            let want_str_ref = mspec
-                                .params
-                                .get(i)
-                                .is_some_and(|p| p.ty == BirType::Str && p.mode == BorrowMode::SharedRef);
+                            let want_str_ref = mspec.params.get(i).is_some_and(|p| {
+                                p.ty == BirType::Str && p.mode == BorrowMode::SharedRef
+                            });
                             if want_str_ref {
                                 self.emit_as_str_ref(a, ctx);
                             } else {
@@ -2657,10 +2654,9 @@ impl<'a> Emitter<'a> {
                         if i > 0 {
                             self.write(", ");
                         }
-                        let want_str_ref = mspec
-                            .params
-                            .get(i)
-                            .is_some_and(|p| p.ty == BirType::Str && p.mode == BorrowMode::SharedRef);
+                        let want_str_ref = mspec.params.get(i).is_some_and(|p| {
+                            p.ty == BirType::Str && p.mode == BorrowMode::SharedRef
+                        });
                         if want_str_ref {
                             self.emit_as_str_ref(a, ctx);
                         } else {
@@ -2672,8 +2668,10 @@ impl<'a> Emitter<'a> {
                 }
                 if name == "len" && args.is_empty() && is_len_collection_type(&receiver.ty) {
                     self.write("bag_len(");
-                    if matches!(receiver.kind, BirExprKind::Borrow(_) | BirExprKind::MutBorrow(_))
-                    {
+                    if matches!(
+                        receiver.kind,
+                        BirExprKind::Borrow(_) | BirExprKind::MutBorrow(_)
+                    ) {
                         self.emit_expr(receiver, ctx, 0);
                     } else if matches!(receiver.kind, BirExprKind::UnwrapPtr { .. }) {
                         self.write("&*");
@@ -3033,12 +3031,9 @@ fn binop_prec(op: BirBinOp) -> u8 {
     match op {
         BirBinOp::Or => 2,
         BirBinOp::And => 3,
-        BirBinOp::Eq
-        | BirBinOp::Ne
-        | BirBinOp::Lt
-        | BirBinOp::Le
-        | BirBinOp::Gt
-        | BirBinOp::Ge => 4,
+        BirBinOp::Eq | BirBinOp::Ne | BirBinOp::Lt | BirBinOp::Le | BirBinOp::Gt | BirBinOp::Ge => {
+            4
+        }
         BirBinOp::BitOr => 5,
         BirBinOp::BitXor => 6,
         BirBinOp::BitAnd => 7,
@@ -3151,9 +3146,7 @@ fn expr_local_id(expr: &BirExpr) -> Option<LocalId> {
 
 fn expr_has_control_flow(expr: &BirExpr) -> bool {
     match &expr.kind {
-        BirExprKind::TryPropagate(_)
-        | BirExprKind::Await { .. }
-        | BirExprKind::Raise(_) => true,
+        BirExprKind::TryPropagate(_) | BirExprKind::Await { .. } | BirExprKind::Raise(_) => true,
         BirExprKind::Unary { operand, .. }
         | BirExprKind::Cast { expr: operand, .. }
         | BirExprKind::Field { base: operand, .. }
@@ -3208,9 +3201,9 @@ fn expr_has_control_flow(expr: &BirExpr) -> bool {
                 || expr_has_control_flow(then_expr)
                 || expr_has_control_flow(else_expr)
         }
-        BirExprKind::Block { .. }
-        | BirExprKind::Spawn { .. }
-        | BirExprKind::UnsafeBlock { .. } => true,
+        BirExprKind::Block { .. } | BirExprKind::Spawn { .. } | BirExprKind::UnsafeBlock { .. } => {
+            true
+        }
         BirExprKind::Closure { .. } => true,
         BirExprKind::Lit(_)
         | BirExprKind::Local(_)
@@ -3502,7 +3495,9 @@ impl Emitter<'_> {
                 .all(|f| f.name.is_empty() || f.name.chars().all(|c| c.is_ascii_digit()));
             if is_tuple {
                 self.write_indent();
-                self.writeln("let __elems = bag_std::json_traits::parse_json_array_elements(__raw)?;");
+                self.writeln(
+                    "let __elems = bag_std::json_traits::parse_json_array_elements(__raw)?;",
+                );
                 self.write_indent();
                 let _ = writeln!(
                     self.buf,
@@ -3555,7 +3550,9 @@ impl Emitter<'_> {
             self.writeln("}");
         }
         self.write_indent();
-        self.writeln("Result::Err(bag_std::errors::JsonError::new(\"unknown enum variant in JSON\"))");
+        self.writeln(
+            "Result::Err(bag_std::errors::JsonError::new(\"unknown enum variant in JSON\"))",
+        );
         self.indent -= 1;
         self.write_indent();
         self.writeln("}");
@@ -3595,7 +3592,11 @@ fn is_bir_type_json_compatible(
         BirType::Dict { key, value } => {
             **key == BirType::Str && is_bir_type_json_compatible(value, module, visited)
         }
-        BirType::Struct { id, name, type_args } => {
+        BirType::Struct {
+            id,
+            name,
+            type_args,
+        } => {
             if !type_args.is_empty() {
                 return false;
             }
@@ -3609,7 +3610,11 @@ fn is_bir_type_json_compatible(
                         .all(|f| is_bir_type_json_compatible(&f.ty, module, visited))
             })
         }
-        BirType::Enum { id, name, type_args } => {
+        BirType::Enum {
+            id,
+            name,
+            type_args,
+        } => {
             if !type_args.is_empty() {
                 return false;
             }
@@ -3698,8 +3703,8 @@ fn sanitize_ident(name: &str) -> String {
         | "extern" | "false" | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match"
         | "mod" | "move" | "mut" | "pub" | "ref" | "return" | "static" | "struct" | "trait"
         | "true" | "type" | "unsafe" | "use" | "where" | "while" | "abstract" | "become"
-        | "box" | "do" | "final" | "macro" | "override" | "priv" | "try" | "typeof"
-        | "unsized" | "virtual" | "yield" => format!("r#{name}"),
+        | "box" | "do" | "final" | "macro" | "override" | "priv" | "try" | "typeof" | "unsized"
+        | "virtual" | "yield" => format!("r#{name}"),
         "self" | "Self" | "super" | "crate" => format!("{name}_"),
         _ => name.to_owned(),
     }

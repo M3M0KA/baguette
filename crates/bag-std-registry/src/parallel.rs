@@ -1,8 +1,8 @@
-//! domain registry: `std.parallel` scoped thread-pool data parallelism.
+//! Runtime implementation of `std.parallel`: domain registry: `std.parallel` scoped thread-pool data parallelism.
 //!
 //! Registers `num_threads`, `par_map`, `par_filter`, `par_reduce`, `par_map_reduce`,
 //! `par_for_each`, `par_sort`, `par_sum_int`, `par_sum_f64`, `par_any`, `par_all`,
-//! and `par_range_sum`.
+//! Runtime implementation of `std.parallel`: and `par_range_sum`.
 
 use bag_bir::BirType;
 
@@ -25,7 +25,7 @@ fn fn_spec(
     }
 }
 
-/// Returns domain module specifications owned by .
+/// Returns domain module specifications owned by `parallel` module.
 pub fn register() -> Vec<StdModuleSpec> {
     let t = ty_param(0, "T");
     let u = ty_param(1, "U");
@@ -40,7 +40,13 @@ pub fn register() -> Vec<StdModuleSpec> {
         rust_module: "bag_std::parallel".to_owned(),
         types: Vec::new(),
         functions: vec![
-            fn_spec("num_threads", "num_threads", Vec::new(), Vec::new(), BirType::I32),
+            fn_spec(
+                "num_threads",
+                "num_threads",
+                Vec::new(),
+                Vec::new(),
+                BirType::I32,
+            ),
             fn_spec(
                 "par_map",
                 "par_map",

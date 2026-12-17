@@ -437,10 +437,7 @@ pub enum BirCallee {
 #[derive(Clone, Debug, PartialEq)]
 pub enum BirFormatPart {
     Literal(String),
-    Expr {
-        expr: BirExpr,
-        spec: Option<String>,
-    },
+    Expr { expr: BirExpr, spec: Option<String> },
 }
 
 /// Typed expression node in BIR.

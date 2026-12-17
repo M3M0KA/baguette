@@ -13,8 +13,8 @@ use bag_span::Span;
 
 use crate::{
     builtin_arg_mode, emit_lint, is_shared_handle_ptr, peel_type, root_expr_local,
-    root_place_local, stdlib_external_arg_modes, stdlib_method_arg_modes,
-    strip_ownership_wrappers, OwnershipConfig,
+    root_place_local, stdlib_external_arg_modes, stdlib_method_arg_modes, strip_ownership_wrappers,
+    OwnershipConfig,
 };
 
 /// Read-only snapshot of module-level function/method borrow modes and Copy-ness, allowing us to
@@ -118,7 +118,9 @@ impl ModuleSigTable {
 
     fn resolve_method(&self, receiver_ty: &BirType, name: &str) -> Option<FnId> {
         match peel_type(receiver_ty) {
-            BirType::Struct { id, name: sname, .. } => self
+            BirType::Struct {
+                id, name: sname, ..
+            } => self
                 .struct_methods
                 .get(id)
                 .and_then(|m| m.get(name).copied())
@@ -127,7 +129,9 @@ impl ModuleSigTable {
                         .get(sname)
                         .and_then(|m| m.get(name).copied())
                 }),
-            BirType::Enum { id, name: ename, .. } => self
+            BirType::Enum {
+                id, name: ename, ..
+            } => self
                 .enum_methods
                 .get(id)
                 .and_then(|m| m.get(name).copied())
@@ -222,12 +226,7 @@ impl<'a> FnRewriter<'a> {
             .map(|l| (l.id, (l.name.clone(), l.ty.clone(), l.ptr)))
             .collect();
         let param_modes = func.params.iter().map(|p| (p.local, p.borrow)).collect();
-        let next_local_id = func
-            .locals
-            .iter()
-            .map(|l| l.id.0 + 1)
-            .max()
-            .unwrap_or(0);
+        let next_local_id = func.locals.iter().map(|l| l.id.0 + 1).max().unwrap_or(0);
 
         Self {
             sigs,
@@ -256,8 +255,7 @@ impl<'a> FnRewriter<'a> {
             BirType::SmartPtr { kind, .. } => *kind,
             _ => SmartPtrKind::None,
         };
-        self.local_info
-            .insert(id, (name.clone(), ty.clone(), ptr));
+        self.local_info.insert(id, (name.clone(), ty.clone(), ptr));
         self.extra_locals.push(BirLocal {
             id,
             name,
@@ -504,8 +502,8 @@ impl<'a> FnRewriter<'a> {
                 } else if let BirExprKind::Local(lid) = iter_inner.kind {
                     let is_copy_iter = self.is_copy(&iter_inner.ty);
                     let already_ref = self.local_borrow_mode(lid) != BorrowMode::Owned;
-                    let live_or_outer = live_after.contains(&lid)
-                        || self.loop_outer_locals.contains(&lid);
+                    let live_or_outer =
+                        live_after.contains(&lid) || self.loop_outer_locals.contains(&lid);
                     if !is_copy_iter && already_ref {
                         already_ref_iter = true;
                         BorrowMode::Owned
@@ -693,9 +691,7 @@ impl<'a> FnRewriter<'a> {
         // Avoid double-wrapping already-explicit `Clone`, `WrapPtr`, `UnwrapPtr`, `Copy`, `Move`,
         // `Borrow`, `MutBorrow` while still rewriting their inner expressions cleanly.
         match &mut expr.kind {
-            BirExprKind::Lit(_)
-            | BirExprKind::ExternalPath(_)
-            | BirExprKind::InlineRust { .. } => {
+            BirExprKind::Lit(_) | BirExprKind::ExternalPath(_) | BirExprKind::InlineRust { .. } => {
                 if expected == BorrowMode::MutRef
                     || (expected == BorrowMode::SharedRef && !self.is_copy(&expr.ty))
                 {
@@ -1033,16 +1029,18 @@ impl<'a> FnRewriter<'a> {
                     self.rewrite_cmp_operand(rhs, live, hoisted);
                     self.rewrite_cmp_operand(lhs, live, hoisted);
                 } else {
-                    let rhs_mode = if self.is_copy(&rhs.ty) || matches!(rhs.ty, BirType::TypeParam { .. }) {
-                        BorrowMode::Owned
-                    } else {
-                        BorrowMode::SharedRef
-                    };
-                    let lhs_mode = if self.is_copy(&lhs.ty) || matches!(lhs.ty, BirType::TypeParam { .. }) {
-                        BorrowMode::Owned
-                    } else {
-                        BorrowMode::SharedRef
-                    };
+                    let rhs_mode =
+                        if self.is_copy(&rhs.ty) || matches!(rhs.ty, BirType::TypeParam { .. }) {
+                            BorrowMode::Owned
+                        } else {
+                            BorrowMode::SharedRef
+                        };
+                    let lhs_mode =
+                        if self.is_copy(&lhs.ty) || matches!(lhs.ty, BirType::TypeParam { .. }) {
+                            BorrowMode::Owned
+                        } else {
+                            BorrowMode::SharedRef
+                        };
                     // Right-to-left evaluation order!
                     self.rewrite_expr(rhs, rhs_mode, live, hoisted);
                     self.rewrite_expr(lhs, lhs_mode, live, hoisted);
@@ -1095,7 +1093,11 @@ impl<'a> FnRewriter<'a> {
                     BorrowMode::Owned if field_copy => {
                         let inner = std::mem::replace(
                             expr,
-                            BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
+                            BirExpr::new(
+                                BirExprKind::Lit(bag_bir::BirLit::Unit),
+                                BirType::Unit,
+                                span,
+                            ),
                         );
                         *expr = BirExpr::new(BirExprKind::Copy(Box::new(inner)), field_ty, span);
                     }
@@ -1110,7 +1112,11 @@ impl<'a> FnRewriter<'a> {
                             });
                         let inner = std::mem::replace(
                             expr,
-                            BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
+                            BirExpr::new(
+                                BirExprKind::Lit(bag_bir::BirLit::Unit),
+                                BirType::Unit,
+                                span,
+                            ),
                         );
                         if must_clone {
                             let name = base_root
@@ -1130,13 +1136,18 @@ impl<'a> FnRewriter<'a> {
                                 span,
                             );
                         } else {
-                            *expr = BirExpr::new(BirExprKind::Move(Box::new(inner)), field_ty, span);
+                            *expr =
+                                BirExpr::new(BirExprKind::Move(Box::new(inner)), field_ty, span);
                         }
                     }
                     BorrowMode::SharedRef if !field_copy => {
                         let inner = std::mem::replace(
                             expr,
-                            BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
+                            BirExpr::new(
+                                BirExprKind::Lit(bag_bir::BirLit::Unit),
+                                BirType::Unit,
+                                span,
+                            ),
                         );
                         *expr = BirExpr::new(
                             BirExprKind::Borrow(Box::new(inner)),
@@ -1147,7 +1158,11 @@ impl<'a> FnRewriter<'a> {
                     BorrowMode::MutRef => {
                         let inner = std::mem::replace(
                             expr,
-                            BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
+                            BirExpr::new(
+                                BirExprKind::Lit(bag_bir::BirLit::Unit),
+                                BirType::Unit,
+                                span,
+                            ),
                         );
                         *expr = BirExpr::new(
                             BirExprKind::MutBorrow(Box::new(inner)),
@@ -1158,7 +1173,11 @@ impl<'a> FnRewriter<'a> {
                     BorrowMode::SharedRef => {
                         let inner = std::mem::replace(
                             expr,
-                            BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
+                            BirExpr::new(
+                                BirExprKind::Lit(bag_bir::BirLit::Unit),
+                                BirType::Unit,
+                                span,
+                            ),
                         );
                         *expr = BirExpr::new(BirExprKind::Copy(Box::new(inner)), field_ty, span);
                     }
@@ -1180,7 +1199,11 @@ impl<'a> FnRewriter<'a> {
                     BorrowMode::Owned if elem_copy => {
                         let inner = std::mem::replace(
                             expr,
-                            BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
+                            BirExpr::new(
+                                BirExprKind::Lit(bag_bir::BirLit::Unit),
+                                BirType::Unit,
+                                span,
+                            ),
                         );
                         *expr = BirExpr::new(BirExprKind::Copy(Box::new(inner)), elem_ty, span);
                     }
@@ -1197,7 +1220,11 @@ impl<'a> FnRewriter<'a> {
                         );
                         let inner = std::mem::replace(
                             expr,
-                            BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
+                            BirExpr::new(
+                                BirExprKind::Lit(bag_bir::BirLit::Unit),
+                                BirType::Unit,
+                                span,
+                            ),
                         );
                         *expr = BirExpr::new(
                             BirExprKind::Clone {
@@ -1211,7 +1238,11 @@ impl<'a> FnRewriter<'a> {
                     BorrowMode::SharedRef if !elem_copy => {
                         let inner = std::mem::replace(
                             expr,
-                            BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
+                            BirExpr::new(
+                                BirExprKind::Lit(bag_bir::BirLit::Unit),
+                                BirType::Unit,
+                                span,
+                            ),
                         );
                         *expr = BirExpr::new(
                             BirExprKind::Borrow(Box::new(inner)),
@@ -1222,7 +1253,11 @@ impl<'a> FnRewriter<'a> {
                     BorrowMode::MutRef => {
                         let inner = std::mem::replace(
                             expr,
-                            BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
+                            BirExpr::new(
+                                BirExprKind::Lit(bag_bir::BirLit::Unit),
+                                BirType::Unit,
+                                span,
+                            ),
                         );
                         *expr = BirExpr::new(
                             BirExprKind::MutBorrow(Box::new(inner)),
@@ -1233,7 +1268,11 @@ impl<'a> FnRewriter<'a> {
                     BorrowMode::SharedRef => {
                         let inner = std::mem::replace(
                             expr,
-                            BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, span),
+                            BirExpr::new(
+                                BirExprKind::Lit(bag_bir::BirLit::Unit),
+                                BirType::Unit,
+                                span,
+                            ),
                         );
                         *expr = BirExpr::new(BirExprKind::Copy(Box::new(inner)), elem_ty, span);
                     }
@@ -1342,7 +1381,10 @@ impl<'a> FnRewriter<'a> {
                 let ams = args
                     .iter()
                     .enumerate()
-                    .map(|(i, _)| ms.and_then(|v| v.get(i).copied()).unwrap_or(BorrowMode::Owned))
+                    .map(|(i, _)| {
+                        ms.and_then(|v| v.get(i).copied())
+                            .unwrap_or(BorrowMode::Owned)
+                    })
                     .collect();
                 (None, ams)
             }
@@ -1490,7 +1532,11 @@ impl<'a> FnRewriter<'a> {
 
                 let mut orig = std::mem::replace(
                     arg_expr,
-                    BirExpr::new(BirExprKind::Lit(bag_bir::BirLit::Unit), BirType::Unit, arg_span),
+                    BirExpr::new(
+                        BirExprKind::Lit(bag_bir::BirLit::Unit),
+                        BirType::Unit,
+                        arg_span,
+                    ),
                 );
                 // Mark any subreads in `orig` live (without moving `orig`).
                 self.mark_expr_subreads(&mut orig, live, hoisted);
@@ -1660,11 +1706,7 @@ impl<'a> FnRewriter<'a> {
     }
 }
 
-fn collect_pattern_binds_mut(
-    pat: &mut BirPattern,
-    borrow_scrut: bool,
-    out: &mut Vec<LocalId>,
-) {
+fn collect_pattern_binds_mut(pat: &mut BirPattern, borrow_scrut: bool, out: &mut Vec<LocalId>) {
     match pat {
         BirPattern::Bind { local, mode } => {
             *mode = if borrow_scrut {
@@ -1929,9 +1971,7 @@ fn collect_expr_reads(expr: &BirExpr, out: &mut HashSet<LocalId>) {
             collect_stmts_reads(body, out);
         }
         BirExprKind::Closure { body, .. } => collect_expr_reads(body, out),
-        BirExprKind::Lit(_)
-        | BirExprKind::ExternalPath(_)
-        | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Lit(_) | BirExprKind::ExternalPath(_) | BirExprKind::InlineRust { .. } => {}
     }
 }
 
@@ -1953,7 +1993,9 @@ fn remap_place_locals(place: &mut BirPlace, map: &HashMap<LocalId, LocalId>) {
 fn remap_stmts_locals(stmts: &mut [BirStmt], map: &HashMap<LocalId, LocalId>) {
     for stmt in stmts {
         match &mut stmt.kind {
-            BirStmtKind::Let { value, .. } | BirStmtKind::Expr(value) | BirStmtKind::Raise(value) => {
+            BirStmtKind::Let { value, .. }
+            | BirStmtKind::Expr(value)
+            | BirStmtKind::Raise(value) => {
                 remap_expr_locals(value, map);
             }
             BirStmtKind::Assign { target, value }
@@ -2111,8 +2153,6 @@ fn remap_expr_locals(expr: &mut BirExpr, map: &HashMap<LocalId, LocalId>) {
             remap_stmts_locals(body, map);
         }
         BirExprKind::Closure { body, .. } => remap_expr_locals(body, map),
-        BirExprKind::Lit(_)
-        | BirExprKind::ExternalPath(_)
-        | BirExprKind::InlineRust { .. } => {}
+        BirExprKind::Lit(_) | BirExprKind::ExternalPath(_) | BirExprKind::InlineRust { .. } => {}
     }
 }

@@ -233,8 +233,8 @@ impl<'a> Parser<'a> {
             .get(self.pos..self.pos + 4)
             .ok_or_else(|| "incomplete \\uXXXX escape".to_owned())?;
         let s = std::str::from_utf8(slice).map_err(|_| "invalid \\uXXXX escape".to_owned())?;
-        let val = u16::from_str_radix(s, 16)
-            .map_err(|_| format!("invalid hex digits in \\u{s}"))?;
+        let val =
+            u16::from_str_radix(s, 16).map_err(|_| format!("invalid hex digits in \\u{s}"))?;
         self.pos += 4;
         Ok(val)
     }

@@ -1,4 +1,4 @@
-//! runtime implementations: `std.regex`, `std.rand`, `std.hash`,
+//! Runtime implementation of `std.text_util`: runtime implementations: `std.regex`, `std.rand`, `std.hash`,
 //! `std.encoding`, `std.cli`, `std.log`.
 
 pub mod regex {
@@ -42,7 +42,11 @@ pub mod regex {
             let hit = self.singles.contains(&ch)
                 || self.ranges.iter().any(|&(lo, hi)| ch >= lo && ch <= hi)
                 || self.shorthands.iter().any(|s| s.matches(ch));
-            if self.negated { !hit } else { hit }
+            if self.negated {
+                !hit
+            } else {
+                hit
+            }
         }
     }
 
@@ -232,7 +236,11 @@ pub mod regex {
                     break;
                 }
             }
-            if seen { Some(val) } else { None }
+            if seen {
+                Some(val)
+            } else {
+                None
+            }
         }
 
         fn parse_atom(&mut self) -> Result<Ast, RegexError> {
@@ -554,10 +562,7 @@ pub mod regex {
                                 };
                                 let mut outs = f.outs;
                                 outs.push(split);
-                                parts.push(Frag {
-                                    start: split,
-                                    outs,
-                                });
+                                parts.push(Frag { start: split, outs });
                             }
                         }
                     }
@@ -792,7 +797,13 @@ pub mod regex {
                                     visited: &mut visited,
                                     gen_id,
                                 };
-                                self.add_thread(*next, thread.start, pos + 1, chars.len(), &mut ctx);
+                                self.add_thread(
+                                    *next,
+                                    thread.start,
+                                    pos + 1,
+                                    chars.len(),
+                                    &mut ctx,
+                                );
                             }
                         }
                         NfaState::Any(next) => {
@@ -849,9 +860,8 @@ pub mod regex {
                                 }
                             }
                         }
-                        NfaState::Split(..)
-                        | NfaState::StartAnchor(_)
-                        | NfaState::EndAnchor(_) => {}
+                        NfaState::Split(..) | NfaState::StartAnchor(_) | NfaState::EndAnchor(_) => {
+                        }
                     }
                 }
 
@@ -1201,10 +1211,12 @@ pub mod encoding {
         }
         let mut out = Vec::with_capacity(bytes.len() / 2);
         for pair in bytes.chunks_exact(2) {
-            let hi = hex_val(pair[0])
-                .ok_or_else(|| ParseError::new(format!("invalid hex byte '{}'", pair[0] as char)))?;
-            let lo = hex_val(pair[1])
-                .ok_or_else(|| ParseError::new(format!("invalid hex byte '{}'", pair[1] as char)))?;
+            let hi = hex_val(pair[0]).ok_or_else(|| {
+                ParseError::new(format!("invalid hex byte '{}'", pair[0] as char))
+            })?;
+            let lo = hex_val(pair[1]).ok_or_else(|| {
+                ParseError::new(format!("invalid hex byte '{}'", pair[1] as char))
+            })?;
             out.push((hi << 4) | lo);
         }
         String::from_utf8(out).map_err(|e| ParseError::new(format!("invalid UTF-8 in hex: {e}")))
@@ -1256,8 +1268,10 @@ pub mod encoding {
         let num_chunks = bytes.len() / 4;
         for (idx, chunk) in bytes.chunks_exact(4).enumerate() {
             let is_last = idx + 1 == num_chunks;
-            let c0 = b64_val(chunk[0]).ok_or_else(|| ParseError::new("invalid base64 character"))?;
-            let c1 = b64_val(chunk[1]).ok_or_else(|| ParseError::new("invalid base64 character"))?;
+            let c0 =
+                b64_val(chunk[0]).ok_or_else(|| ParseError::new("invalid base64 character"))?;
+            let c1 =
+                b64_val(chunk[1]).ok_or_else(|| ParseError::new("invalid base64 character"))?;
 
             match (chunk[2], chunk[3]) {
                 (b'=', b'=') => {
@@ -1295,8 +1309,7 @@ pub mod encoding {
                 }
             }
         }
-        String::from_utf8(out)
-            .map_err(|e| ParseError::new(format!("invalid UTF-8 in base64: {e}")))
+        String::from_utf8(out).map_err(|e| ParseError::new(format!("invalid UTF-8 in base64: {e}")))
     }
 
     /// Percent-encodes `s` according to RFC 3986 unreserved characters.
@@ -1454,9 +1467,7 @@ pub mod cli {
                         explicit_options.insert(opt.name.clone());
                         values.insert(opt.name.clone(), val.clone());
                     } else {
-                        return Err(ParseError::new(format!(
-                            "unknown argument '--{long_part}'"
-                        )));
+                        return Err(ParseError::new(format!("unknown argument '--{long_part}'")));
                     }
                     i += 1;
                     continue;
@@ -1480,9 +1491,7 @@ pub mod cli {
                                 "flag '-{short_name}' does not take a value"
                             )));
                         } else {
-                            return Err(ParseError::new(format!(
-                                "unknown option '-{short_name}'"
-                            )));
+                            return Err(ParseError::new(format!("unknown option '-{short_name}'")));
                         }
                     } else if let Some(flag) = self
                         .flags

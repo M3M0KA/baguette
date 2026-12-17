@@ -154,7 +154,10 @@ fn translate_trait_message(raw: &str) -> String {
         let cleaned = normalize_rust_types(raw);
         format!("protocol or trait requirement not satisfied: {cleaned}")
     } else {
-        format!("protocol or trait requirement not satisfied: {}", normalize_rust_types(raw))
+        format!(
+            "protocol or trait requirement not satisfied: {}",
+            normalize_rust_types(raw)
+        )
     }
 }
 

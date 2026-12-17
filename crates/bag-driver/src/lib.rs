@@ -20,9 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bag_bir::{pretty_print, BagiInterface, BirFn, BirModule, SmartPtrKind};
-use bag_codegen_llvm::{
-    discover_llvm_tools, emit_llvm_ir, verify_llvm_ir, LlvmCodegenOptions,
-};
+use bag_codegen_llvm::{discover_llvm_tools, emit_llvm_ir, verify_llvm_ir, LlvmCodegenOptions};
 use bag_codegen_rust::CodegenOutput;
 use bag_diag::{codes, Diagnostic, DiagnosticBag, LintKind};
 use bag_diagmap::{map_rustc_json, SpanMapTable, SpanMapping};
@@ -158,9 +156,18 @@ pub fn compile_source(name: &str, source: &str, opts: &CompileOptions) -> Compil
     let parse_out = bag_parser::parse(file_id, source, &lex_out.tokens, &mut diagnostics);
     let module_name = module_name_from_path_str(name);
 
-    compile_from_parsed(sources, file_id, module_name, lex_out, parse_out, diagnostics, opts)
+    compile_from_parsed(
+        sources,
+        file_id,
+        module_name,
+        lex_out,
+        parse_out,
+        diagnostics,
+        opts,
+    )
 }
 
+/// Compiles a Baguette program from pre-lexed and pre-parsed AST and lexical output.
 pub(crate) fn compile_from_parsed(
     sources: SourceMap,
     file_id: FileId,
@@ -246,7 +253,7 @@ pub(crate) fn compile_from_parsed(
     }
 }
 
-fn check_project_style(
+pub(crate) fn check_project_style(
     file_id: FileId,
     lex_out: &bag_lexer::LexOutput,
     project_style: Option<BlockStyle>,
@@ -283,7 +290,7 @@ fn check_project_style(
     );
 }
 
-fn module_name_from_path_str(name: &str) -> String {
+pub(crate) fn module_name_from_path_str(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     base.strip_suffix(".bag").unwrap_or(base).to_owned()
 }
@@ -337,15 +344,7 @@ pub fn compile_rust_with_rustc(
         pgo: PgoCacheMode::None,
         emit_llvm_ir: false,
     };
-    compile_rust_with_cache_key(
-        &key,
-        &exe_path,
-        None,
-        span_table,
-        diags,
-        cache_dir,
-        externs,
-    )
+    compile_rust_with_cache_key(&key, &exe_path, None, span_table, diags, cache_dir, externs)
 }
 
 fn compile_rust_with_cache_key(
@@ -603,7 +602,8 @@ fn resolve_pgo_mode(
     }
 
     if effective_release && manifest.is_some_and(|m| m.profile.release.pgo) {
-        let default_profdata = absolutize_path(&artifact_dir.join("pgo-data").join("merged.profdata"));
+        let default_profdata =
+            absolutize_path(&artifact_dir.join("pgo-data").join("merged.profdata"));
         if default_profdata.is_file() {
             let profdata_hash = hash_file_contents(&default_profdata).map_err(|e| {
                 format!(
@@ -698,7 +698,11 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
         .as_ref()
         .map(|m| m.package.name.as_str())
         .unwrap_or(module_stem.as_str());
-    let profile_dir = if effective_release { "release" } else { "debug" };
+    let profile_dir = if effective_release {
+        "release"
+    } else {
+        "debug"
+    };
     let default_out_dir = project_root.join("target").join("bag").join(profile_dir);
 
     let output_is_ll = opts.output.as_ref().is_some_and(|p| {
@@ -731,8 +735,12 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
             .to_path_buf()
     };
 
-    fs::create_dir_all(&artifact_dir)
-        .map_err(|e| format!("failed to create output dir `{}`: {e}", artifact_dir.display()))?;
+    fs::create_dir_all(&artifact_dir).map_err(|e| {
+        format!(
+            "failed to create output dir `{}`: {e}",
+            artifact_dir.display()
+        )
+    })?;
 
     let mut bir_path = None;
     if opts.emit_bir {
@@ -780,7 +788,10 @@ pub fn build_file(target: &Path, opts: &BuildOptions) -> Result<BuildOutput, Str
 
     let backend_out = match backend {
         BackendKind::Rust => {
-            if let Some(m) = manifest.as_ref().filter(|m| cargo_bridge::should_use_cargo_bridge(Some(m))) {
+            if let Some(m) = manifest
+                .as_ref()
+                .filter(|m| cargo_bridge::should_use_cargo_bridge(Some(m)))
+            {
                 let bridged = cargo_bridge::build_with_cargo_bridge(
                     &mut compile,
                     opts,
@@ -1175,12 +1186,8 @@ fn build_with_llvm_backend(
         });
     }
 
-    fs::create_dir_all(cache_dir).map_err(|e| {
-        format!(
-            "failed to create cache dir `{}`: {e}",
-            cache_dir.display()
-        )
-    })?;
+    fs::create_dir_all(cache_dir)
+        .map_err(|e| format!("failed to create cache dir `{}`: {e}", cache_dir.display()))?;
     let temp_ll = cache_dir.join(format!("{module_stem}-{build_hash:016x}.ll"));
     fs::write(&temp_ll, &llvm_out.ir)
         .map_err(|e| format!("failed to write temp LLVM IR `{}`: {e}", temp_ll.display()))?;
@@ -1321,7 +1328,10 @@ pub fn format_fn_explanation(bir: &BirModule, fn_name: &str) -> Result<String, S
     let func = find_bir_fn(bir, fn_name).ok_or_else(|| {
         let available: Vec<&str> = bir.functions.iter().map(|f| f.name.as_str()).collect();
         if available.is_empty() {
-            format!("function `{fn_name}` not found in module `{}` (no functions)", bir.name)
+            format!(
+                "function `{fn_name}` not found in module `{}` (no functions)",
+                bir.name
+            )
         } else {
             format!(
                 "function `{fn_name}` not found in module `{}` (available: {})",
@@ -1374,11 +1384,7 @@ pub fn format_fn_explanation(bir: &BirModule, fn_name: &str) -> Result<String, S
             if g.bounds.is_empty() {
                 out.push_str(&format!("    {}\n", g.name));
             } else {
-                let bounds: Vec<String> = g
-                    .bounds
-                    .iter()
-                    .map(|b| b.trait_name.clone())
-                    .collect();
+                let bounds: Vec<String> = g.bounds.iter().map(|b| b.trait_name.clone()).collect();
                 out.push_str(&format!("    {}: {}\n", g.name, bounds.join(" + ")));
             }
         }
@@ -1387,10 +1393,7 @@ pub fn format_fn_explanation(bir: &BirModule, fn_name: &str) -> Result<String, S
     if !func.params.is_empty() {
         out.push_str("  params:\n");
         for p in &func.params {
-            let is_mut = func
-                .local(p.local)
-                .map(|l| l.is_mut)
-                .unwrap_or(false);
+            let is_mut = func.local(p.local).map(|l| l.is_mut).unwrap_or(false);
             let mut_note = if is_mut { " (mut)" } else { "" };
             out.push_str(&format!(
                 "    {}: {} [borrow: {}]{mut_note}\n",
@@ -1483,13 +1486,11 @@ pub fn discover_and_run_tests(root: &Path, opts: &BuildOptions) -> Result<TestRu
     let mut report = TestRunReport::default();
     for path in test_files {
         let mut test_opts = opts.clone();
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("test");
-        let temp_out = env::temp_dir()
-            .join("bag-test")
-            .join(format!("{stem}-{}", cache::fnv1a_64(path.to_string_lossy().as_bytes())));
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("test");
+        let temp_out = env::temp_dir().join("bag-test").join(format!(
+            "{stem}-{}",
+            cache::fnv1a_64(path.to_string_lossy().as_bytes())
+        ));
         test_opts.output = Some(temp_out);
 
         match run_file(&path, &test_opts, &[]) {
@@ -1514,12 +1515,19 @@ pub fn discover_and_run_tests(root: &Path, opts: &BuildOptions) -> Result<TestRu
     Ok(report)
 }
 
-fn collect_test_files(dir: &Path, in_tests_dir: bool, out: &mut Vec<PathBuf>) -> Result<(), String> {
+fn collect_test_files(
+    dir: &Path,
+    in_tests_dir: bool,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), String> {
     if !dir.is_dir() {
-        return Err(format!("test directory does not exist: `{}`", dir.display()));
+        return Err(format!(
+            "test directory does not exist: `{}`",
+            dir.display()
+        ));
     }
-    let entries = fs::read_dir(dir)
-        .map_err(|e| format!("failed to read `{}`: {e}", dir.display()))?;
+    let entries =
+        fs::read_dir(dir).map_err(|e| format!("failed to read `{}`: {e}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("dir entry error: {e}"))?;
         let path = entry.path();
@@ -1543,21 +1551,10 @@ fn collect_test_files(dir: &Path, in_tests_dir: bool, out: &mut Vec<PathBuf>) ->
 mod tests {
     use super::*;
     use bag_bir::builder::{expr_binary, expr_local, expr_move, ModuleBuilder};
-    use bag_bir::{BirBinOp, BirStmt, BirStmtKind, BirType, BorrowMode, GenericParam, TraitBound, TypeParamId};
+    use bag_bir::{
+        BirBinOp, BirStmt, BirStmtKind, BirType, BorrowMode, GenericParam, TraitBound, TypeParamId,
+    };
     use bag_diag::Severity;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    fn unique_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-        env::temp_dir().join(format!("bag-driver-test-{label}-{nanos}-{seq}"))
-    }
 
     #[test]
     fn style_mismatch_emits_l0004_and_strict_promotes_to_error() {
@@ -1577,10 +1574,7 @@ mod tests {
             normal.diagnostics.diagnostics()[0].lint,
             Some(LintKind::StyleMismatch)
         );
-        assert_eq!(
-            normal.diagnostics.diagnostics()[0].code,
-            Some(codes::L0004)
-        );
+        assert_eq!(normal.diagnostics.diagnostics()[0].code, Some(codes::L0004));
         assert_eq!(normal.diagnostics.diagnostics()[0].severity, Severity::Lint);
 
         let strict = compile_source(
@@ -1594,16 +1588,17 @@ mod tests {
         );
         assert!(!strict.ok());
         assert_eq!(strict.diagnostics.error_count(), 1);
-        assert_eq!(strict.diagnostics.diagnostics()[0].severity, Severity::Error);
         assert_eq!(
-            strict.diagnostics.diagnostics()[0].code,
-            Some(codes::L0004)
+            strict.diagnostics.diagnostics()[0].severity,
+            Severity::Error
         );
+        assert_eq!(strict.diagnostics.diagnostics()[0].code, Some(codes::L0004));
     }
 
     #[test]
     fn rustc_compile_run_and_incremental_cache_work_end_to_end() {
-        let dir = unique_temp_dir("rustc-run");
+        let _guard = crate::test_util::TempDirGuard::new("rustc-run");
+        let dir = &_guard.path;
         let exe = normalize_exe_path(dir.join("hello_bin"));
         let cache_dir = dir.join("cache");
         let src = "fn main() {\n    println!(\"baguette-rustc-ok\");\n}\n";
@@ -1612,16 +1607,9 @@ mod tests {
         let table = SpanMapTable::default();
 
         // First compile -> cache miss
-        let hit1 = compile_rust_with_rustc(
-            src,
-            &exe,
-            &flags,
-            &table,
-            &mut diags,
-            Some(&cache_dir),
-            &[],
-        )
-        .unwrap();
+        let hit1 =
+            compile_rust_with_rustc(src, &exe, &flags, &table, &mut diags, Some(&cache_dir), &[])
+                .unwrap();
         assert!(!hit1);
         assert!(!diags.has_errors());
         assert!(exe.is_file());
@@ -1629,19 +1617,15 @@ mod tests {
         // Execute compiled binary
         let out = Command::new(&exe).output().unwrap();
         assert!(out.status.success());
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "baguette-rustc-ok");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "baguette-rustc-ok"
+        );
 
         // Second compile with identical source & flags -> cache hit
-        let hit2 = compile_rust_with_rustc(
-            src,
-            &exe,
-            &flags,
-            &table,
-            &mut diags,
-            Some(&cache_dir),
-            &[],
-        )
-        .unwrap();
+        let hit2 =
+            compile_rust_with_rustc(src, &exe, &flags, &table, &mut diags, Some(&cache_dir), &[])
+                .unwrap();
         assert!(hit2);
 
         // Changing flags (e.g. release mode) -> cache miss
@@ -1661,13 +1645,12 @@ mod tests {
         )
         .unwrap();
         assert!(!hit3);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn rustc_error_json_is_mapped_to_bag_span() {
-        let dir = unique_temp_dir("rustc-err");
+        let _guard = crate::test_util::TempDirGuard::new("rustc-err");
+        let dir = &_guard.path;
         let exe = normalize_exe_path(dir.join("bad_bin"));
         let cache_dir = dir.join("cache");
 
@@ -1700,13 +1683,12 @@ mod tests {
         let rendered = diags.render_all(&sm);
         assert!(rendered.contains("err.bag:2:14"));
         assert!(rendered.contains("type mismatch"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn build_file_emits_bir_rust_bagi_and_loads_manifest() {
-        let dir = unique_temp_dir("emit");
+        let _guard = crate::test_util::TempDirGuard::new("emit");
+        let dir = &_guard.path;
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(
             dir.join("bag.toml"),
@@ -1717,7 +1699,7 @@ mod tests {
 
         let out_bin = dir.join("out_bin");
         let res = build_file(
-            &dir,
+            dir,
             &BuildOptions {
                 emit_bir: true,
                 emit_rust: true,
@@ -1731,8 +1713,6 @@ mod tests {
         assert!(res.bir_path.as_ref().unwrap().is_file());
         assert!(res.rust_path.as_ref().unwrap().is_file());
         assert!(res.bagi_path.as_ref().unwrap().is_file());
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1785,7 +1765,8 @@ mod tests {
 
     #[test]
     fn build_rust_emit_llvm_ir_produces_real_ll_on_recursion_fib() {
-        let dir = unique_temp_dir("rust-llvm-ir");
+        let _guard = crate::test_util::TempDirGuard::new("rust-llvm-ir");
+        let dir = &_guard.path;
         let cache_dir = dir.join("cache");
         let out_bin = dir.join("fib_out");
         let fib_path = recursion_fib_spec_path();
@@ -1805,7 +1786,11 @@ mod tests {
         assert!(res.ok(), "diagnostics: {}", res.rendered_diagnostics);
         assert_eq!(res.backend, BackendKind::Rust);
         let ll_path = res.llvm_ir_path.as_ref().expect("expected .ll path");
-        assert!(ll_path.is_file(), "expected `{}` to exist", ll_path.display());
+        assert!(
+            ll_path.is_file(),
+            "expected `{}` to exist",
+            ll_path.display()
+        );
         let ll_text = fs::read_to_string(ll_path).unwrap();
         assert!(
             ll_text.contains("define "),
@@ -1848,13 +1833,12 @@ mod tests {
         .unwrap();
         assert!(!res3.cache_hit);
         assert!(ll_path.is_file());
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn build_pgo_generate_creates_instrumented_binary_and_profraw() {
-        let dir = unique_temp_dir("pgo-gen");
+        let _guard = crate::test_util::TempDirGuard::new("pgo-gen");
+        let dir = &_guard.path;
         let prof_dir = dir.join("pgo-raw");
         let out_bin = dir.join("fib_pgo_gen");
         let cache_dir = dir.join("cache");
@@ -1893,27 +1877,22 @@ mod tests {
             "expected instrumented binary to write `.profraw` into `{}`",
             prof_dir.display()
         );
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn build_cranelift_falls_back_gracefully_and_respects_manifest_dev_profile() {
-        let dir = unique_temp_dir("cranelift");
+        let _guard = crate::test_util::TempDirGuard::new("cranelift");
+        let dir = &_guard.path;
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(
             dir.join("bag.toml"),
             "[package]\nname = \"cl_demo\"\n\n[profile.dev]\ncodegen-backend = \"cranelift\"\n",
         )
         .unwrap();
-        fs::write(
-            dir.join("src/main.bag"),
-            "def main():\n    print(42)\n",
-        )
-        .unwrap();
+        fs::write(dir.join("src/main.bag"), "def main():\n    print(42)\n").unwrap();
 
         let res = build_file(
-            &dir,
+            dir,
             &BuildOptions {
                 output: Some(dir.join("cl_bin")),
                 cache_dir: Some(dir.join("cache")),
@@ -1928,7 +1907,10 @@ mod tests {
         assert!(out.status.success());
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
 
-        if matches!(detect_cranelift_support(), CraneliftStatus::Unsupported { .. }) {
+        if matches!(
+            detect_cranelift_support(),
+            CraneliftStatus::Unsupported { .. }
+        ) {
             assert!(res.rustc_args.contains(&"opt-level=0".to_owned()));
             assert!(
                 res.rendered_diagnostics.contains("Cranelift")
@@ -1941,13 +1923,12 @@ mod tests {
                 .rustc_args
                 .contains(&"codegen-backend=cranelift".to_owned()));
         }
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn build_llvm_backend_emits_and_verifies_ir_with_or_without_native_tools() {
-        let dir = unique_temp_dir("llvm-backend");
+        let _guard = crate::test_util::TempDirGuard::new("llvm-backend");
+        let dir = &_guard.path;
         let fib_path = recursion_fib_spec_path();
         let ll_out = dir.join("custom_fib.ll");
 
@@ -1989,13 +1970,12 @@ mod tests {
                 .rendered_diagnostics
                 .contains(&emitted_ll.display().to_string()));
         }
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn run_pgo_preserves_profraw_and_guides_when_llvm_profdata_missing() {
-        let dir = unique_temp_dir("run-pgo");
+        let _guard = crate::test_util::TempDirGuard::new("run-pgo");
+        let dir = &_guard.path;
         let prof_dir = dir.join("profdata");
         let fib_path = recursion_fib_spec_path();
         let out_bin = dir.join("fib_pgo_final");
@@ -2040,13 +2020,12 @@ mod tests {
             let pgo_out = res.expect("expected full PGO run to succeed with sysroot llvm-profdata");
             assert_success(pgo_out);
         }
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn build_pgo_use_errors_when_profdata_missing() {
-        let dir = unique_temp_dir("missing-profdata");
+        let _guard = crate::test_util::TempDirGuard::new("missing-profdata");
+        let dir = &_guard.path;
         let fib_path = recursion_fib_spec_path();
         let err = build_file(
             &fib_path,
@@ -2108,10 +2087,15 @@ def demo():
         let toml = "[package]\nname = \"demo\"\n\n[dependencies]\nserde_json = \"1.0\"\n";
         let manifest = crate::manifest::parse_manifest(toml).unwrap();
         assert_eq!(
-            manifest.dependencies.get("serde_json").and_then(|d| d.version.as_deref()),
+            manifest
+                .dependencies
+                .get("serde_json")
+                .and_then(|d| d.version.as_deref()),
             Some("1.0")
         );
-        assert!(crate::cargo_bridge::should_use_cargo_bridge(Some(&manifest)));
+        assert!(crate::cargo_bridge::should_use_cargo_bridge(Some(
+            &manifest
+        )));
     }
 }
 

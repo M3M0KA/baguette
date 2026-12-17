@@ -185,7 +185,12 @@ impl Printer {
         for field in &s.fields {
             self.pad();
             let fvis = if field.is_pub { "pub " } else { "" };
-            let _ = writeln!(self.out, "{fvis}{}: {},", field.name, format_type(&field.ty));
+            let _ = writeln!(
+                self.out,
+                "{fvis}{}: {},",
+                field.name,
+                format_type(&field.ty)
+            );
         }
         self.indent -= 1;
         self.pad();
@@ -593,7 +598,12 @@ pub fn format_expr(expr: &BirExpr) -> String {
             format!("({op_s}{})", format_expr(operand))
         }
         BirExprKind::Binary { op, lhs, rhs } => {
-            format!("({} {} {})", format_expr(lhs), op.as_str(), format_expr(rhs))
+            format!(
+                "({} {} {})",
+                format_expr(lhs),
+                op.as_str(),
+                format_expr(rhs)
+            )
         }
         BirExprKind::Cast { expr, target_ty } => {
             format!("({} as {})", format_expr(expr), format_type(target_ty))
@@ -671,7 +681,9 @@ pub fn format_expr(expr: &BirExpr) -> String {
                 .iter()
                 .map(|p| match p {
                     BirFormatPart::Literal(s) => format!("{s:?}"),
-                    BirFormatPart::Expr { expr, spec: None } => format!("{{{}}}", format_expr(expr)),
+                    BirFormatPart::Expr { expr, spec: None } => {
+                        format!("{{{}}}", format_expr(expr))
+                    }
                     BirFormatPart::Expr {
                         expr,
                         spec: Some(sp),

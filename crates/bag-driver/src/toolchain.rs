@@ -70,7 +70,8 @@ pub fn detect_cranelift_support() -> CraneliftStatus {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let seq = CRANELIFT_PROBE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let probe_rmeta = env::temp_dir().join(format!("bag-cranelift-probe-{pid}-{nanos}-{seq}.rmeta"));
+    let probe_rmeta =
+        env::temp_dir().join(format!("bag-cranelift-probe-{pid}-{nanos}-{seq}.rmeta"));
 
     let mut child = match Command::new("rustc")
         .arg("-")
@@ -408,11 +409,8 @@ release: 1.99.0-nightly
 
     #[test]
     fn discover_llvm_profdata_finds_in_path_and_sysroot() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = env::temp_dir().join(format!("bag-profdata-disc-{nanos}"));
+        let guard = crate::test_util::TempDirGuard::new("profdata-disc");
+        let root = &guard.path;
         let path_dir = root.join("path-bin");
         let sysroot = root.join("sysroot");
         let triple = "x86_64-pc-windows-msvc";
@@ -450,17 +448,12 @@ release: 1.99.0-nightly
             ),
             Some(path_exe)
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn discover_llvm_profdata_supports_linux_triples_sysroot_bin_and_fallbacks() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = env::temp_dir().join(format!("bag-profdata-linux-{nanos}"));
+        let guard = crate::test_util::TempDirGuard::new("profdata-linux");
+        let root = &guard.path;
         let exe_name = format!("llvm-profdata{}", env::consts::EXE_SUFFIX);
         let empty_tools = NativeToolPaths::default();
 
@@ -508,17 +501,12 @@ release: 1.99.0-nightly
             ),
             Some(fallback_exe)
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn discover_llvm_profdata_candidates_collects_and_deduplicates_priority_order() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = env::temp_dir().join(format!("bag-profdata-cand-{nanos}"));
+        let guard = crate::test_util::TempDirGuard::new("profdata-cand");
+        let root = &guard.path;
         let exe_name = format!("llvm-profdata{}", env::consts::EXE_SUFFIX);
         let path_dir = root.join("path-bin");
         let sysroot = root.join("sysroot");
@@ -553,7 +541,5 @@ release: 1.99.0-nightly
             "error: Unsupported instrumentation profile format version"
         ));
         assert!(!is_profdata_version_mismatch_error("permission denied"));
-
-        let _ = fs::remove_dir_all(&root);
     }
 }

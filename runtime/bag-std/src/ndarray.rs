@@ -1,4 +1,4 @@
-//! runtime implementation: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
+//! Runtime implementation of `std.ndarray`: runtime implementation: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
 //!
 //! Provides contiguous row-major `NdArray` (`f64`) and `IntArray` (`i32`) with:
 //! - NumPy-style right-aligned broadcasting on elementwise arithmetic operators
@@ -72,8 +72,9 @@ fn parse_reshape(shape: &[i32], total_len: usize) -> Vec<usize> {
 /// Converts a Baguette `i32` flat index into a checked `usize` index.
 #[inline]
 fn checked_flat_index(idx: i32, len: usize) -> usize {
-    let i = usize::try_from(idx)
-        .unwrap_or_else(|_| panic!("ndarray: index out of bounds: negative index {idx} for len {len}"));
+    let i = usize::try_from(idx).unwrap_or_else(|_| {
+        panic!("ndarray: index out of bounds: negative index {idx} for len {len}")
+    });
     assert!(
         i < len,
         "ndarray: index out of bounds: index {idx} for len {len}"
@@ -871,7 +872,10 @@ impl NdArray {
     /// Returns the minimum element.
     #[inline]
     pub fn min(&self) -> f64 {
-        assert!(!self.data.is_empty(), "ndarray: min() called on empty array");
+        assert!(
+            !self.data.is_empty(),
+            "ndarray: min() called on empty array"
+        );
         let mut best = self.data[0];
         for &x in &self.data[1..] {
             if x < best {
@@ -884,7 +888,10 @@ impl NdArray {
     /// Returns the maximum element.
     #[inline]
     pub fn max(&self) -> f64 {
-        assert!(!self.data.is_empty(), "ndarray: max() called on empty array");
+        assert!(
+            !self.data.is_empty(),
+            "ndarray: max() called on empty array"
+        );
         let mut best = self.data[0];
         for &x in &self.data[1..] {
             if x > best {
@@ -1235,33 +1242,29 @@ pub fn from_2d(rows: &[Vec<f64>]) -> NdArray {
 
 #[inline]
 pub fn nd_add(lhs: &NdArray, rhs: &NdArray) -> NdArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a + b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a + b);
     NdArray { data, shape }
 }
 
 #[inline]
 pub fn nd_sub(lhs: &NdArray, rhs: &NdArray) -> NdArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a - b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a - b);
     NdArray { data, shape }
 }
 
 #[inline]
 pub fn nd_mul(lhs: &NdArray, rhs: &NdArray) -> NdArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a * b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a * b);
     NdArray { data, shape }
 }
 
 #[inline]
 pub fn nd_div(lhs: &NdArray, rhs: &NdArray) -> NdArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a / b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a / b);
     NdArray { data, shape }
 }
 
@@ -1563,25 +1566,22 @@ impl fmt::Display for IntArray {
 
 #[inline]
 pub fn int_add(lhs: &IntArray, rhs: &IntArray) -> IntArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a + b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a + b);
     IntArray { data, shape }
 }
 
 #[inline]
 pub fn int_sub(lhs: &IntArray, rhs: &IntArray) -> IntArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a - b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a - b);
     IntArray { data, shape }
 }
 
 #[inline]
 pub fn int_mul(lhs: &IntArray, rhs: &IntArray) -> IntArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a * b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a * b);
     IntArray { data, shape }
 }
 

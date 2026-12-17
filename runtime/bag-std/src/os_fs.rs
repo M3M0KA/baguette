@@ -1,4 +1,4 @@
-//! runtime module: `std.path`, `std.fs` extensions, `std.os`,
+//! Runtime implementation of `std.os_fs`: runtime module: `std.path`, `std.fs` extensions, `std.os`,
 //! `std.env`, `std.process`, and `std.time`.
 
 use std::fmt;
@@ -580,7 +580,9 @@ mod tests {
     use super::fs;
     use super::os;
     use super::process;
-    use super::time::{sleep, sleep_ms, unix_timestamp_ms, unix_timestamp_secs, BagDuration, BagInstant};
+    use super::time::{
+        sleep, sleep_ms, unix_timestamp_ms, unix_timestamp_secs, BagDuration, BagInstant,
+    };
     use super::BagPath;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -624,10 +626,7 @@ mod tests {
         assert_eq!(file_path.file_name().as_deref(), Some("sample.txt"));
         assert_eq!(file_path.stem().as_deref(), Some("sample"));
         assert_eq!(file_path.extension().as_deref(), Some("txt"));
-        assert_eq!(
-            file_path.parent().map(|p| p.as_str()),
-            Some(base.as_str())
-        );
+        assert_eq!(file_path.parent().map(|p| p.as_str()), Some(base.as_str()));
 
         let renamed = file_path.with_extension("md");
         assert_eq!(renamed.file_name().as_deref(), Some("sample.md"));
@@ -695,7 +694,10 @@ mod tests {
         let key = format!("BAG_STD_TEST_VAR_{}", os::pid());
         env::set_var(&key, "baguette_ok");
         assert_eq!(env::var(&key).as_deref(), Some("baguette_ok"));
-        assert_eq!(env::vars().get(&key).map(String::as_str), Some("baguette_ok"));
+        assert_eq!(
+            env::vars().get(&key).map(String::as_str),
+            Some("baguette_ok")
+        );
         env::remove_var(&key);
         assert_eq!(env::var(&key), None);
 
@@ -703,7 +705,10 @@ mod tests {
         assert!(!env::current_dir().unwrap().is_empty());
         assert!(env::home_dir().is_some_and(|h| !h.is_empty()));
 
-        assert!(matches!(os::platform().as_str(), "windows" | "linux" | "macos"));
+        assert!(matches!(
+            os::platform().as_str(),
+            "windows" | "linux" | "macos"
+        ));
         assert!(!os::arch().is_empty());
         assert!(os::pid() > 0);
         assert!(os::cpus() >= 1);
@@ -721,8 +726,11 @@ mod tests {
         let _ = out.stderr();
 
         #[cfg(windows)]
-        let direct = process::run("cmd", &["/C".to_owned(), "echo".to_owned(), "direct_ok".to_owned()])
-            .unwrap();
+        let direct = process::run(
+            "cmd",
+            &["/C".to_owned(), "echo".to_owned(), "direct_ok".to_owned()],
+        )
+        .unwrap();
         #[cfg(not(windows))]
         let direct = process::run("echo", &["direct_ok".to_owned()]).unwrap();
         assert!(direct.success);

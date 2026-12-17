@@ -2,8 +2,8 @@
 
 use bag_ast::{
     ConstDecl, EnumDecl, FieldDecl, FnDecl, GenericParam, ImplDecl, ImportDecl, ImportItem,
-    ImportKind, Item, ItemId, ItemKind, Module, Param, ProtocolDecl, SelfParam, StructDecl,
-    Symbol, TypeAliasDecl, VariantDecl, VariantField, VariantFields, Visibility,
+    ImportKind, Item, ItemId, ItemKind, Module, Param, ProtocolDecl, SelfParam, StructDecl, Symbol,
+    TypeAliasDecl, VariantDecl, VariantField, VariantFields, Visibility,
 };
 use bag_diag::codes;
 use bag_span::Span;
@@ -152,7 +152,10 @@ impl Parser<'_, '_, '_> {
             self.error(
                 codes::E0100,
                 tok.span,
-                format!("expected raw string literal after `rust`, found `{}`", tok.kind),
+                format!(
+                    "expected raw string literal after `rust`, found `{}`",
+                    tok.kind
+                ),
             );
             (self.arena.intern(""), start.merge(tok.span))
         }

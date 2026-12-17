@@ -230,8 +230,12 @@ fn is_rustc_summary_noise(diag: &RustcDiagnostic) -> bool {
         return false;
     }
     diag.message.starts_with("aborting due to ")
-        || diag.message.starts_with("For more information about this error")
-        || diag.message.starts_with("Some errors have detailed explanations:")
+        || diag
+            .message
+            .starts_with("For more information about this error")
+        || diag
+            .message
+            .starts_with("Some errors have detailed explanations:")
 }
 
 /// Parses newline-delimited JSON messages from `rustc` and emits mapped diagnostics into `diags`.
@@ -247,11 +251,8 @@ pub fn map_rustc_json(rustc_json: &str, table: &SpanMapTable, diags: &mut Diagno
             continue;
         };
 
-        let (mut diag, default_help) = build_base_diagnostic(
-            severity,
-            rustc_diag.code.as_deref(),
-            &rustc_diag.message,
-        );
+        let (mut diag, default_help) =
+            build_base_diagnostic(severity, rustc_diag.code.as_deref(), &rustc_diag.message);
 
         let mut mapped_any_span = false;
         for sp in &rustc_diag.spans {
@@ -438,7 +439,10 @@ def main():
         assert_eq!(diags.error_count(), 2);
         assert_eq!(diags.diagnostics()[0].code, Some(codes::E0403));
         assert!(diags.diagnostics()[0].message.contains("thread-safe"));
-        assert_eq!(sm.slice(diags.diagnostics()[0].labels[0].span), Some("print(rc_val)"));
+        assert_eq!(
+            sm.slice(diags.diagnostics()[0].labels[0].span),
+            Some("print(rc_val)")
+        );
 
         assert_eq!(diags.diagnostics()[1].code, Some(codes::E0501));
         assert!(diags.diagnostics()[1]
@@ -468,7 +472,9 @@ def main():
 
     #[test]
     fn json_parser_handles_escapes_and_surrogate_pairs() {
-        let parsed = parse_json(r#"{"msg":"hello \"baguette\" \uD83E\uDD56\nline2","n":42,"ok":true}"#).unwrap();
+        let parsed =
+            parse_json(r#"{"msg":"hello \"baguette\" \uD83E\uDD56\nline2","n":42,"ok":true}"#)
+                .unwrap();
         assert_eq!(
             parsed.get("msg").and_then(JsonValue::as_str),
             Some("hello \"baguette\" 🥖\nline2")

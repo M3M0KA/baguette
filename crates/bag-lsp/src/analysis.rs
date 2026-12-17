@@ -166,8 +166,12 @@ fn load_local_imports_for_module(
         let dep_file = SourceFile::new(dep_file_id, dep_filename, dep_source);
         let mut dep_diags = DiagnosticBag::new();
         let dep_lex = bag_lexer::lex(dep_file_id, dep_file.source(), &mut dep_diags);
-        let dep_parse =
-            bag_parser::parse(dep_file_id, dep_file.source(), &dep_lex.tokens, &mut dep_diags);
+        let dep_parse = bag_parser::parse(
+            dep_file_id,
+            dep_file.source(),
+            &dep_lex.tokens,
+            &mut dep_diags,
+        );
 
         // Recursively load transitive local imports so dependency modules resolve cleanly too.
         load_local_imports_for_module(

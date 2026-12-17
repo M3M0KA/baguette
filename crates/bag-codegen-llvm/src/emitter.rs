@@ -260,14 +260,12 @@ impl<'a> ModuleEmitter<'a> {
 
         for (code, span) in &self.module.inline_rust {
             self.diagnostics.emit(
-                Diagnostic::warning(
-                    "module-level `rust:` block skipped by direct LLVM backend",
-                )
-                .with_primary_label(*span, "Rust-only escape hatch")
-                .with_note(format!(
-                    "skipped {} bytes of inline Rust; use the Rust backend for `rust:` blocks",
-                    code.len()
-                )),
+                Diagnostic::warning("module-level `rust:` block skipped by direct LLVM backend")
+                    .with_primary_label(*span, "Rust-only escape hatch")
+                    .with_note(format!(
+                        "skipped {} bytes of inline Rust; use the Rust backend for `rust:` blocks",
+                        code.len()
+                    )),
             );
         }
 
@@ -597,9 +595,8 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
                         let slot = self.fresh_named_reg(&format!("{}.addr", p.name));
                         self.entry_allocas
                             .push(format!("{slot} = alloca {llvm_ty}, align {align}"));
-                        self.entry_param_stores.push(format!(
-                            "store {llvm_ty} {reg}, ptr {slot}, align {align}"
-                        ));
+                        self.entry_param_stores
+                            .push(format!("store {llvm_ty} {reg}, ptr {slot}, align {align}"));
                         self.locals.insert(
                             p.local,
                             LocalStorage::Alloca {
@@ -2051,7 +2048,11 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
                 pointee_bir_ty,
             } => {
                 let llvm_ty = self.m.types.llvm_value_type(&pointee_bir_ty);
-                let align = self.m.types.type_align(self.m.module, &pointee_bir_ty).max(1);
+                let align = self
+                    .m
+                    .types
+                    .type_align(self.m.module, &pointee_bir_ty)
+                    .max(1);
                 let coerced = self.coerce_val(val, &llvm_ty, &pointee_bir_ty);
                 self.push_inst(format!(
                     "store {llvm_ty} {}, ptr {ptr_reg}, align {align}",
@@ -2141,7 +2142,10 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
     fn resolve_field(&self, base_ty: &BirType, field: &str) -> Option<(usize, BirType, String)> {
         match base_ty {
             BirType::Struct { id, name, .. } => {
-                let sdef = self.m.types.find_struct(self.m.module, Some(*id), Some(name))?;
+                let sdef = self
+                    .m
+                    .types
+                    .find_struct(self.m.module, Some(*id), Some(name))?;
                 let idx = sdef.fields.iter().position(|f| f.name == field)?;
                 Some((
                     idx,
@@ -2436,7 +2440,11 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
                     }
                 } else {
                     let llvm_ty = self.m.types.llvm_value_type(&pointee_bir_ty);
-                    let align = self.m.types.type_align(self.m.module, &pointee_bir_ty).max(1);
+                    let align = self
+                        .m
+                        .types
+                        .type_align(self.m.module, &pointee_bir_ty)
+                        .max(1);
                     let reg = self.fresh_tmp();
                     self.push_inst(format!(
                         "{reg} = load {llvm_ty}, ptr {ptr_reg}, align {align}"
@@ -2468,7 +2476,8 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
 
         // Spill rvalue into an entry alloca and return its address.
         let val = self.lower_expr(inner);
-        if val.llvm_ty == "ptr" && matches!(inner.ty, BirType::Ref { .. } | BirType::SmartPtr { .. })
+        if val.llvm_ty == "ptr"
+            && matches!(inner.ty, BirType::Ref { .. } | BirType::SmartPtr { .. })
         {
             return LoweredVal {
                 llvm_ty: "ptr".to_owned(),
@@ -2561,7 +2570,12 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
         }
     }
 
-    fn lower_unary(&mut self, op: BirUnaryOp, operand: &BirExpr, result_ty: &BirType) -> LoweredVal {
+    fn lower_unary(
+        &mut self,
+        op: BirUnaryOp,
+        operand: &BirExpr,
+        result_ty: &BirType,
+    ) -> LoweredVal {
         let val = self.lower_expr(operand);
         let tmp = self.fresh_tmp();
         match op {
@@ -3154,7 +3168,10 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
                 let res = self.fresh_tmp();
                 if v.llvm_ty == "float" {
                     self.m.declare_sqrt_f32();
-                    self.push_inst(format!("{res} = call float @llvm.sqrt.f32(float {})", v.operand));
+                    self.push_inst(format!(
+                        "{res} = call float @llvm.sqrt.f32(float {})",
+                        v.operand
+                    ));
                     LoweredVal {
                         llvm_ty: "float".to_owned(),
                         operand: res,
@@ -3194,7 +3211,10 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
                 } else {
                     let is_neg = self.fresh_tmp();
                     let neg = self.fresh_tmp();
-                    self.push_inst(format!("{is_neg} = icmp slt {} {}, 0", v.llvm_ty, v.operand));
+                    self.push_inst(format!(
+                        "{is_neg} = icmp slt {} {}, 0",
+                        v.llvm_ty, v.operand
+                    ));
                     self.push_inst(format!("{neg} = sub {} 0, {}", v.llvm_ty, v.operand));
                     self.push_inst(format!(
                         "{res} = select i1 {is_neg}, {} {neg}, {} {}",
@@ -3302,12 +3322,18 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
             BirType::Char => ("%c", ("i32".to_owned(), val.operand)),
             BirType::I8 | BirType::I16 => {
                 let ext = self.fresh_tmp();
-                self.push_inst(format!("{ext} = sext {} {} to i32", val.llvm_ty, val.operand));
+                self.push_inst(format!(
+                    "{ext} = sext {} {} to i32",
+                    val.llvm_ty, val.operand
+                ));
                 ("%d", ("i32".to_owned(), ext))
             }
             BirType::U8 | BirType::U16 => {
                 let ext = self.fresh_tmp();
-                self.push_inst(format!("{ext} = zext {} {} to i32", val.llvm_ty, val.operand));
+                self.push_inst(format!(
+                    "{ext} = zext {} {} to i32",
+                    val.llvm_ty, val.operand
+                ));
                 ("%u", ("i32".to_owned(), ext))
             }
             BirType::Bool => {
@@ -3756,10 +3782,7 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
     fn lower_list(&mut self, elems: &[BirExpr], result_ty: &BirType) -> LoweredVal {
         let elem_ty = match result_ty {
             BirType::List(inner) => inner.as_ref().clone(),
-            _ => elems
-                .first()
-                .map(|e| e.ty.clone())
-                .unwrap_or(BirType::I32),
+            _ => elems.first().map(|e| e.ty.clone()).unwrap_or(BirType::I32),
         };
         let len = elems.len();
         let elem_size = self.m.types.type_size(self.m.module, &elem_ty).max(1);
@@ -3917,7 +3940,12 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
         }
     }
 
-    fn lower_result_ctor(&mut self, is_ok: bool, inner: &BirExpr, result_ty: &BirType) -> LoweredVal {
+    fn lower_result_ctor(
+        &mut self,
+        is_ok: bool,
+        inner: &BirExpr,
+        result_ty: &BirType,
+    ) -> LoweredVal {
         let val = self.lower_expr(inner);
         let res_llvm = self.m.types.llvm_value_type(result_ty);
         let (target_bir, field_idx) = match result_ty {
@@ -4192,7 +4220,10 @@ impl<'m, 'a> FnEmitter<'m, 'a> {
         ) {
             let tmp = self.fresh_tmp();
             if dst_bits == 1 {
-                self.push_inst(format!("{tmp} = icmp ne {} {}, 0", val.llvm_ty, val.operand));
+                self.push_inst(format!(
+                    "{tmp} = icmp ne {} {}, 0",
+                    val.llvm_ty, val.operand
+                ));
             } else if src_bits < dst_bits {
                 let op = if TypeContext::is_signed_int(&val.bir_ty) {
                     "sext"
@@ -4474,7 +4505,11 @@ fn scan_expr_types(expr: &BirExpr, types: &mut TypeContext) {
         | BirExprKind::TryPropagate(e)
         | BirExprKind::Await { inner: e }
         | BirExprKind::Raise(e) => scan_expr_types(e, types),
-        BirExprKind::Binary { lhs, rhs, .. } | BirExprKind::Index { base: lhs, index: rhs } => {
+        BirExprKind::Binary { lhs, rhs, .. }
+        | BirExprKind::Index {
+            base: lhs,
+            index: rhs,
+        } => {
             scan_expr_types(lhs, types);
             scan_expr_types(rhs, types);
         }

@@ -225,7 +225,10 @@ impl AstBuilder {
         })
     }
 
-    fn check(&mut self, items: Vec<ItemId>) -> (bag_resolve::ResolvedModule, TypedModule, DiagnosticBag) {
+    fn check(
+        &mut self,
+        items: Vec<ItemId>,
+    ) -> (bag_resolve::ResolvedModule, TypedModule, DiagnosticBag) {
         let module = Module {
             file: self.file,
             items,
@@ -281,8 +284,16 @@ fn types_hello_world() {
 fn types_recursive_fib_annotated_and_unannotated() {
     for annotated in [true, false] {
         let mut b = AstBuilder::new();
-        let n_param_ty = if annotated { Some(b.ty_named("int")) } else { None };
-        let ret_ty = if annotated { Some(b.ty_named("int")) } else { None };
+        let n_param_ty = if annotated {
+            Some(b.ty_named("int"))
+        } else {
+            None
+        };
+        let ret_ty = if annotated {
+            Some(b.ty_named("int"))
+        } else {
+            None
+        };
 
         // if n <= 1: return n
         let n1 = b.ident("n");
@@ -315,7 +326,14 @@ fn types_recursive_fib_annotated_and_unannotated() {
         let s_ret2 = b.stmt(StmtKind::Return(Some(sum)));
         let fib_body = b.block(vec![s_if, s_ret2]);
         let p_n = b.param("n", n_param_ty);
-        let fib_item = b.fn_item(Visibility::Private, "fib", vec![p_n], ret_ty, None, fib_body);
+        let fib_item = b.fn_item(
+            Visibility::Private,
+            "fib",
+            vec![p_n],
+            ret_ty,
+            None,
+            fib_body,
+        );
 
         // def main(): print(fib(10))
         let print_e = b.ident("print");
@@ -454,8 +472,18 @@ fn default_i32_context_sizing_overflow_and_no_implicit_coercion() {
         .iter()
         .filter(|d| d.code == Some(codes::E0300))
         .count();
-    assert_eq!(overflow_count, 3, "expected 3 overflows: {:?}", diags.diagnostics());
-    assert_eq!(mismatch_count, 2, "expected 2 mismatches: {:?}", diags.diagnostics());
+    assert_eq!(
+        overflow_count,
+        3,
+        "expected 3 overflows: {:?}",
+        diags.diagnostics()
+    );
+    assert_eq!(
+        mismatch_count,
+        2,
+        "expected 2 mismatches: {:?}",
+        diags.diagnostics()
+    );
 }
 
 #[test]
@@ -470,7 +498,14 @@ fn auto_generics_with_inferred_bounds_add_and_cmp() {
     let add_body = b.block(vec![ret]);
     let pa = b.param("a", None);
     let pb = b.param("b", None);
-    let add_item = b.fn_item(Visibility::Public, "add", vec![pa, pb], None, None, add_body);
+    let add_item = b.fn_item(
+        Visibility::Public,
+        "add",
+        vec![pa, pb],
+        None,
+        None,
+        add_body,
+    );
 
     // pub def cmp(x, y): return x < y  (uncalled -> still generalizes with PartialOrd!)
     let x_e = b.ident("x");
@@ -480,7 +515,14 @@ fn auto_generics_with_inferred_bounds_add_and_cmp() {
     let cmp_body = b.block(vec![ret_lt]);
     let px = b.param("x", None);
     let py = b.param("y", None);
-    let cmp_item = b.fn_item(Visibility::Public, "cmp", vec![px, py], None, None, cmp_body);
+    let cmp_item = b.fn_item(
+        Visibility::Public,
+        "cmp",
+        vec![px, py],
+        None,
+        None,
+        cmp_body,
+    );
 
     // def main():
     //     print(add(3, 4))
@@ -927,7 +969,10 @@ fn structs_inferred_fields_methods_enums_and_match() {
     assert!(!pt_info.derives.contains(&DeriveKind::Hash));
 
     // Method resolution populated!
-    assert_eq!(typed.method_resolutions[&method_call], resolved.decl_defs[&m_sp]);
+    assert_eq!(
+        typed.method_resolutions[&method_call],
+        resolved.decl_defs[&m_sp]
+    );
     assert_eq!(typed.expr_types[&match_expr], BirType::F64);
     assert_eq!(typed.pattern_types[&rad_pat], BirType::F64);
 }
@@ -1062,8 +1107,13 @@ fn raises_auto_try_try_except_and_unhandled_e0304() {
         b.block(vec![s_bad]),
     );
 
-    let (resolved, typed, diags) =
-        b.check(vec![err_item, div_item, prop_item, handled_item, unhandled_item]);
+    let (resolved, typed, diags) = b.check(vec![
+        err_item,
+        div_item,
+        prop_item,
+        handled_item,
+        unhandled_item,
+    ]);
 
     // Exactly 1 error: E0304 on `unhandled`!
     assert_eq!(diags.error_count(), 1, "diags: {:?}", diags.diagnostics());
@@ -1254,7 +1304,10 @@ fn l0003_promoted_to_error_under_strict_mode() {
     );
 
     let (_resolved, _typed, diags) = b.check_strict(vec![f]);
-    assert!(diags.has_errors(), "strict mode must promote L0003 to error");
+    assert!(
+        diags.has_errors(),
+        "strict mode must promote L0003 to error"
+    );
     assert_eq!(diags.lint_count(), 2); // missing param type + missing return type
     assert!(diags
         .diagnostics()
@@ -1330,7 +1383,10 @@ fn non_exhaustive_match_emits_e0305() {
 
     let (_resolved, _typed, diags) = b.check(vec![enum_item, fn_item]);
     assert!(
-        diags.diagnostics().iter().any(|d| d.code == Some(codes::E0305)),
+        diags
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == Some(codes::E0305)),
         "expected E0305 non-exhaustive match: {:?}",
         diags.diagnostics()
     );
@@ -1383,7 +1439,14 @@ fn deferred_field_access_specializes_or_reports_conflicting_structs_e0301() {
         let pt_v = b.call(pt_c, vec![flt]);
         let call_gx = b.call(gx_id, vec![pt_v]);
         let s = b.stmt(StmtKind::Expr(call_gx));
-        let main_item = b.fn_item(Visibility::Private, "main", vec![], None, None, b.block(vec![s]));
+        let main_item = b.fn_item(
+            Visibility::Private,
+            "main",
+            vec![],
+            None,
+            None,
+            b.block(vec![s]),
+        );
 
         let (resolved, typed, diags) = b.check(vec![pt_item, get_x, main_item]);
         assert!(!diags.has_errors(), "errors: {:?}", diags.diagnostics());
@@ -1622,7 +1685,10 @@ fn loops_comprehensions_aliases_consts_protocols_spawn_unsafe_rust() {
 
     let (resolved, typed, diags) = b.check(vec![alias_item, const_item, run_item]);
     assert!(!diags.has_errors(), "errors: {:?}", diags.diagnostics());
-    assert_eq!(typed.def_types[&resolved.item_defs[&const_item]], BirType::I64);
+    assert_eq!(
+        typed.def_types[&resolved.item_defs[&const_item]],
+        BirType::I64
+    );
     assert_eq!(typed.expr_types[&comp_e], BirType::list(BirType::I32));
     assert_eq!(typed.pattern_types[&i_pat], BirType::I32);
     assert_eq!(

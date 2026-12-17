@@ -1,11 +1,11 @@
 //! Canonical AST formatter supporting both `BlockStyle::Indent` and `BlockStyle::Braces`.
 
 use bag_ast::{
-    AstArena, AugAssignOp, BinaryOp, Block, CallArg, CompClause, ConstDecl, EnumDecl,
-    ExceptClause, ExprId, ExprKind, FStringSegment, FieldDecl, FieldPattern, FnDecl, GenericParam,
-    ImplDecl, ImportDecl, ImportKind, ItemId, ItemKind, Literal, Module, Param, PatternId,
-    PatternKind, ProtocolDecl, SelfParam, StmtId, StmtKind, StructDecl, Symbol, TypeAliasDecl,
-    TypeId, TypeKind, UnaryOp, VariantDecl, VariantFields, Visibility, WithItem,
+    AstArena, AugAssignOp, BinaryOp, Block, CallArg, CompClause, ConstDecl, EnumDecl, ExceptClause,
+    ExprId, ExprKind, FStringSegment, FieldDecl, FieldPattern, FnDecl, GenericParam, ImplDecl,
+    ImportDecl, ImportKind, ItemId, ItemKind, Literal, Module, Param, PatternId, PatternKind,
+    ProtocolDecl, SelfParam, StmtId, StmtKind, StructDecl, Symbol, TypeAliasDecl, TypeId, TypeKind,
+    UnaryOp, VariantDecl, VariantFields, Visibility, WithItem,
 };
 use bag_token::{BlockStyle, Token, TokenKind};
 
@@ -98,9 +98,11 @@ impl<'a> Formatter<'a> {
                 }
                 Some((p.line, p.blank_lines_before > 0, s))
             }
-            None if self.emit_style_pragma => {
-                Some((0, false, format!("#! style: {}", self.target_style.as_str())))
-            }
+            None if self.emit_style_pragma => Some((
+                0,
+                false,
+                format!("#! style: {}", self.target_style.as_str()),
+            )),
             None => None,
         };
 
@@ -196,7 +198,8 @@ impl<'a> Formatter<'a> {
                 self.w.write_inline_comment(&c.text);
                 emitted_inline = true;
             } else {
-                self.w.write_standalone_comment(&c.text, c.blank_lines_before > 0);
+                self.w
+                    .write_standalone_comment(&c.text, c.blank_lines_before > 0);
             }
         }
         if !emitted_inline {
@@ -375,10 +378,7 @@ impl<'a> Formatter<'a> {
         self.push_sym(decl.name);
         self.format_generic_params(&decl.generics);
 
-        let search_after = decl
-            .generics
-            .last()
-            .map_or(decl.span.start, |g| g.span.end);
+        let search_after = decl.generics.last().map_or(decl.span.start, |g| g.span.end);
         let (lparen, rparen) = match self.find_matching_rparen_after(search_after) {
             Some((lp, rp)) => (Some(lp), Some(rp)),
             None => (None, None),
@@ -954,7 +954,12 @@ impl<'a> Formatter<'a> {
 
     /// Formats a block inside `if`/`elif`/`else`/`try`/`except`/`finally` where Braces mode
     /// may attach the next clause on the closing `}` line.
-    fn format_chained_block(&mut self, block: &Block, header_indent: usize, next_clause_start: Option<u32>) {
+    fn format_chained_block(
+        &mut self,
+        block: &Block,
+        header_indent: usize,
+        next_clause_start: Option<u32>,
+    ) {
         let is_inline_single = block.stmts.len() == 1
             && block.tail.is_none()
             && block.span == self.arena.stmt(block.stmts[0]).span;
@@ -1026,8 +1031,8 @@ impl<'a> Formatter<'a> {
         if self.target_style == BlockStyle::Braces {
             self.w.ensure_newline();
             self.w.push_char('}');
-            let should_attach = next_clause_start
-                .is_some_and(|next_start| !self.cursor.has_any_before(next_start));
+            let should_attach =
+                next_clause_start.is_some_and(|next_start| !self.cursor.has_any_before(next_start));
             if should_attach {
                 self.w.push_char(' ');
             } else if !is_inline_single {
@@ -1106,7 +1111,10 @@ impl<'a> Formatter<'a> {
                 self.w.push_str(" = ");
                 self.format_expr(*value);
                 if !self.w.at_line_start() {
-                    self.finish_line_with_comments(stmt.span.end, self.trivia.line_of(stmt.span.end));
+                    self.finish_line_with_comments(
+                        stmt.span.end,
+                        self.trivia.line_of(stmt.span.end),
+                    );
                 }
             }
             StmtKind::Assign { target, ty, value } => {
@@ -1118,7 +1126,10 @@ impl<'a> Formatter<'a> {
                 self.w.push_str(" = ");
                 self.format_expr(*value);
                 if !self.w.at_line_start() {
-                    self.finish_line_with_comments(stmt.span.end, self.trivia.line_of(stmt.span.end));
+                    self.finish_line_with_comments(
+                        stmt.span.end,
+                        self.trivia.line_of(stmt.span.end),
+                    );
                 }
             }
             StmtKind::AugAssign { target, op, value } => {
@@ -1128,13 +1139,19 @@ impl<'a> Formatter<'a> {
                 self.w.push_char(' ');
                 self.format_expr(*value);
                 if !self.w.at_line_start() {
-                    self.finish_line_with_comments(stmt.span.end, self.trivia.line_of(stmt.span.end));
+                    self.finish_line_with_comments(
+                        stmt.span.end,
+                        self.trivia.line_of(stmt.span.end),
+                    );
                 }
             }
             StmtKind::Expr(expr) => {
                 self.format_expr(*expr);
                 if !self.w.at_line_start() {
-                    self.finish_line_with_comments(stmt.span.end, self.trivia.line_of(stmt.span.end));
+                    self.finish_line_with_comments(
+                        stmt.span.end,
+                        self.trivia.line_of(stmt.span.end),
+                    );
                 }
             }
             StmtKind::Return(opt_expr) => {
@@ -1144,14 +1161,20 @@ impl<'a> Formatter<'a> {
                     self.format_expr(*e);
                 }
                 if !self.w.at_line_start() {
-                    self.finish_line_with_comments(stmt.span.end, self.trivia.line_of(stmt.span.end));
+                    self.finish_line_with_comments(
+                        stmt.span.end,
+                        self.trivia.line_of(stmt.span.end),
+                    );
                 }
             }
             StmtKind::Raise(expr) => {
                 self.w.push_str("raise ");
                 self.format_expr_disallowing_top_cast(*expr);
                 if !self.w.at_line_start() {
-                    self.finish_line_with_comments(stmt.span.end, self.trivia.line_of(stmt.span.end));
+                    self.finish_line_with_comments(
+                        stmt.span.end,
+                        self.trivia.line_of(stmt.span.end),
+                    );
                 }
             }
             StmtKind::Break(opt_expr) => {
@@ -1161,7 +1184,10 @@ impl<'a> Formatter<'a> {
                     self.format_expr(*e);
                 }
                 if !self.w.at_line_start() {
-                    self.finish_line_with_comments(stmt.span.end, self.trivia.line_of(stmt.span.end));
+                    self.finish_line_with_comments(
+                        stmt.span.end,
+                        self.trivia.line_of(stmt.span.end),
+                    );
                 }
             }
             StmtKind::Continue => {
@@ -1221,7 +1247,13 @@ impl<'a> Formatter<'a> {
                 self.format_block(body, stmt_indent);
             }
             StmtKind::Match { scrutinee, arms } => {
-                self.format_match_body(*scrutinee, arms, stmt.span.start, stmt.span.end, stmt_indent);
+                self.format_match_body(
+                    *scrutinee,
+                    arms,
+                    stmt.span.start,
+                    stmt.span.end,
+                    stmt_indent,
+                );
             }
             StmtKind::Try {
                 body,
@@ -1595,8 +1627,19 @@ impl<'a> Formatter<'a> {
                 let op_prec = expr_precedence(&self.arena.expr(*operand).kind);
                 let wrap_same_sign = matches!(
                     (op, &self.arena.expr(*operand).kind),
-                    (UnaryOp::Neg, ExprKind::Unary { op: UnaryOp::Neg, .. })
-                        | (UnaryOp::Pos, ExprKind::Unary { op: UnaryOp::Pos, .. })
+                    (
+                        UnaryOp::Neg,
+                        ExprKind::Unary {
+                            op: UnaryOp::Neg,
+                            ..
+                        }
+                    ) | (
+                        UnaryOp::Pos,
+                        ExprKind::Unary {
+                            op: UnaryOp::Pos,
+                            ..
+                        }
+                    )
                 );
                 if wrap_same_sign || op_prec < child_min {
                     self.w.push_char('(');
@@ -1701,7 +1744,14 @@ impl<'a> Formatter<'a> {
                 }
             }
             ExprKind::Tuple(elems) => {
-                self.format_delimited_exprs('(', ')', elems, expr.span.start, expr.span.end, elems.len() == 1);
+                self.format_delimited_exprs(
+                    '(',
+                    ')',
+                    elems,
+                    expr.span.start,
+                    expr.span.end,
+                    elems.len() == 1,
+                );
             }
             ExprKind::List(elems) => {
                 self.format_delimited_exprs('[', ']', elems, expr.span.start, expr.span.end, false);

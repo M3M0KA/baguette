@@ -66,7 +66,9 @@ fn emits_and_verifies_hello_module() {
     assert!(!out.diagnostics.has_errors());
     verify_llvm_ir(&out.ir).unwrap_or_else(|e| panic!("invalid IR:\n{}\nerrors: {e:?}", out.ir));
 
-    assert!(out.ir.contains("target triple = \"x86_64-pc-windows-msvc\""));
+    assert!(out
+        .ir
+        .contains("target triple = \"x86_64-pc-windows-msvc\""));
     assert!(out.ir.contains("target datalayout = \"e-m:w-"));
     assert!(out.ir.contains("c\"hello, baguette!\\00\""));
     assert!(out.ir.contains("declare i32 @printf(ptr, ...)"));
@@ -91,7 +93,9 @@ fn emits_and_verifies_recursive_fib() {
     assert!(out.ir.contains("add i32 "));
     assert!(out.ir.contains("c\"%d\\0A\\00\""));
     assert!(out.ir.contains("@printf("));
-    assert!(out.ir.contains("attributes #0 = { nounwind noinline optnone }"));
+    assert!(out
+        .ir
+        .contains("attributes #0 = { nounwind noinline optnone }"));
 }
 
 #[test]
@@ -109,7 +113,11 @@ fn emits_and_verifies_arithmetic_floats_and_short_circuit_bools() {
     let x_pos = expr_binary(
         BirBinOp::Gt,
         expr_local(x, BirType::I64),
-        BirExpr::new(BirExprKind::Lit(BirLit::Int(0)), BirType::I64, Span::dummy()),
+        BirExpr::new(
+            BirExprKind::Lit(BirLit::Int(0)),
+            BirType::I64,
+            Span::dummy(),
+        ),
         BirType::Bool,
     );
     let and_expr = expr_binary(
@@ -373,10 +381,16 @@ fn emits_and_verifies_recursive_box_struct_and_option() {
 fn emits_and_verifies_all_remaining_bir_fixtures() {
     let fixtures = [
         ("auto_clone", bag_bir_fixtures::auto_clone_module()),
-        ("arc_mutex_spawn", bag_bir_fixtures::arc_mutex_spawn_module()),
+        (
+            "arc_mutex_spawn",
+            bag_bir_fixtures::arc_mutex_spawn_module(),
+        ),
         ("kitchen_sink", bag_bir_fixtures::kitchen_sink_module()),
         ("method_len_i32", bag_bir_fixtures::method_len_i32_module()),
-        ("try_except_block", bag_bir_fixtures::try_except_block_module()),
+        (
+            "try_except_block",
+            bag_bir_fixtures::try_except_block_module(),
+        ),
     ];
 
     for (name, module) in fixtures {
@@ -394,7 +408,10 @@ fn emits_and_verifies_all_remaining_bir_fixtures() {
             out.diagnostics.diagnostics()
         );
         verify_llvm_ir(&out.ir).unwrap_or_else(|errs| {
-            panic!("fixture `{name}` failed IR verification:\n{}\nerrors: {errs:?}", out.ir)
+            panic!(
+                "fixture `{name}` failed IR verification:\n{}\nerrors: {errs:?}",
+                out.ir
+            )
         });
     }
 }
@@ -458,7 +475,8 @@ entry:
 "#;
     let errs = verify_llvm_ir(bad_ir).expect_err("expected verifier to reject missing terminator");
     assert!(
-        errs.iter().any(|e| e.contains("does not end with a terminator")),
+        errs.iter()
+            .any(|e| e.contains("does not end with a terminator")),
         "unexpected errors: {errs:?}"
     );
 }
@@ -493,8 +511,7 @@ exists:
 "#;
     let errs = verify_llvm_ir(bad_ir).expect_err("expected verifier to reject undefined label");
     assert!(
-        errs.iter()
-            .any(|e| e.contains("undefined label `%ghost`")),
+        errs.iter().any(|e| e.contains("undefined label `%ghost`")),
         "unexpected errors: {errs:?}"
     );
 }
@@ -559,7 +576,10 @@ fn native_toolchain_discovery_and_graceful_error_on_missing_or_invalid_ir() {
     assert!(matches!(err, NativeCompileError::InvalidIr(_)));
 
     // Valid IR either compiles (if clang exists) or reports MissingToolchain with instructions.
-    let hello = emit_llvm_ir(&bag_bir_fixtures::hello_module(), &LlvmCodegenOptions::default());
+    let hello = emit_llvm_ir(
+        &bag_bir_fixtures::hello_module(),
+        &LlvmCodegenOptions::default(),
+    );
     if discover_llvm_tools().clang.is_none() {
         let hello_out = format!("target/hello{}", std::env::consts::EXE_SUFFIX);
         let res = compile_ir_to_native(
@@ -609,7 +629,11 @@ fn deduplicates_string_pool_and_lowers_module_consts() {
         name: "PI".into(),
         is_pub: false,
         ty: BirType::F64,
-        value: BirExpr::new(BirExprKind::Lit(BirLit::Float(3.5)), BirType::F64, Span::dummy()),
+        value: BirExpr::new(
+            BirExprKind::Lit(BirLit::Float(3.5)),
+            BirType::F64,
+            Span::dummy(),
+        ),
         span: Span::dummy(),
     });
 
@@ -634,7 +658,9 @@ entry:
 }
 "#;
     let errs = verify_llvm_ir(after_term).expect_err("expected instruction after terminator error");
-    assert!(errs.iter().any(|e| e.contains("instruction after terminator")));
+    assert!(errs
+        .iter()
+        .any(|e| e.contains("instruction after terminator")));
 
     let empty_bb = r#"
 define void @f() {

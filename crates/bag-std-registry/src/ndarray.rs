@@ -1,8 +1,8 @@
-//! domain registry: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
+//! Runtime implementation of `std.ndarray`: domain registry: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
 //!
 //! Registers `NdArray` (`f64`) and `IntArray` (`i32`) with declarative `StdOpSpec` operator
-//! overloads (`+`, `-`, `*`, `/`, unary `-`, indexing), module-level & static constructors,
-//! elementwise math/activations, reductions, and high-speed `matmul` / `par_matmul`.
+//! Runtime implementation of `std.ndarray`: overloads (`+`, `-`, `*`, `/`, unary `-`, indexing), module-level & static constructors,
+//! Runtime implementation of `std.ndarray`: elementwise math/activations, reductions, and high-speed `matmul` / `par_matmul`.
 
 use bag_bir::{BirType, BorrowMode};
 
@@ -11,7 +11,7 @@ use crate::{
     StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by .
+/// Returns domain module specifications owned by `ndarray` module.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_ndarray()]
 }
@@ -645,7 +645,10 @@ mod tests {
             "from_list",
             "from_2d",
         ] {
-            assert!(reg.find_fn("ndarray", f).is_some(), "missing std.ndarray.{f}");
+            assert!(
+                reg.find_fn("ndarray", f).is_some(),
+                "missing std.ndarray.{f}"
+            );
             assert!(
                 reg.find_static_method("NdArray", f).is_some(),
                 "missing NdArray.{f}"

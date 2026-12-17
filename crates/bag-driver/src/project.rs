@@ -72,8 +72,12 @@ pub fn emit_project_bagi_files(
     output_dir: &Path,
     interfaces: &[(Vec<String>, BagiInterface)],
 ) -> Result<Vec<PathBuf>, String> {
-    fs::create_dir_all(output_dir)
-        .map_err(|e| format!("failed to create `.bagi` output dir `{}`: {e}", output_dir.display()))?;
+    fs::create_dir_all(output_dir).map_err(|e| {
+        format!(
+            "failed to create `.bagi` output dir `{}`: {e}",
+            output_dir.display()
+        )
+    })?;
     let mut written = Vec::with_capacity(interfaces.len());
     for (mod_path, iface) in interfaces {
         let mut rel = PathBuf::new();
@@ -86,9 +90,8 @@ pub fn emit_project_bagi_files(
         }
         let dest = output_dir.join(rel);
         if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                format!("failed to create `.bagi` dir `{}`: {e}", parent.display())
-            })?;
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create `.bagi` dir `{}`: {e}", parent.display()))?;
         }
         fs::write(&dest, iface.to_string())
             .map_err(|e| format!("failed to write `{}`: {e}", dest.display()))?;
@@ -127,7 +130,12 @@ pub fn compile_project_detailed(
     let mut diagnostics = DiagnosticBag::with_strict(opts.strict);
 
     let entry_lex = bag_lexer::lex(entry_file_id, entry_source, &mut diagnostics);
-    check_style_mismatch(entry_file_id, &entry_lex, opts.project_style, &mut diagnostics);
+    crate::check_project_style(
+        entry_file_id,
+        &entry_lex,
+        opts.project_style,
+        &mut diagnostics,
+    );
     let entry_parse = bag_parser::parse(
         entry_file_id,
         entry_source,
@@ -136,7 +144,7 @@ pub fn compile_project_detailed(
     );
 
     if !has_local_imports(&entry_parse.arena, &entry_parse.module) {
-        let module_name = module_stem_from_path(entry_path);
+        let module_name = crate::module_name_from_path_str(&display_name);
         let compile = crate::compile_from_parsed(
             sources,
             entry_file_id,
@@ -152,7 +160,7 @@ pub fn compile_project_detailed(
         });
     }
 
-    let entry_name = module_stem_from_path(entry_path);
+    let entry_name = crate::module_name_from_path_str(&display_name);
     let entry_dir = entry_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -270,13 +278,8 @@ pub fn compile_project_detailed(
 
         let mut orig_type_lens = None;
         if !dep_birs.is_empty() {
-            let (stub_structs, stub_enums) = rewrite_bir_before_ownership(
-                &mut bir,
-                &pm.arena,
-                &pm.module,
-                &resolved,
-                &dep_birs,
-            );
+            let (stub_structs, stub_enums) =
+                rewrite_bir_before_ownership(&mut bir, &pm.arena, &pm.module, &resolved, &dep_birs);
             orig_type_lens = Some((bir.structs.len(), bir.enums.len()));
             bir.structs.extend(stub_structs);
             bir.enums.extend(stub_enums);
@@ -563,13 +566,6 @@ impl ModuleDiscovery {
     }
 }
 
-fn module_stem_from_path(path: &Path) -> String {
-    path.file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("main")
-        .to_owned()
-}
-
 fn check_style_mismatch(
     file_id: FileId,
     lex_out: &bag_lexer::LexOutput,
@@ -839,7 +835,13 @@ fn rewrite_bir_before_ownership(
         rewrite_bir_type(&mut c.ty, &idx);
         let empty_locals: Vec<bag_bir::BirLocal> = Vec::new();
         let empty_defined: HashSet<LocalId> = HashSet::new();
-        rewrite_bir_expr(&mut c.value, &empty_locals, &empty_defined, &idx, &call_arg_names);
+        rewrite_bir_expr(
+            &mut c.value,
+            &empty_locals,
+            &empty_defined,
+            &idx,
+            &call_arg_names,
+        );
     }
 
     for s in &mut bir.structs {
@@ -870,7 +872,13 @@ fn rewrite_bir_before_ownership(
         let defined_locals = collect_defined_locals(func);
         let locals_snapshot = func.locals.clone();
         for stmt in &mut func.body {
-            rewrite_bir_stmt(stmt, &locals_snapshot, &defined_locals, &idx, &call_arg_names);
+            rewrite_bir_stmt(
+                stmt,
+                &locals_snapshot,
+                &defined_locals,
+                &idx,
+                &call_arg_names,
+            );
         }
     }
 
@@ -1186,11 +1194,10 @@ fn rewrite_bir_stmt(
     call_arg_names: &HashMap<Span, Vec<Option<String>>>,
 ) {
     match &mut stmt.kind {
-        BirStmtKind::Let { value, .. }
-        | BirStmtKind::Expr(value)
-        | BirStmtKind::Raise(value) => rewrite_bir_expr(value, locals, defined, idx, call_arg_names),
-        BirStmtKind::Assign { target, value }
-        | BirStmtKind::AugAssign { target, value, .. } => {
+        BirStmtKind::Let { value, .. } | BirStmtKind::Expr(value) | BirStmtKind::Raise(value) => {
+            rewrite_bir_expr(value, locals, defined, idx, call_arg_names)
+        }
+        BirStmtKind::Assign { target, value } | BirStmtKind::AugAssign { target, value, .. } => {
             rewrite_bir_place(target, locals, defined, idx, call_arg_names);
             rewrite_bir_expr(value, locals, defined, idx, call_arg_names);
         }
@@ -1272,9 +1279,7 @@ fn rewrite_bir_place(
 fn rewrite_bir_pattern(pat: &mut BirPattern, idx: &ExternalBirIndex<'_>) {
     match pat {
         BirPattern::Variant {
-            enum_name,
-            fields,
-            ..
+            enum_name, fields, ..
         } => {
             if let Some(canon) = idx.canonicalize_path(enum_name) {
                 if idx.enums.contains_key(&canon) {
@@ -1404,13 +1409,11 @@ fn rewrite_bir_expr(
                     // 2. Imported Enum variant constructor (`Color.Rgb(1, 2, 3)`)
                     if let Some((enum_canon, var_name)) = canon.rsplit_once("::") {
                         if let Some(&(ext_eid, ext_enum)) = idx.enums.get(enum_canon) {
-                            if let Some(v) = ext_enum.variants.iter().find(|v| v.name == var_name)
-                            {
+                            if let Some(v) = ext_enum.variants.iter().find(|v| v.name == var_name) {
                                 let moved_args = std::mem::take(args);
                                 let moved_targs = std::mem::take(type_args);
                                 let is_tuple = v.fields.iter().all(|f| {
-                                    f.name.is_empty()
-                                        || f.name.chars().all(|c| c.is_ascii_digit())
+                                    f.name.is_empty() || f.name.chars().all(|c| c.is_ascii_digit())
                                 });
                                 let vfields = if is_tuple {
                                     moved_args.into_iter().map(|a| (None, a)).collect()
@@ -1572,7 +1575,9 @@ fn order_named_fields(
     let mut slots: Vec<Option<BirExpr>> = (0..fields.len()).map(|_| None).collect();
     let mut pos = 0usize;
     for (i, arg) in args.into_iter().enumerate() {
-        let named = arg_names.and_then(|ns| ns.get(i)).and_then(Option::as_deref);
+        let named = arg_names
+            .and_then(|ns| ns.get(i))
+            .and_then(Option::as_deref);
         if let Some(fname) = named {
             if let Some(fidx) = fields.iter().position(|f| f.name == fname) {
                 slots[fidx] = Some(arg);
@@ -1672,7 +1677,10 @@ fn collect_call_arg_names_item(
             }
         }
         ItemKind::Const(c) => collect_call_arg_names_expr(arena, c.value, out),
-        ItemKind::TypeAlias(_) | ItemKind::Import(_) | ItemKind::InlineRust { .. } | ItemKind::Error => {}
+        ItemKind::TypeAlias(_)
+        | ItemKind::Import(_)
+        | ItemKind::InlineRust { .. }
+        | ItemKind::Error => {}
     }
 }
 
@@ -1799,7 +1807,9 @@ fn collect_call_arg_names_expr(
             }
         }
         ExprKind::Field { object, .. }
-        | ExprKind::Unary { operand: object, .. }
+        | ExprKind::Unary {
+            operand: object, ..
+        }
         | ExprKind::TryPropagate(object)
         | ExprKind::Cast { expr: object, .. } => {
             collect_call_arg_names_expr(arena, *object, out);
@@ -2158,7 +2168,9 @@ fn adapt_expr_borrows(
 fn external_type_name(ty: &BirType) -> Option<&str> {
     match ty {
         BirType::Ref { inner, .. } | BirType::SmartPtr { inner, .. } => external_type_name(inner),
-        BirType::Struct { name, .. } | BirType::Enum { name, .. } if name.starts_with("crate::") => {
+        BirType::Struct { name, .. } | BirType::Enum { name, .. }
+            if name.starts_with("crate::") =>
+        {
             Some(name.as_str())
         }
         _ => None,
@@ -2203,7 +2215,10 @@ fn adapt_arg_to_mode(
 
     match expected {
         BorrowMode::SharedRef => {
-            if matches!(owned.kind, BirExprKind::Borrow(_) | BirExprKind::MutBorrow(_)) {
+            if matches!(
+                owned.kind,
+                BirExprKind::Borrow(_) | BirExprKind::MutBorrow(_)
+            ) {
                 *arg = owned;
                 return;
             }
@@ -2260,21 +2275,6 @@ fn adapt_arg_to_mode(
 mod tests {
     use super::*;
     use crate::{build_file, check_file, run_file, BuildOptions, CompileOptions};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    fn make_temp_project(label: &str) -> PathBuf {
-        let id = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "bag_m6_modules_{label}_{}_{}",
-            std::process::id(),
-            id
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp project dir");
-        dir
-    }
 
     fn write_project_file(root: &Path, rel: &str, content: &str) -> PathBuf {
         let path = root.join(rel);
@@ -2287,9 +2287,10 @@ mod tests {
 
     #[test]
     fn e2e_multi_file_imports_aliases_and_from_import_run_cleanly() {
-        let root = make_temp_project("basic_utils");
+        let guard = crate::test_util::TempDirGuard::new("basic_utils");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/utils.bag",
             r#"pub def add(a, b):
     return a + b
@@ -2302,7 +2303,7 @@ pub def greet_name(name: str) -> str:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import utils
 import utils as u
@@ -2329,15 +2330,14 @@ def main():
         assert_eq!(run.exit_code, Some(0));
         let lines: Vec<&str> = run.stdout.lines().collect();
         assert_eq!(lines, vec!["5", "30", "40", "hi baguette"]);
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn e2e_nested_submodule_struct_methods_and_cross_module_functions() {
-        let root = make_temp_project("nested_models");
+        let guard = crate::test_util::TempDirGuard::new("nested_models");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/models/user.bag",
             r#"pub struct User:
     pub name: str
@@ -2354,7 +2354,7 @@ pub def greet(u: User) -> str:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import models.user
 import models.user as mu
@@ -2371,7 +2371,8 @@ def main():
 "#,
         );
 
-        let run = run_file(&main, &BuildOptions::default(), &[]).expect("run nested module project");
+        let run =
+            run_file(&main, &BuildOptions::default(), &[]).expect("run nested module project");
         assert!(
             run.build.ok(),
             "build failed:\n{}\nrust:\n{}",
@@ -2389,15 +2390,14 @@ def main():
                 "Hello, Bob (25)!"
             ]
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn static_typecheck_catches_bad_call_to_unannotated_pub_def_in_other_module() {
-        let root = make_temp_project("unannotated_check");
+        let guard = crate::test_util::TempDirGuard::new("unannotated_check");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/utils.bag",
             r#"pub def double(x):
     return x * 2
@@ -2407,7 +2407,7 @@ pub def add(a, b):
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import utils
 
@@ -2420,7 +2420,10 @@ def main():
         );
 
         let check = check_file(&main, &CompileOptions::default()).expect("check project");
-        assert!(!check.ok(), "expected type errors on invalid cross-module calls");
+        assert!(
+            !check.ok(),
+            "expected type errors on invalid cross-module calls"
+        );
         let codes_found: Vec<_> = check
             .diagnostics
             .diagnostics()
@@ -2435,15 +2438,14 @@ def main():
             codes_found.contains(&codes::E0302),
             "expected E0302 for `utils.add(true, false)`, got: {codes_found:?}"
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn privacy_error_on_non_pub_function_in_other_module() {
-        let root = make_temp_project("privacy_err");
+        let guard = crate::test_util::TempDirGuard::new("privacy_err");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/utils.bag",
             r#"pub def open_fn(x: int) -> int:
     return x + 1
@@ -2453,7 +2455,7 @@ def secret_fn(x: int) -> int:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import utils
 from utils import secret_fn
@@ -2478,15 +2480,14 @@ def main():
             "expected E0203 for both `from utils import secret_fn` and `utils.secret_fn`, got: {:?}",
             check.diagnostics.diagnostics()
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn circular_import_emits_crisp_cycle_diagnostic() {
-        let root = make_temp_project("cycle_err");
+        let guard = crate::test_util::TempDirGuard::new("cycle_err");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/a.bag",
             r#"import b
 
@@ -2495,7 +2496,7 @@ pub def fa() -> int:
 "#,
         );
         write_project_file(
-            &root,
+            root,
             "src/b.bag",
             r#"import a
 
@@ -2504,7 +2505,7 @@ pub def fb() -> int:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import a
 
@@ -2520,15 +2521,14 @@ def main():
             rendered.contains("E0203") && rendered.contains("a -> b -> a"),
             "expected crisp cycle path `a -> b -> a` with E0203, got:\n{rendered}"
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn missing_module_emits_e0202_with_searched_paths() {
-        let root = make_temp_project("missing_mod");
+        let guard = crate::test_util::TempDirGuard::new("missing_mod");
+        let root = &guard.path;
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import nonexistent.helper
 
@@ -2544,15 +2544,14 @@ def main():
             rendered.contains("E0202") && rendered.contains("nonexistent/helper.bag"),
             "expected E0202 with searched paths, got:\n{rendered}"
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn emits_bagi_interfaces_for_library_submodules() {
-        let root = make_temp_project("bagi_emit");
+        let guard = crate::test_util::TempDirGuard::new("bagi_emit");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/math_ext.bag",
             r#"pub def add(a, b):
     return a + b
@@ -2562,7 +2561,7 @@ pub def triple(x: int) -> int:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import math_ext
 
@@ -2571,15 +2570,21 @@ def main():
 "#,
         );
         let main_src = fs::read_to_string(&main).unwrap();
-        let detailed = compile_project_detailed(&main, &main_src, &root, &CompileOptions::default())
+        let detailed = compile_project_detailed(&main, &main_src, root, &CompileOptions::default())
             .expect("compile detailed");
         assert!(detailed.compile.ok());
         assert_eq!(detailed.module_interfaces.len(), 1);
         let (path, iface) = &detailed.module_interfaces[0];
         assert_eq!(path, &vec!["math_ext".to_owned()]);
         let text = iface.to_string();
-        assert!(text.contains("pub def add[T: Add](a: T, b: T) -> T"), "got:\n{text}");
-        assert!(text.contains("pub def triple(x: i32) -> i32"), "got:\n{text}");
+        assert!(
+            text.contains("pub def add[T: Add](a: T, b: T) -> T"),
+            "got:\n{text}"
+        );
+        assert!(
+            text.contains("pub def triple(x: i32) -> i32"),
+            "got:\n{text}"
+        );
 
         let bagi_dir = root.join("target").join("bagi");
         let written = emit_project_bagi_files(&bagi_dir, &detailed.module_interfaces)
@@ -2589,15 +2594,14 @@ def main():
 
         let build = build_file(&main, &BuildOptions::default()).expect("build project");
         assert!(build.ok(), "build failed:\n{}", build.rendered_diagnostics);
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn e2e_mod_bag_directory_module_and_transitive_imports() {
-        let root = make_temp_project("mod_bag_transitive");
+        let guard = crate::test_util::TempDirGuard::new("mod_bag_transitive");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/core/mod.bag",
             r#"pub const FACTOR: int = 3
 
@@ -2606,7 +2610,7 @@ pub def scale(x: int) -> int:
 "#,
         );
         write_project_file(
-            &root,
+            root,
             "src/service.bag",
             r#"import core
 
@@ -2615,7 +2619,7 @@ pub def compute(v: int) -> int:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"from service import compute
 
@@ -2633,15 +2637,14 @@ def main():
         );
         assert_eq!(run.exit_code, Some(0));
         assert_eq!(run.stdout.trim(), "15");
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn e2e_cross_module_raises_enum_match_shared_prefix_and_wildcard() {
-        let root = make_temp_project("advanced_cross_mod");
+        let guard = crate::test_util::TempDirGuard::new("advanced_cross_mod");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/models/user.bag",
             r#"pub struct User:
     name: str
@@ -2652,7 +2655,7 @@ def main():
 "#,
         );
         write_project_file(
-            &root,
+            root,
             "src/models/post.bag",
             r#"from models.user import User
 
@@ -2665,7 +2668,7 @@ pub struct Post:
 "#,
         );
         write_project_file(
-            &root,
+            root,
             "src/ops.bag",
             r#"pub enum Status:
     Done
@@ -2683,7 +2686,7 @@ pub def make_status(n: int) -> Status:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import models.user
 import models.post
@@ -2720,11 +2723,14 @@ def main():
         );
         assert_eq!(run.exit_code, Some(0));
         let lines: Vec<&str> = run.stdout.lines().collect();
-        assert_eq!(lines, vec!["Notes by Ada:36", "10", "must be positive", "42"]);
+        assert_eq!(
+            lines,
+            vec!["Notes by Ada:36", "10", "must be positive", "42"]
+        );
 
         // Also verify unhandled `raises` across module boundary emits E0304.
         let unhandled = write_project_file(
-            &root,
+            root,
             "src/unhandled.bag",
             r#"from ops import check_positive
 
@@ -2743,7 +2749,5 @@ def main():
             "expected E0304 for unhandled cross-module `raises`, got: {:?}",
             check.diagnostics.diagnostics()
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 }

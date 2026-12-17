@@ -217,7 +217,10 @@ impl FnBuilder {
     }
 
     pub fn stmt_let(&mut self, local: LocalId, value: BirExpr) {
-        self.push_stmt(BirStmt::new(BirStmtKind::Let { local, value }, Span::dummy()));
+        self.push_stmt(BirStmt::new(
+            BirStmtKind::Let { local, value },
+            Span::dummy(),
+        ));
     }
 
     pub fn stmt_expr(&mut self, expr: BirExpr) {
@@ -247,15 +250,27 @@ impl FnBuilder {
 // --- Concise expression constructors ---
 
 pub fn expr_i32(v: i32) -> BirExpr {
-    BirExpr::new(BirExprKind::Lit(BirLit::Int(v as i128)), BirType::I32, Span::dummy())
+    BirExpr::new(
+        BirExprKind::Lit(BirLit::Int(v as i128)),
+        BirType::I32,
+        Span::dummy(),
+    )
 }
 
 pub fn expr_bool(v: bool) -> BirExpr {
-    BirExpr::new(BirExprKind::Lit(BirLit::Bool(v)), BirType::Bool, Span::dummy())
+    BirExpr::new(
+        BirExprKind::Lit(BirLit::Bool(v)),
+        BirType::Bool,
+        Span::dummy(),
+    )
 }
 
 pub fn expr_str(s: impl Into<String>) -> BirExpr {
-    BirExpr::new(BirExprKind::Lit(BirLit::Str(s.into())), BirType::Str, Span::dummy())
+    BirExpr::new(
+        BirExprKind::Lit(BirLit::Str(s.into())),
+        BirType::Str,
+        Span::dummy(),
+    )
 }
 
 pub fn expr_local(id: LocalId, ty: BirType) -> BirExpr {
@@ -289,7 +304,12 @@ pub fn expr_binary(op: BirBinOp, lhs: BirExpr, rhs: BirExpr, ty: BirType) -> Bir
     )
 }
 
-pub fn expr_call_fn(fn_id: FnId, name: impl Into<String>, args: Vec<BirExpr>, ret_ty: BirType) -> BirExpr {
+pub fn expr_call_fn(
+    fn_id: FnId,
+    name: impl Into<String>,
+    args: Vec<BirExpr>,
+    ret_ty: BirType,
+) -> BirExpr {
     BirExpr::new(
         BirExprKind::Call {
             callee: BirCallee::Fn(fn_id, name.into()),

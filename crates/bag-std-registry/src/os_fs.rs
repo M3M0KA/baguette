@@ -1,4 +1,4 @@
-//! domain registry: `std.path`, `std.fs` extensions, `std.os`,
+//! Runtime implementation of `std.os_fs`: domain registry: `std.path`, `std.fs` extensions, `std.os`,
 //! `std.env`, `std.process`, `std.time`.
 
 use bag_bir::{BirType, BorrowMode};
@@ -8,7 +8,7 @@ use crate::{
     StdParamSpec, StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by .
+/// Returns domain module specifications owned by `os_fs` module.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![
         register_path(),
@@ -88,19 +88,9 @@ fn register_path() -> StdModuleSpec {
             None,
         ),
         method_spec("parent", vec![], BirType::option(path_ty.clone()), None),
-        method_spec(
-            "file_name",
-            vec![],
-            BirType::option(BirType::Str),
-            None,
-        ),
+        method_spec("file_name", vec![], BirType::option(BirType::Str), None),
         method_spec("stem", vec![], BirType::option(BirType::Str), None),
-        method_spec(
-            "extension",
-            vec![],
-            BirType::option(BirType::Str),
-            None,
-        ),
+        method_spec("extension", vec![], BirType::option(BirType::Str), None),
         method_spec("exists", vec![], BirType::Bool, None),
         method_spec("is_file", vec![], BirType::Bool, None),
         method_spec("is_dir", vec![], BirType::Bool, None),
@@ -344,13 +334,7 @@ fn register_os() -> StdModuleSpec {
                 BirType::Str,
                 None,
             ),
-            fn_spec(
-                "pid",
-                "bag_std::os_fs::os::pid",
-                vec![],
-                BirType::I32,
-                None,
-            ),
+            fn_spec("pid", "bag_std::os_fs::os::pid", vec![], BirType::I32, None),
             fn_spec(
                 "exit",
                 "bag_std::os_fs::os::exit",
@@ -374,7 +358,8 @@ fn register_process() -> StdModuleSpec {
     let proc_err = Some(ty_named("ProcessError", vec![]));
     let out_ty = ty_named("ProcessOutput", vec![]);
 
-    let mut out_spec = StdTypeSpec::new("ProcessOutput", "bag_std::os_fs::process::BagProcessOutput");
+    let mut out_spec =
+        StdTypeSpec::new("ProcessOutput", "bag_std::os_fs::process::BagProcessOutput");
     out_spec.fields = vec![
         StdFieldSpec::new("status", BirType::I32),
         StdFieldSpec::new("success", BirType::Bool),
@@ -489,12 +474,7 @@ fn register_time() -> StdModuleSpec {
 
     let mut instant_spec = StdTypeSpec::new("Instant", "bag_std::os_fs::time::BagInstant");
     instant_spec.is_copy = true;
-    instant_spec.static_methods = vec![static_method_spec(
-        "now",
-        vec![],
-        instant_ty,
-        None,
-    )];
+    instant_spec.static_methods = vec![static_method_spec("now", vec![], instant_ty, None)];
     instant_spec.methods = vec![
         method_spec("elapsed_ms", vec![], BirType::I64, None),
         method_spec("elapsed", vec![], duration_ty.clone(), None),

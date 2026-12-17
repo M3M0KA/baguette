@@ -1,7 +1,9 @@
-//! runtime module: `BagSet`, `BagDeque`, `BagHeap`, `BagBTreeMap`,
+//! Runtime implementation of `std.collections`: runtime module: `BagSet`, `BagDeque`, `BagHeap`, `BagBTreeMap`,
 //! `std.iter`, expanded `std.math`, `std.parse`, and `str` UFCS helpers.
 
-use std::collections::{binary_heap, btree_map, hash_set, vec_deque, BTreeMap, BinaryHeap, HashSet, VecDeque};
+use std::collections::{
+    binary_heap, btree_map, hash_set, vec_deque, BTreeMap, BinaryHeap, HashSet, VecDeque,
+};
 use std::hash::Hash;
 
 use crate::errors::ParseError;
@@ -784,11 +786,7 @@ pub fn iter_chunks<T: Clone>(xs: &[T], size: i32) -> Vec<Vec<T>> {
 
 /// Folds `xs` left-to-right starting from `init` with accumulator function `f`.
 #[inline]
-pub fn iter_fold<T: Clone, Acc>(
-    xs: &[T],
-    mut init: Acc,
-    mut f: impl FnMut(Acc, T) -> Acc,
-) -> Acc {
+pub fn iter_fold<T: Clone, Acc>(xs: &[T], mut init: Acc, mut f: impl FnMut(Acc, T) -> Acc) -> Acc {
     for x in xs {
         init = f(init, x.clone());
     }
@@ -1160,7 +1158,10 @@ mod tests {
         assert!(!iter_any(&[1, 2, 3], |x| x > 10));
         assert!(iter_all(&[2, 4, 6], |x| x % 2 == 0));
         assert!(!iter_all(&[2, 3, 6], |x| x % 2 == 0));
-        assert_eq!(iter_chunks(&[1, 2, 3, 4, 5], 2), vec![vec![1, 2], vec![3, 4], vec![5]]);
+        assert_eq!(
+            iter_chunks(&[1, 2, 3, 4, 5], 2),
+            vec![vec![1, 2], vec![3, 4], vec![5]]
+        );
         assert!(iter_chunks(&[1, 2], 0).is_empty());
         assert_eq!(iter_fold(&[1, 2, 3, 4], 0, |acc, x| acc + x), 10);
     }

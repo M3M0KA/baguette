@@ -35,8 +35,8 @@ pub(crate) fn infer_borrow_modes(module: &mut BirModule) {
         let mut fmodes = Vec::with_capacity(func.params.len());
         let mut fcopy = Vec::with_capacity(func.params.len());
         for p in &func.params {
-            let force_owned = !p.is_self
-                && (func.is_async || is_copy_type(&p.ty, module, &func.generics));
+            let force_owned =
+                !p.is_self && (func.is_async || is_copy_type(&p.ty, module, &func.generics));
             fcopy.push(force_owned);
             if force_owned {
                 fmodes.push(BorrowMode::Owned);
@@ -261,11 +261,12 @@ fn analyze_stmts_for_borrows(
                 let binding_non_copy = func
                     .local(*binding)
                     .is_some_and(|l| !is_copy_type(&l.ty, module, &func.generics));
-                let iter_mode = if binding_non_copy && stmts_consume_local(body, *binding, module, modes) {
-                    BorrowMode::Owned
-                } else {
-                    BorrowMode::SharedRef
-                };
+                let iter_mode =
+                    if binding_non_copy && stmts_consume_local(body, *binding, module, modes) {
+                        BorrowMode::Owned
+                    } else {
+                        BorrowMode::SharedRef
+                    };
                 analyze_expr_for_borrows(iter, iter_mode, func, module, modes, param_idx, observed);
                 analyze_stmts_for_borrows(body, func, module, modes, param_idx, observed);
             }
@@ -285,13 +286,7 @@ fn analyze_stmts_for_borrows(
                     BorrowMode::SharedRef
                 };
                 analyze_expr_for_borrows(
-                    scrutinee,
-                    scrut_mode,
-                    func,
-                    module,
-                    modes,
-                    param_idx,
-                    observed,
+                    scrutinee, scrut_mode, func, module, modes, param_idx, observed,
                 );
                 for arm in arms {
                     if let Some(g) = &arm.guard {
@@ -363,8 +358,7 @@ fn analyze_place_mutation(
         } else {
             match place {
                 BirPlace::Local(_) => {
-                    if param.is_self
-                        || (is_aug && !is_copy_type(&param.ty, module, &func.generics))
+                    if param.is_self || (is_aug && !is_copy_type(&param.ty, module, &func.generics))
                     {
                         observed[idx] = join_mode(observed[idx], BorrowMode::MutRef);
                     } else {
@@ -898,7 +892,9 @@ fn expr_consumes_local(
             BirCallee::Fn(fid, _) => {
                 let ms = modes.get(fid);
                 args.iter().enumerate().any(|(i, a)| {
-                    let m = ms.and_then(|v| v.get(i).copied()).unwrap_or(BorrowMode::Owned);
+                    let m = ms
+                        .and_then(|v| v.get(i).copied())
+                        .unwrap_or(BorrowMode::Owned);
                     m == BorrowMode::Owned && expr_consumes_local(a, target, true, module, modes)
                 })
             }
@@ -1014,8 +1010,7 @@ fn place_derefs_interior_mut(place: &BirPlace, func: &BirFn) -> bool {
     match place {
         BirPlace::Deref(inner) => {
             let root = root_place_local(inner);
-            func.local(root)
-                .is_some_and(|l| is_interior_mut_ptr(l.ptr))
+            func.local(root).is_some_and(|l| is_interior_mut_ptr(l.ptr))
         }
         BirPlace::Field { base, .. } | BirPlace::Index { base, .. } => {
             place_derefs_interior_mut(base, func)
@@ -1036,7 +1031,8 @@ fn collect_mutated_locals(
             BirStmtKind::Let { value, .. } => {
                 collect_expr_mutated_locals(value, func, module, fn_modes, mutated);
             }
-            BirStmtKind::Assign { target, value } | BirStmtKind::AugAssign { target, value, .. } => {
+            BirStmtKind::Assign { target, value }
+            | BirStmtKind::AugAssign { target, value, .. } => {
                 if !place_derefs_interior_mut(target, func) {
                     let root = root_place_local(target);
                     // Direct reassignment `x = new_val` always requires `mut x` even for smart ptrs,

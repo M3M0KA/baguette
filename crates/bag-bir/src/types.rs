@@ -23,11 +23,27 @@ macro_rules! define_bir_id {
     };
 }
 
-define_bir_id!(StructId, "s", "Identifier for a [`BirStruct`] in a [`BirModule`].");
-define_bir_id!(EnumId, "e", "Identifier for a [`BirEnum`] in a [`BirModule`].");
-define_bir_id!(ProtocolId, "p", "Identifier for a [`BirProtocol`] in a [`BirModule`].");
+define_bir_id!(
+    StructId,
+    "s",
+    "Identifier for a [`BirStruct`] in a [`BirModule`]."
+);
+define_bir_id!(
+    EnumId,
+    "e",
+    "Identifier for a [`BirEnum`] in a [`BirModule`]."
+);
+define_bir_id!(
+    ProtocolId,
+    "p",
+    "Identifier for a [`BirProtocol`] in a [`BirModule`]."
+);
 define_bir_id!(FnId, "fn", "Identifier for a [`BirFn`] in a [`BirModule`].");
-define_bir_id!(LocalId, "_", "Identifier for a local variable or parameter in a [`BirFn`].");
+define_bir_id!(
+    LocalId,
+    "_",
+    "Identifier for a local variable or parameter in a [`BirFn`]."
+);
 define_bir_id!(TypeParamId, "T", "Identifier for a generic type parameter.");
 
 /// Inferred or explicit parameter/value passing mode.

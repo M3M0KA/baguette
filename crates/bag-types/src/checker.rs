@@ -5,10 +5,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use bag_ast::{
     AstArena, AugAssignOp, BinaryOp, Block, CallArg, CompClause, ConstDecl, EnumDecl, ExceptClause,
-    ExprId, ExprKind, FnDecl, FStringSegment, GenericParam as AstGenericParam, ImplDecl,
-    ItemId, ItemKind, Literal, MatchArm, Module, Param, PatternId, PatternKind, ProtocolDecl,
-    StmtId, StmtKind, StructDecl, Symbol, TypeId, TypeKind, UnaryOp, VariantDecl,
-    VariantFields,
+    ExprId, ExprKind, FStringSegment, FnDecl, GenericParam as AstGenericParam, ImplDecl, ItemId,
+    ItemKind, Literal, MatchArm, Module, Param, PatternId, PatternKind, ProtocolDecl, StmtId,
+    StmtKind, StructDecl, Symbol, TypeId, TypeKind, UnaryOp, VariantDecl, VariantFields,
 };
 use bag_bir::{
     BagiEnum, BagiFn, BagiInterface, BagiProtocol, BagiStruct, BirType, BorrowMode, DeriveKind,
@@ -413,8 +412,7 @@ impl<'a> TypeChecker<'a> {
                 }
                 ItemKind::TypeAlias(decl) => {
                     if let Some(&def_id) = self.resolved.item_defs.get(&item_id) {
-                        let generics =
-                            self.collect_generic_params(&decl.generics, Some(def_id), 0);
+                        let generics = self.collect_generic_params(&decl.generics, Some(def_id), 0);
                         self.type_aliases.insert(
                             def_id,
                             TypeAliasMeta {
@@ -454,7 +452,11 @@ impl<'a> TypeChecker<'a> {
         out
     }
 
-    fn resolve_generic_bounds(&mut self, ast_params: &[AstGenericParam], metas: &mut [GenericParamMeta]) {
+    fn resolve_generic_bounds(
+        &mut self,
+        ast_params: &[AstGenericParam],
+        metas: &mut [GenericParamMeta],
+    ) {
         for (gp, meta) in ast_params.iter().zip(metas.iter_mut()) {
             let mut bounds = Vec::new();
             for &bound_ty in &gp.bounds {
@@ -1246,7 +1248,8 @@ impl<'a> TypeChecker<'a> {
         let mut edges: HashMap<DefId, HashSet<DefId>> = HashMap::new();
         for &fn_id in &self.fn_order {
             let decl = self.get_fn_decl(self.fns[&fn_id].source);
-            let callees = collect_fn_callees(self.arena, self.resolved, decl, &self.methods_by_name);
+            let callees =
+                collect_fn_callees(self.arena, self.resolved, decl, &self.methods_by_name);
             edges.insert(fn_id, callees);
         }
         compute_sccs(&self.fn_order, &edges)
@@ -1396,10 +1399,11 @@ impl<'a> TypeChecker<'a> {
                 for (&qv, inst_ty) in meta.quantified_vars.iter().zip(inst.var_args.iter()) {
                     let root = self.unifier.find_root(qv);
                     let resolved = self.resolve_for_caller_comparison(inst_ty);
-                    qvar_callers
-                        .entry(root)
-                        .or_default()
-                        .push((resolved, inst.call_span, inst.call_expr));
+                    qvar_callers.entry(root).or_default().push((
+                        resolved,
+                        inst.call_span,
+                        inst.call_expr,
+                    ));
                 }
             }
         }
@@ -1462,8 +1466,10 @@ impl<'a> TypeChecker<'a> {
                     }
                     VarKind::General => {
                         if qvar_non_generalizable.contains(&root) {
-                            let (owner_fid, owner_span) =
-                                qvar_owner_fn.get(&root).copied().unwrap_or((scc[0], Span::dummy()));
+                            let (owner_fid, owner_span) = qvar_owner_fn
+                                .get(&root)
+                                .copied()
+                                .unwrap_or((scc[0], Span::dummy()));
                             let fname = &self.fns[&owner_fid].name;
                             self.diags.emit(
                                 Diagnostic::error(
@@ -1472,10 +1478,7 @@ impl<'a> TypeChecker<'a> {
                                         "cannot infer concrete type for parameter in `{fname}`"
                                     ),
                                 )
-                                .with_primary_label(
-                                    owner_span,
-                                    "type annotation needed here",
-                                )
+                                .with_primary_label(owner_span, "type annotation needed here")
                                 .with_help("add an explicit type annotation"),
                             );
                             self.unifier.force_bind(root, Ty::Error);
@@ -1506,8 +1509,10 @@ impl<'a> TypeChecker<'a> {
                     VarKind::General => true,
                 };
                 if !kind_ok {
-                    let (owner_fid, owner_span) =
-                        qvar_owner_fn.get(&root).copied().unwrap_or((scc[0], Span::dummy()));
+                    let (owner_fid, owner_span) = qvar_owner_fn
+                        .get(&root)
+                        .copied()
+                        .unwrap_or((scc[0], Span::dummy()));
                     let fname = &self.fns[&owner_fid].name;
                     self.diags.emit(
                         Diagnostic::error(
@@ -1517,7 +1522,10 @@ impl<'a> TypeChecker<'a> {
                                 single_ty.display_name()
                             ),
                         )
-                        .with_primary_label(first_span, format!("passed `{}` here", single_ty.display_name()))
+                        .with_primary_label(
+                            first_span,
+                            format!("passed `{}` here", single_ty.display_name()),
+                        )
                         .with_secondary_label(owner_span, "parameter defined here"),
                     );
                     self.unifier.force_bind(root, Ty::Error);
@@ -1539,7 +1547,11 @@ impl<'a> TypeChecker<'a> {
                             )
                             .with_primary_label(
                                 first_span,
-                                format!("`{}` does not implement `{}`", single_ty.display_name(), c.trait_name()),
+                                format!(
+                                    "`{}` does not implement `{}`",
+                                    single_ty.display_name(),
+                                    c.trait_name()
+                                ),
                             ),
                         );
                         bound_failed = true;
@@ -1567,8 +1579,10 @@ impl<'a> TypeChecker<'a> {
 
                 if non_gen || failing_site.is_some() {
                     // Emit multi-span E0301 listing all conflicting call sites!
-                    let (owner_fid, owner_span) =
-                        qvar_owner_fn.get(&root).copied().unwrap_or((scc[0], Span::dummy()));
+                    let (owner_fid, owner_span) = qvar_owner_fn
+                        .get(&root)
+                        .copied()
+                        .unwrap_or((scc[0], Span::dummy()));
                     let fname = self.fns[&owner_fid].name.clone();
                     let reason = if let Some((bad_ty, _, tr)) = &failing_site {
                         format!(
@@ -2084,7 +2098,8 @@ impl<'a> TypeChecker<'a> {
                 body,
             } => {
                 let iter_ty = self.check_expr(*iter, None);
-                let elem_ty = self.extract_iter_element_ty(&iter_ty, *pattern, self.arena.expr(*iter).span);
+                let elem_ty =
+                    self.extract_iter_element_ty(&iter_ty, *pattern, self.arena.expr(*iter).span);
                 self.check_pattern(*pattern, &elem_ty);
                 self.check_block(body, None).1
             }
@@ -2597,7 +2612,10 @@ impl<'a> TypeChecker<'a> {
                     self.diags.emit(
                         Diagnostic::error(
                             codes::E0300,
-                            format!("cannot apply unary `+` to type `{}`", resolved.display_name()),
+                            format!(
+                                "cannot apply unary `+` to type `{}`",
+                                resolved.display_name()
+                            ),
                         )
                         .with_primary_label(span, "expected numeric type"),
                     );
@@ -2773,7 +2791,10 @@ impl<'a> TypeChecker<'a> {
                     self.diags.emit(
                         Diagnostic::error(
                             codes::E0302,
-                            format!("type `{}` cannot be ordered (`PartialOrd`)", r.display_name()),
+                            format!(
+                                "type `{}` cannot be ordered (`PartialOrd`)",
+                                r.display_name()
+                            ),
                         )
                         .with_primary_label(span, "comparison not supported for this type"),
                     );
@@ -2966,10 +2987,12 @@ impl<'a> TypeChecker<'a> {
                 if let Some(&obj_def) = self.resolved.expr_resolutions.get(&object) {
                     match self.resolved.def(obj_def).kind {
                         DefKind::Struct => {
-                            return self.check_auto_from_json_call(call_expr, obj_def, true, args, span);
+                            return self
+                                .check_auto_from_json_call(call_expr, obj_def, true, args, span);
                         }
                         DefKind::Enum => {
-                            return self.check_auto_from_json_call(call_expr, obj_def, false, args, span);
+                            return self
+                                .check_auto_from_json_call(call_expr, obj_def, false, args, span);
                         }
                         _ => {}
                     }
@@ -3013,13 +3036,7 @@ impl<'a> TypeChecker<'a> {
             let kind = self.resolved.def(callee_def).kind;
             match kind {
                 DefKind::Fn | DefKind::Method => {
-                    return self.check_fn_call(
-                        call_expr,
-                        callee_def,
-                        &explicit_targs,
-                        args,
-                        span,
-                    );
+                    return self.check_fn_call(call_expr, callee_def, &explicit_targs, args, span);
                 }
                 DefKind::Struct => {
                     return self.check_struct_init(
@@ -3057,11 +3074,7 @@ impl<'a> TypeChecker<'a> {
         let callee_ty = self.check_expr(callee_expr, None);
         let resolved_callee = self.unifier.resolve_shallow(&callee_ty);
         match resolved_callee {
-            Ty::FnPtr {
-                params,
-                ret,
-                err,
-            } => {
+            Ty::FnPtr { params, ret, err } => {
                 if params.len() != args.len() {
                     self.diags.emit(
                         Diagnostic::error(
@@ -3183,13 +3196,7 @@ impl<'a> TypeChecker<'a> {
         let inst_err = meta.err_ty.as_ref().map(|e| instantiate(self, e));
 
         // Match positional & named call arguments against parameters.
-        self.check_call_args_against_params(
-            &meta.name,
-            &meta.params,
-            &inst_params,
-            args,
-            span,
-        );
+        self.check_call_args_against_params(&meta.name, &meta.params, &inst_params, args, span);
 
         // Instantiate and propagate any deferred constraints from the callee.
         if !in_same_scc && !meta.deferred.is_empty() {
@@ -3573,7 +3580,13 @@ impl<'a> TypeChecker<'a> {
             .map(|f| self.unifier.substitute_type_params(&f.ty, &tp_subst))
             .collect();
 
-        self.check_call_args_against_params(&smeta.name, &field_params, &inst_field_tys, args, span);
+        self.check_call_args_against_params(
+            &smeta.name,
+            &field_params,
+            &inst_field_tys,
+            args,
+            span,
+        );
 
         if !type_args.is_empty() {
             self.call_raw_type_args.insert(call_expr, type_args.clone());
@@ -3602,7 +3615,13 @@ impl<'a> TypeChecker<'a> {
         let vfields = emeta.variants[vidx]
             .fields
             .iter()
-            .map(|(sym, name, ty)| (*sym, name.clone(), self.unifier.substitute_type_params(ty, &tp_subst)))
+            .map(|(sym, name, ty)| {
+                (
+                    *sym,
+                    name.clone(),
+                    self.unifier.substitute_type_params(ty, &tp_subst),
+                )
+            })
             .collect();
         let enum_ty = Ty::Enum {
             def_id: enum_def,
@@ -3673,7 +3692,10 @@ impl<'a> TypeChecker<'a> {
     }
 
     fn check_builtin_call(&mut self, name: &str, args: &[CallArg], span: Span) -> Ty {
-        let arg_tys: Vec<Ty> = args.iter().map(|a| self.check_expr(a.value, None)).collect();
+        let arg_tys: Vec<Ty> = args
+            .iter()
+            .map(|a| self.check_expr(a.value, None))
+            .collect();
 
         match name {
             "print" | "println" | "eprint" | "eprintln" => {
@@ -3825,15 +3847,24 @@ impl<'a> TypeChecker<'a> {
                 arg_tys[0].clone()
             }
             "Box" => {
-                let inner = arg_tys.into_iter().next().unwrap_or_else(|| self.unifier.fresh());
+                let inner = arg_tys
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| self.unifier.fresh());
                 Ty::smart_ptr(SmartPtrKind::Box, inner)
             }
             "Rc" => {
-                let inner = arg_tys.into_iter().next().unwrap_or_else(|| self.unifier.fresh());
+                let inner = arg_tys
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| self.unifier.fresh());
                 Ty::smart_ptr(SmartPtrKind::Rc, inner)
             }
             "Arc" => {
-                let inner = arg_tys.into_iter().next().unwrap_or_else(|| self.unifier.fresh());
+                let inner = arg_tys
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| self.unifier.fresh());
                 Ty::smart_ptr(SmartPtrKind::Arc, inner)
             }
             "list" => Ty::list(self.unifier.fresh()),
@@ -3856,13 +3887,7 @@ impl<'a> TypeChecker<'a> {
     // Field Accesses, Indexing & Method Calls (including Deferred Resolution)
     // =========================================================================
 
-    fn check_field(
-        &mut self,
-        expr_id: ExprId,
-        object: ExprId,
-        field: Symbol,
-        span: Span,
-    ) -> Ty {
+    fn check_field(&mut self, expr_id: ExprId, object: ExprId, field: Symbol, span: Span) -> Ty {
         // Check `StdRegistry` module constants (`std.math.PI`, `m.PI`, etc.) first.
         if let Some(const_ty) = self.resolve_std_const_expr(expr_id) {
             return const_ty;
@@ -3941,9 +3966,7 @@ impl<'a> TypeChecker<'a> {
                             self.diags.emit(
                                 Diagnostic::error(
                                     codes::E0301,
-                                    format!(
-                                        "cannot resolve field `{field_name}` on unknown type"
-                                    ),
+                                    format!("cannot resolve field `{field_name}` on unknown type"),
                                 )
                                 .with_primary_label(*span, "type must be known at this point"),
                             );
@@ -3967,10 +3990,7 @@ impl<'a> TypeChecker<'a> {
                             self.diags.emit(
                                 Diagnostic::error(
                                     codes::E0306,
-                                    format!(
-                                        "no field `{field_name}` on struct `{}`",
-                                        smeta.name
-                                    ),
+                                    format!("no field `{field_name}` on struct `{}`", smeta.name),
                                 )
                                 .with_primary_label(*span, format!("unknown field `{field_name}`")),
                             );
@@ -4077,13 +4097,7 @@ impl<'a> TypeChecker<'a> {
                     } => {
                         if let Some(&mdef) = self.methods_by_owner.get(&(def_id, *method)) {
                             self.resolve_user_method_call(
-                                *call_expr,
-                                mdef,
-                                def_id,
-                                &type_args,
-                                args,
-                                result,
-                                *span,
+                                *call_expr, mdef, def_id, &type_args, args, result, *span,
                             );
                             return true;
                         }
@@ -4124,7 +4138,10 @@ impl<'a> TypeChecker<'a> {
                         }
                         if self.resolve_builtin_method_call(
                             *call_expr,
-                            &Ty::TypeParam { id, name: name.clone() },
+                            &Ty::TypeParam {
+                                id,
+                                name: name.clone(),
+                            },
                             method_name,
                             args,
                             result,
@@ -4135,23 +4152,22 @@ impl<'a> TypeChecker<'a> {
                         self.diags.emit(
                             Diagnostic::error(
                                 codes::E0306,
-                                format!("no method `{method_name}` found for type parameter `{name}`"),
+                                format!(
+                                    "no method `{method_name}` found for type parameter `{name}`"
+                                ),
                             )
                             .with_primary_label(*span, format!("unknown method `{method_name}`")),
                         );
                         let _ = self.unifier.unify(result, &Ty::Error);
                         true
                     }
-                    Ty::Named { name, args: type_args } => {
+                    Ty::Named {
+                        name,
+                        args: type_args,
+                    } => {
                         if let Some(mspec) = StdRegistry::global().find_method(&name, method_name) {
                             self.resolve_std_instance_method_call(
-                                *call_expr,
-                                &name,
-                                &type_args,
-                                mspec,
-                                args,
-                                result,
-                                *span,
+                                *call_expr, &name, &type_args, mspec, args, result, *span,
                             );
                             return true;
                         }
@@ -4285,7 +4301,10 @@ impl<'a> TypeChecker<'a> {
                     self.diags.emit(
                         Diagnostic::error(
                             codes::E0303,
-                            format!("unknown named argument `{aname}` in call to `{}`", meta.name),
+                            format!(
+                                "unknown named argument `{aname}` in call to `{}`",
+                                meta.name
+                            ),
                         )
                         .with_primary_label(*aspan, "unknown argument"),
                     );
@@ -4349,7 +4368,11 @@ impl<'a> TypeChecker<'a> {
         self.unify_or_error(result, &inst_ret, span);
     }
 
-    fn find_protocol_method_for_type_param(&self, tp_id: TypeParamId, method: Symbol) -> Option<DefId> {
+    fn find_protocol_method_for_type_param(
+        &self,
+        tp_id: TypeParamId,
+        method: Symbol,
+    ) -> Option<DefId> {
         let bounds = self.type_param_bounds.get(&tp_id)?;
         for b in bounds {
             for proto in self.protocols.values() {
@@ -4539,14 +4562,8 @@ impl<'a> TypeChecker<'a> {
                 Ty::Char
             }
             Ty::Named { name, args } => {
-                let (had, matched) = self.try_match_std_op(
-                    &name,
-                    &args,
-                    StdOpKind::Index,
-                    false,
-                    &idx_ty,
-                    span,
-                );
+                let (had, matched) =
+                    self.try_match_std_op(&name, &args, StdOpKind::Index, false, &idx_ty, span);
                 if let Some(ret) = matched {
                     return ret;
                 }
@@ -4586,7 +4603,8 @@ impl<'a> TypeChecker<'a> {
     fn check_comp_clauses(&mut self, clauses: &[CompClause]) {
         for c in clauses {
             let iter_ty = self.check_expr(c.iter, None);
-            let elem_ty = self.extract_iter_element_ty(&iter_ty, c.pattern, self.arena.expr(c.iter).span);
+            let elem_ty =
+                self.extract_iter_element_ty(&iter_ty, c.pattern, self.arena.expr(c.iter).span);
             self.check_pattern(c.pattern, &elem_ty);
             if let Some(cond) = c.cond {
                 let cty = self.check_expr(cond, Some(&Ty::Bool));
@@ -4618,11 +4636,8 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
                 self.diags.emit(
-                    Diagnostic::error(
-                        codes::E0300,
-                        format!("type `{name}` is not iterable"),
-                    )
-                    .with_primary_label(span, "expected an iterable"),
+                    Diagnostic::error(codes::E0300, format!("type `{name}` is not iterable"))
+                        .with_primary_label(span, "expected an iterable"),
                 );
                 Ty::Error
             }
@@ -4747,9 +4762,12 @@ impl<'a> TypeChecker<'a> {
                 self.bir_type_to_ty(ok, tp_map),
                 self.bir_type_to_ty(err, tp_map),
             ),
-            BirType::Tuple(elems) => {
-                Ty::Tuple(elems.iter().map(|e| self.bir_type_to_ty(e, tp_map)).collect())
-            }
+            BirType::Tuple(elems) => Ty::Tuple(
+                elems
+                    .iter()
+                    .map(|e| self.bir_type_to_ty(e, tp_map))
+                    .collect(),
+            ),
             BirType::List(elem) => Ty::list(self.bir_type_to_ty(elem, tp_map)),
             BirType::Dict { key, value } => Ty::dict(
                 self.bir_type_to_ty(key, tp_map),
@@ -4760,7 +4778,10 @@ impl<'a> TypeChecker<'a> {
                 .cloned()
                 .unwrap_or_else(|| self.unifier.fresh()),
             BirType::FnPtr { params, ret } => Ty::FnPtr {
-                params: params.iter().map(|p| self.bir_type_to_ty(p, tp_map)).collect(),
+                params: params
+                    .iter()
+                    .map(|p| self.bir_type_to_ty(p, tp_map))
+                    .collect(),
                 ret: Box::new(self.bir_type_to_ty(ret, tp_map)),
                 err: None,
             },
@@ -4776,15 +4797,18 @@ impl<'a> TypeChecker<'a> {
                     .map(|a| self.bir_type_to_ty(a, tp_map))
                     .collect(),
             },
-            BirType::Struct { name, type_args, .. } | BirType::Enum { name, type_args, .. } => {
-                Ty::Named {
-                    name: name.clone(),
-                    args: type_args
-                        .iter()
-                        .map(|a| self.bir_type_to_ty(a, tp_map))
-                        .collect(),
-                }
+            BirType::Struct {
+                name, type_args, ..
             }
+            | BirType::Enum {
+                name, type_args, ..
+            } => Ty::Named {
+                name: name.clone(),
+                args: type_args
+                    .iter()
+                    .map(|a| self.bir_type_to_ty(a, tp_map))
+                    .collect(),
+            },
             BirType::Opaque(name) => Ty::Opaque(name.clone()),
         }
     }
@@ -4810,8 +4834,12 @@ impl<'a> TypeChecker<'a> {
         let target = self.resolved.import_targets.get(&root_def)?;
         let cspec = match target {
             ImportTarget::StdRoot if segs.len() == 2 => reg.find_const(&segs[0], &segs[1]),
-            ImportTarget::StdModule { module } if segs.len() == 1 => reg.find_const(module, &segs[0]),
-            ImportTarget::StdItem { module, item } if segs.is_empty() => reg.find_const(module, item),
+            ImportTarget::StdModule { module } if segs.len() == 1 => {
+                reg.find_const(module, &segs[0])
+            }
+            ImportTarget::StdItem { module, item } if segs.is_empty() => {
+                reg.find_const(module, item)
+            }
             _ => None,
         }?;
         let empty = HashMap::new();
@@ -5122,7 +5150,9 @@ impl<'a> TypeChecker<'a> {
         }
         let target_ty = if is_struct {
             let s = self.structs[&type_def].clone();
-            let args: Vec<Ty> = (0..s.generics.len()).map(|_| self.unifier.fresh()).collect();
+            let args: Vec<Ty> = (0..s.generics.len())
+                .map(|_| self.unifier.fresh())
+                .collect();
             Ty::Struct {
                 def_id: type_def,
                 id: s.id,
@@ -5131,7 +5161,9 @@ impl<'a> TypeChecker<'a> {
             }
         } else {
             let e = self.enums[&type_def].clone();
-            let args: Vec<Ty> = (0..e.generics.len()).map(|_| self.unifier.fresh()).collect();
+            let args: Vec<Ty> = (0..e.generics.len())
+                .map(|_| self.unifier.fresh())
+                .collect();
             Ty::Enum {
                 def_id: type_def,
                 id: e.id,
@@ -5181,7 +5213,10 @@ impl<'a> TypeChecker<'a> {
                                     self.diags.emit(
                                         Diagnostic::error(
                                             codes::E0004,
-                                            format!("integer literal `{raw}` overflows `{}`", st.display_name()),
+                                            format!(
+                                                "integer literal `{raw}` overflows `{}`",
+                                                st.display_name()
+                                            ),
                                         )
                                         .with_primary_label(span, "out of range"),
                                     );
@@ -5445,7 +5480,10 @@ impl<'a> TypeChecker<'a> {
                     self.diags.emit(
                         Diagnostic::error(
                             codes::E0305,
-                            format!("non-exhaustive `match` on optional: missing {}", missing.join(", ")),
+                            format!(
+                                "non-exhaustive `match` on optional: missing {}",
+                                missing.join(", ")
+                            ),
                         )
                         .with_primary_label(span, "non-exhaustive patterns"),
                     );
@@ -5463,7 +5501,10 @@ impl<'a> TypeChecker<'a> {
                     self.diags.emit(
                         Diagnostic::error(
                             codes::E0305,
-                            format!("non-exhaustive `match` on Result: missing {}", missing.join(", ")),
+                            format!(
+                                "non-exhaustive `match` on Result: missing {}",
+                                missing.join(", ")
+                            ),
                         )
                         .with_primary_label(span, "non-exhaustive patterns"),
                     );
@@ -5722,7 +5763,9 @@ impl<'a> TypeChecker<'a> {
                     self.diags.emit(
                         Diagnostic::lint(
                             LintKind::MissingPubTypes,
-                            format!("public const `{cname}` is missing an explicit type annotation"),
+                            format!(
+                                "public const `{cname}` is missing an explicit type annotation"
+                            ),
                         )
                         .with_primary_label(decl.span, "missing explicit type annotation"),
                     );
@@ -5870,7 +5913,12 @@ impl<'a> TypeChecker<'a> {
             );
         }
 
-        compute_automatic_derives(&self.struct_order, &self.enum_order, &mut structs, &mut enums);
+        compute_automatic_derives(
+            &self.struct_order,
+            &self.enum_order,
+            &mut structs,
+            &mut enums,
+        );
 
         // Lower function & method signatures.
         let mut fn_sigs: HashMap<DefId, FnSig> = HashMap::new();
@@ -6078,22 +6126,12 @@ fn compute_automatic_derives(
 
     for &def_id in struct_order {
         let s = &structs[&def_id];
-        let sid = StructId(
-            struct_order
-                .iter()
-                .position(|&d| d == def_id)
-                .unwrap_or(0) as u32,
-        );
+        let sid = StructId(struct_order.iter().position(|&d| d == def_id).unwrap_or(0) as u32);
         let _ = s;
         struct_flags.insert(sid, STRUCT_DERIVES.iter().copied().collect());
     }
     for &def_id in enum_order {
-        let eid = EnumId(
-            enum_order
-                .iter()
-                .position(|&d| d == def_id)
-                .unwrap_or(0) as u32,
-        );
+        let eid = EnumId(enum_order.iter().position(|&d| d == def_id).unwrap_or(0) as u32);
         enum_flags.insert(eid, ENUM_DERIVES.iter().copied().collect());
     }
 
@@ -6121,9 +6159,9 @@ fn compute_automatic_derives(
             let current = enum_flags[&eid].clone();
             for dk in current {
                 let ok = e.variants.iter().all(|v| {
-                    v.fields.iter().all(|(_, ty)| {
-                        bir_type_supports_derive(ty, dk, &struct_flags, &enum_flags)
-                    })
+                    v.fields
+                        .iter()
+                        .all(|(_, ty)| bir_type_supports_derive(ty, dk, &struct_flags, &enum_flags))
                 });
                 if !ok {
                     enum_flags.get_mut(&eid).unwrap().remove(&dk);
@@ -6235,9 +6273,8 @@ fn bir_type_supports_derive(
                 _ => false,
             }
         }
-        BirType::FnPtr { .. }
-        | BirType::Future(_)
-        | BirType::Ref { .. }
-        | BirType::Opaque(_) => false,
+        BirType::FnPtr { .. } | BirType::Future(_) | BirType::Ref { .. } | BirType::Opaque(_) => {
+            false
+        }
     }
 }

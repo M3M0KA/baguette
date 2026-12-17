@@ -8,9 +8,9 @@ use bag_ast::{
     StmtKind, TypeId, UnaryOp,
 };
 use bag_bir::{
-    BirBinOp, BirCallee, BirExpr, BirExprKind, BirFn, BirFormatPart, BirLit, BirLocal,
-    BirMatchArm, BirParam, BirPattern, BirPlace, BirStmt, BirStmtKind, BirType, BirUnaryOp,
-    BorrowMode, FnId, LocalId, SmartPtrKind,
+    BirBinOp, BirCallee, BirExpr, BirExprKind, BirFn, BirFormatPart, BirLit, BirLocal, BirMatchArm,
+    BirParam, BirPattern, BirPlace, BirStmt, BirStmtKind, BirType, BirUnaryOp, BorrowMode, FnId,
+    LocalId, SmartPtrKind,
 };
 use bag_resolve::{DefId, DefKind, ImportTarget};
 use bag_span::Span;
@@ -69,7 +69,8 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
         let err_ty = if let Some(s) = &sig {
             s.err_ty.as_ref().map(|t| lowerer.remap_type(t))
         } else {
-            decl.raises_ty.map(|t| lowerer.lower_type(t, self_ty.as_ref()))
+            decl.raises_ty
+                .map(|t| lowerer.lower_type(t, self_ty.as_ref()))
         };
 
         let mut fl = FnLowerer {
@@ -88,13 +89,14 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
 
         // 1. Optional `self` parameter.
         if let Some(sp) = decl.self_param {
-            let (self_def, recv_ty) = if let Some((sd, sty)) = sig.as_ref().and_then(|s| s.self_param.clone()) {
-                (Some(sd), fl.lowerer.remap_type(&sty))
-            } else {
-                let sd = fl.lowerer.resolved.decl_defs.get(&sp.span).copied();
-                let sty = self_ty.clone().unwrap_or(BirType::Unit);
-                (sd, sty)
-            };
+            let (self_def, recv_ty) =
+                if let Some((sd, sty)) = sig.as_ref().and_then(|s| s.self_param.clone()) {
+                    (Some(sd), fl.lowerer.remap_type(&sty))
+                } else {
+                    let sd = fl.lowerer.resolved.decl_defs.get(&sp.span).copied();
+                    let sty = self_ty.clone().unwrap_or(BirType::Unit);
+                    (sd, sty)
+                };
             let local_id = fl.alloc_local("self".to_owned(), recv_ty.clone(), sp.span);
             fl.self_local = Some(local_id);
             fl.self_ty = Some(recv_ty.clone());
@@ -254,9 +256,7 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                         .def_types
                         .get(&intro_def)
                         .map(|t| self.lowerer.remap_type(t))
-                        .or_else(|| {
-                            ty.map(|t| self.lowerer.lower_type(t, self.self_ty.as_ref()))
-                        })
+                        .or_else(|| ty.map(|t| self.lowerer.lower_type(t, self.self_ty.as_ref())))
                         .or_else(|| {
                             self.lowerer
                                 .typed
@@ -541,7 +541,10 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
 
             StmtKind::InlineRust { code } => {
                 let code_str = self.lowerer.arena.resolve(code).to_owned();
-                out.push(BirStmt::new(BirStmtKind::InlineRust { code: code_str }, span));
+                out.push(BirStmt::new(
+                    BirStmtKind::InlineRust { code: code_str },
+                    span,
+                ));
             }
 
             StmtKind::Item(item_id) => {
@@ -570,7 +573,10 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
     ) {
         let err_ty = excepts
             .iter()
-            .find_map(|ex| ex.ty.map(|t| self.lowerer.lower_type(t, self.self_ty.as_ref())))
+            .find_map(|ex| {
+                ex.ty
+                    .map(|t| self.lowerer.lower_type(t, self.self_ty.as_ref()))
+            })
             .or_else(|| self.err_ty.clone())
             .unwrap_or_else(|| BirType::Opaque("Error".to_owned()));
 
@@ -586,7 +592,11 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
         // Rewrite bare `Raise(e)` at the top level of the try block into `Return`? Keep `Raise`
         // inside the Result-producing block so `bag-codegen-rust` turns `try` blocks into a
         // Result-returning closure/block where `?` and `Err(e)` are caught by the `match`.
-        let ok_wrapped = BirExpr::new(BirExprKind::Ok(Box::new(ok_expr)), res_ty.clone(), body.span);
+        let ok_wrapped = BirExpr::new(
+            BirExprKind::Ok(Box::new(ok_expr)),
+            res_ty.clone(),
+            body.span,
+        );
         let try_block = BirExpr::new(
             BirExprKind::Block {
                 stmts: std::mem::take(&mut try_stmts),
@@ -624,11 +634,7 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                 },
                 guard: None,
                 body: vec![BirStmt::new(
-                    BirStmtKind::Raise(BirExpr::new(
-                        BirExprKind::Local(err_local),
-                        err_ty,
-                        span,
-                    )),
+                    BirStmtKind::Raise(BirExpr::new(BirExprKind::Local(err_local), err_ty, span)),
                     span,
                 )],
                 span,
@@ -709,7 +715,11 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                 body.push(BirStmt::new(
                     BirStmtKind::Assign {
                         target: BirPlace::Local(res_local),
-                        value: BirExpr::new(BirExprKind::Some(Box::new(coerced)), opt_ty, tail_span),
+                        value: BirExpr::new(
+                            BirExprKind::Some(Box::new(coerced)),
+                            opt_ty,
+                            tail_span,
+                        ),
                     },
                     tail_span,
                 ));
@@ -775,7 +785,10 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     return BirPattern::Literal(BirLit::None);
                 }
                 // Check if name matches a unit variant of expected_ty enum.
-                if let BirType::Enum { id, name: ename, .. } = expected_ty {
+                if let BirType::Enum {
+                    id, name: ename, ..
+                } = expected_ty
+                {
                     if let Some(e) = self.lowerer.bir.get_enum(*id) {
                         if e.variants.iter().any(|v| v.name == name) {
                             return BirPattern::Variant {
@@ -856,7 +869,10 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                         .map(|s| {
                             (
                                 s.name.clone(),
-                                s.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect(),
+                                s.fields
+                                    .iter()
+                                    .map(|f| (f.name.clone(), f.ty.clone()))
+                                    .collect(),
                             )
                         })
                         .unwrap_or_else(|| (names.join("::"), Vec::new()));
@@ -891,7 +907,12 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                         .bir
                         .get_enum(eid)
                         .and_then(|e| e.variants.iter().find(|v| v.name == vname))
-                        .map(|v| v.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect())
+                        .map(|v| {
+                            v.fields
+                                .iter()
+                                .map(|f| (f.name.clone(), f.ty.clone()))
+                                .collect()
+                        })
                         .unwrap_or_default();
                     let bir_fields = self.lower_variant_field_patterns(fields, &vfields);
                     return BirPattern::Variant {
@@ -960,7 +981,10 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
 
         // Fallback using `path` segments and `pat_ty`.
         let (enum_name, variant) = if names.len() >= 2 {
-            (names[..names.len() - 1].join("::"), names.last().cloned().unwrap_or_default())
+            (
+                names[..names.len() - 1].join("::"),
+                names.last().cloned().unwrap_or_default(),
+            )
         } else if let BirType::Enum { name, .. } = pat_ty {
             (name.clone(), names.first().cloned().unwrap_or_default())
         } else if let BirType::Struct { id, name, .. } = pat_ty {
@@ -968,7 +992,12 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                 .lowerer
                 .bir
                 .get_struct(*id)
-                .map(|s| s.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect())
+                .map(|s| {
+                    s.fields
+                        .iter()
+                        .map(|f| (f.name.clone(), f.ty.clone()))
+                        .collect()
+                })
                 .unwrap_or_default();
             let bir_fields = fields
                 .iter()
@@ -1002,7 +1031,12 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             .copied()
             .and_then(|eid| self.lowerer.bir.get_enum(eid))
             .and_then(|e| e.variants.iter().find(|v| v.name == variant))
-            .map(|v| v.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect())
+            .map(|v| {
+                v.fields
+                    .iter()
+                    .map(|f| (f.name.clone(), f.ty.clone()))
+                    .collect()
+            })
             .unwrap_or_default();
 
         let bir_fields = self.lower_variant_field_patterns(fields, &vfields);
@@ -1077,7 +1111,12 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
         match pat.kind {
             PatternKind::Ident(sym) => {
                 let name = self.lowerer.arena.resolve(sym).to_owned();
-                let def_id = self.lowerer.resolved.pattern_resolutions.get(&pat_id).copied();
+                let def_id = self
+                    .lowerer
+                    .resolved
+                    .pattern_resolutions
+                    .get(&pat_id)
+                    .copied();
                 let ty = self.resolve_pattern_type(pat_id, None, &value.ty);
                 let value = coerce_to_expected(value, &ty);
                 let lid = self.alloc_local(name.clone(), ty, pat.span);
@@ -1085,34 +1124,16 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     self.def_to_local.insert(d, lid);
                 }
                 self.name_to_local.insert(name, lid);
-                out.push(BirStmt::new(
-                    BirStmtKind::Let {
-                        local: lid,
-                        value,
-                    },
-                    span,
-                ));
+                out.push(BirStmt::new(BirStmtKind::Let { local: lid, value }, span));
             }
             PatternKind::Wildcard | PatternKind::Error => {
                 let lid = self.alloc_temp("discard", value.ty.clone(), span);
-                out.push(BirStmt::new(
-                    BirStmtKind::Let {
-                        local: lid,
-                        value,
-                    },
-                    span,
-                ));
+                out.push(BirStmt::new(BirStmtKind::Let { local: lid, value }, span));
             }
             PatternKind::Tuple(sub_pats) => {
                 let val_ty = value.ty.clone();
                 let tmp = self.alloc_temp("tuple", val_ty.clone(), span);
-                out.push(BirStmt::new(
-                    BirStmtKind::Let {
-                        local: tmp,
-                        value,
-                    },
-                    span,
-                ));
+                out.push(BirStmt::new(BirStmtKind::Let { local: tmp, value }, span));
                 let elem_tys: Vec<BirType> = match &val_ty {
                     BirType::Tuple(ts) => ts.clone(),
                     _ => vec![BirType::Unit; sub_pats.len()],
@@ -1137,19 +1158,18 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             PatternKind::Variant { fields, .. } => {
                 let val_ty = value.ty.clone();
                 let tmp = self.alloc_temp("destruct", val_ty.clone(), span);
-                out.push(BirStmt::new(
-                    BirStmtKind::Let {
-                        local: tmp,
-                        value,
-                    },
-                    span,
-                ));
+                out.push(BirStmt::new(BirStmtKind::Let { local: tmp, value }, span));
                 let sfields: Vec<(String, BirType)> = match &val_ty {
                     BirType::Struct { id, .. } => self
                         .lowerer
                         .bir
                         .get_struct(*id)
-                        .map(|s| s.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect())
+                        .map(|s| {
+                            s.fields
+                                .iter()
+                                .map(|f| (f.name.clone(), f.ty.clone()))
+                                .collect()
+                        })
                         .unwrap_or_default(),
                     _ => Vec::new(),
                 };
@@ -1181,13 +1201,7 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             }
             _ => {
                 let lid = self.alloc_temp("pat", value.ty.clone(), span);
-                out.push(BirStmt::new(
-                    BirStmtKind::Let {
-                        local: lid,
-                        value,
-                    },
-                    span,
-                ));
+                out.push(BirStmt::new(BirStmtKind::Let { local: lid, value }, span));
             }
         }
     }
@@ -1225,10 +1239,7 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     callee: BirCallee::Builtin(name),
                     args,
                     ..
-                } if name == "range" => args
-                    .first()
-                    .map(|a| a.ty.clone())
-                    .unwrap_or(BirType::I32),
+                } if name == "range" => args.first().map(|a| a.ty.clone()).unwrap_or(BirType::I32),
                 _ => BirType::I32,
             },
         }
@@ -1244,7 +1255,12 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
         match pat.kind {
             PatternKind::Ident(sym) => {
                 let name = self.lowerer.arena.resolve(sym).to_owned();
-                let def_id = self.lowerer.resolved.pattern_resolutions.get(&pat_id).copied();
+                let def_id = self
+                    .lowerer
+                    .resolved
+                    .pattern_resolutions
+                    .get(&pat_id)
+                    .copied();
                 let lid = self.alloc_local(name.clone(), elem_ty, pat.span);
                 if let Some(d) = def_id {
                     self.def_to_local.insert(d, lid);
@@ -1521,7 +1537,13 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     }
                 }
                 let ty = self.expr_type(expr_id).unwrap_or(BirType::Unit);
-                BirExpr::new(BirExprKind::InlineRust { code: names.join("::") }, ty, span)
+                BirExpr::new(
+                    BirExprKind::InlineRust {
+                        code: names.join("::"),
+                    },
+                    ty,
+                    span,
+                )
             }
 
             ExprKind::FString(segments) => {
@@ -1888,9 +1910,9 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     return BirExpr::new(BirExprKind::Lit(BirLit::Unit), BirType::Unit, span);
                 }
                 let lowered: Vec<BirExpr> = elems.iter().map(|&e| self.lower_expr(e)).collect();
-                let ty = self
-                    .expr_type(expr_id)
-                    .unwrap_or_else(|| BirType::Tuple(lowered.iter().map(|e| e.ty.clone()).collect()));
+                let ty = self.expr_type(expr_id).unwrap_or_else(|| {
+                    BirType::Tuple(lowered.iter().map(|e| e.ty.clone()).collect())
+                });
                 BirExpr::new(BirExprKind::Tuple(lowered), ty, span)
             }
 
@@ -2043,10 +2065,12 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
 
             ExprKind::TryPropagate(inner) => {
                 let lowered_inner = self.lower_expr(*inner);
-                let ty = self.expr_type(expr_id).unwrap_or_else(|| match &lowered_inner.ty {
-                    BirType::Result { ok, .. } => ok.as_ref().clone(),
-                    other => other.clone(),
-                });
+                let ty = self
+                    .expr_type(expr_id)
+                    .unwrap_or_else(|| match &lowered_inner.ty {
+                        BirType::Result { ok, .. } => ok.as_ref().clone(),
+                        other => other.clone(),
+                    });
                 BirExpr::new(BirExprKind::TryPropagate(Box::new(lowered_inner)), ty, span)
             }
 
@@ -2132,9 +2156,7 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             } => {
                 let expr_fn_ty = self.expr_type(expr_id);
                 let (inferred_param_tys, inferred_ret) = match &expr_fn_ty {
-                    Some(BirType::FnPtr { params: ps, ret }) => {
-                        (ps.clone(), Some((**ret).clone()))
-                    }
+                    Some(BirType::FnPtr { params: ps, ret }) => (ps.clone(), Some((**ret).clone())),
                     _ => (Vec::new(), None),
                 };
                 let lambda_ret = inferred_ret
@@ -2154,7 +2176,9 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                         .and_then(|d| self.lowerer.typed.def_types.get(&d))
                         .map(|t| self.lowerer.remap_type(t))
                         .or_else(|| inferred_param_tys.get(i).cloned())
-                        .or_else(|| p.ty.map(|t| self.lowerer.lower_type(t, self.self_ty.as_ref())))
+                        .or_else(|| {
+                            p.ty.map(|t| self.lowerer.lower_type(t, self.self_ty.as_ref()))
+                        })
                         .unwrap_or(BirType::Unit);
 
                     let lid = self.alloc_local(pname.clone(), pty.clone(), p.span);
@@ -2190,7 +2214,8 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     }
                 }
 
-                let param_tys: Vec<BirType> = bir_params.iter().map(|(_, _, t)| t.clone()).collect();
+                let param_tys: Vec<BirType> =
+                    bir_params.iter().map(|(_, _, t)| t.clone()).collect();
                 let fn_ty = expr_fn_ty.unwrap_or(BirType::FnPtr {
                     params: param_tys,
                     ret: Box::new(lambda_ret.clone()),
@@ -2236,9 +2261,14 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     || method_fn_id
                         .is_some_and(|fid| self.lowerer.static_method_names.contains_key(&fid));
 
-                let lowered_args = self.lower_call_args_for_fn(method_fn_id, method_sig.as_ref(), args);
+                let lowered_args =
+                    self.lower_call_args_for_fn(method_fn_id, method_sig.as_ref(), args);
                 let call_ret = ret_ty
-                    .or_else(|| method_sig.as_ref().map(|s| self.lowerer.remap_type(&s.ret_ty)))
+                    .or_else(|| {
+                        method_sig
+                            .as_ref()
+                            .map(|s| self.lowerer.remap_type(&s.ret_ty))
+                    })
                     .unwrap_or(BirType::Unit);
 
                 if is_static {
@@ -2366,9 +2396,8 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     if let Some((eid, ename, vname)) =
                         self.lowerer.def_to_variant.get(&callee_def).cloned()
                     {
-                        return self.lower_enum_init(
-                            eid, ename, vname, type_args, args, ret_ty, span,
-                        );
+                        return self
+                            .lower_enum_init(eid, ename, vname, type_args, args, ret_ty, span);
                     }
                 }
                 DefKind::Builtin => {
@@ -2377,7 +2406,8 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                 DefKind::Fn | DefKind::Method => {
                     if let Some(&fid) = self.lowerer.def_to_fn.get(&callee_def) {
                         let sig = self.lowerer.typed.fn_sigs.get(&callee_def).cloned();
-                        let lowered_args = self.lower_call_args_for_fn(Some(fid), sig.as_ref(), args);
+                        let lowered_args =
+                            self.lower_call_args_for_fn(Some(fid), sig.as_ref(), args);
                         let call_ret = ret_ty
                             .or_else(|| sig.as_ref().map(|s| self.lowerer.remap_type(&s.ret_ty)))
                             .unwrap_or(BirType::Unit);
@@ -2570,7 +2600,8 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
         ret_ty: Option<BirType>,
         span: Span,
     ) -> BirExpr {
-        let mut lowered_args: Vec<BirExpr> = args.iter().map(|a| self.lower_expr(a.value)).collect();
+        let mut lowered_args: Vec<BirExpr> =
+            args.iter().map(|a| self.lower_expr(a.value)).collect();
         match name {
             "Some" if lowered_args.len() == 1 => {
                 let inner = lowered_args.pop().unwrap();
@@ -2589,7 +2620,8 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             }
             "Err" if lowered_args.len() == 1 => {
                 let inner = lowered_args.pop().unwrap();
-                let ty = ret_ty.unwrap_or_else(|| BirType::result(self.ret_ty.clone(), inner.ty.clone()));
+                let ty = ret_ty
+                    .unwrap_or_else(|| BirType::result(self.ret_ty.clone(), inner.ty.clone()));
                 BirExpr::new(BirExprKind::Err(Box::new(inner)), ty, span)
             }
             "box" if lowered_args.len() == 1 => {
@@ -2659,7 +2691,10 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             .map(|s| {
                 (
                     s.name.clone(),
-                    s.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect(),
+                    s.fields
+                        .iter()
+                        .map(|f| (f.name.clone(), f.ty.clone()))
+                        .collect(),
                 )
             })
             .unwrap_or_default();
@@ -2728,7 +2763,12 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             .bir
             .get_enum(enum_id)
             .and_then(|e| e.variants.iter().find(|v| v.name == variant))
-            .map(|v| v.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect())
+            .map(|v| {
+                v.fields
+                    .iter()
+                    .map(|f| (f.name.clone(), f.ty.clone()))
+                    .collect()
+            })
             .unwrap_or_default();
 
         let fields = args
@@ -2799,9 +2839,9 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
             ImportTarget::StdRoot if segs.len() == 2 => reg
                 .find_const(&segs[0], &segs[1])
                 .map(|c| c.rust_path.clone()),
-            ImportTarget::StdModule { module } if segs.len() == 1 => {
-                reg.find_const(module, &segs[0]).map(|c| c.rust_path.clone())
-            }
+            ImportTarget::StdModule { module } if segs.len() == 1 => reg
+                .find_const(module, &segs[0])
+                .map(|c| c.rust_path.clone()),
             ImportTarget::StdItem { module, item } if segs.is_empty() => {
                 reg.find_const(module, item).map(|c| c.rust_path.clone())
             }
@@ -3031,10 +3071,7 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
 
     fn resolve_call_type_args(&self, expr_id: ExprId, ast_type_args: &[TypeId]) -> Vec<BirType> {
         if let Some(targs) = self.lowerer.typed.call_type_args.get(&expr_id) {
-            return targs
-                .iter()
-                .map(|t| self.lowerer.remap_type(t))
-                .collect();
+            return targs.iter().map(|t| self.lowerer.remap_type(t)).collect();
         }
         ast_type_args
             .iter()
@@ -3584,9 +3621,7 @@ fn substitute_std_type_params(
 
 fn collect_expr_locals(expr: &BirExpr, limit: u32, out: &mut BTreeSet<LocalId>) {
     match &expr.kind {
-        BirExprKind::Lit(_)
-        | BirExprKind::InlineRust { .. }
-        | BirExprKind::ExternalPath(_) => {}
+        BirExprKind::Lit(_) | BirExprKind::InlineRust { .. } | BirExprKind::ExternalPath(_) => {}
         BirExprKind::Local(id) => {
             if id.0 < limit {
                 out.insert(*id);

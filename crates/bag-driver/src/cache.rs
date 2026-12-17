@@ -69,7 +69,11 @@ pub fn compute_build_hash_for_key(key: &BuildCacheKey<'_>) -> u64 {
     }
     feed(key.output_path.to_string_lossy().as_bytes());
     feed(key.backend.as_bytes());
-    feed(if key.cranelift { b"cranelift=1" } else { b"cranelift=0" });
+    feed(if key.cranelift {
+        b"cranelift=1"
+    } else {
+        b"cranelift=0"
+    });
     feed(if key.emit_llvm_ir {
         b"emit_llvm_ir=1"
     } else {
@@ -170,16 +174,21 @@ impl IncrementalCache {
 mod tests {
     use super::*;
 
-
-
-
     #[test]
     fn fnv1a_known_vector_and_sensitivity() {
         assert_eq!(fnv1a_64(b""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(fnv1a_64(b"foobar"), 0x8594_4171_f739_67e8);
         assert_ne!(
-            compute_build_hash("fn main() {}", &["-C".into(), "opt-level=0".into()], Path::new("a.exe")),
-            compute_build_hash("fn main() {}", &["-C".into(), "opt-level=3".into()], Path::new("a.exe"))
+            compute_build_hash(
+                "fn main() {}",
+                &["-C".into(), "opt-level=0".into()],
+                Path::new("a.exe")
+            ),
+            compute_build_hash(
+                "fn main() {}",
+                &["-C".into(), "opt-level=3".into()],
+                Path::new("a.exe")
+            )
         );
     }
 
@@ -189,7 +198,6 @@ mod tests {
         let root = &guard.path;
         let cache = IncrementalCache::new(root.join("cache"));
         let artifact = root.join("app.exe");
-        fs::create_dir_all(root).unwrap();
 
         let h1 = compute_build_hash("fn main() {}", &[], &artifact);
         // Miss before artifact exists

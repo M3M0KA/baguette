@@ -473,7 +473,16 @@ mod tests {
                     _ => panic!("finally mismatch"),
                 }
             }
-            (StmtKind::With { items: ia, body: ba }, StmtKind::With { items: ib, body: bb }) => {
+            (
+                StmtKind::With {
+                    items: ia,
+                    body: ba,
+                },
+                StmtKind::With {
+                    items: ib,
+                    body: bb,
+                },
+            ) => {
                 assert_eq!(ia.len(), ib.len());
                 for (xa, xb) in ia.iter().zip(ib) {
                     assert_expr_eq(a, xa.expr, b, xb.expr);
@@ -516,10 +525,7 @@ mod tests {
 
     fn assert_type_eq(a: &AstArena, ta: TypeId, b: &AstArena, tb: TypeId) {
         match (&a.ty(ta).kind, &b.ty(tb).kind) {
-            (
-                TypeKind::Named { path: pa, args: aa },
-                TypeKind::Named { path: pb, args: ab },
-            ) => {
+            (TypeKind::Named { path: pa, args: aa }, TypeKind::Named { path: pb, args: ab }) => {
                 assert_syms_eq(a, pa, b, pb);
                 assert_types_eq(a, aa, b, ab);
             }
@@ -585,10 +591,7 @@ mod tests {
                 assert_eq!(ra, rb);
                 assert_eq!(fa.len(), fb.len());
                 for (xa, xb) in fa.iter().zip(fb) {
-                    assert_eq!(
-                        xa.name.map(|s| a.resolve(s)),
-                        xb.name.map(|s| b.resolve(s))
-                    );
+                    assert_eq!(xa.name.map(|s| a.resolve(s)), xb.name.map(|s| b.resolve(s)));
                     assert_pat_eq(a, xa.pattern, b, xb.pattern);
                 }
             }
@@ -660,10 +663,7 @@ mod tests {
                             },
                         ) => {
                             assert_expr_eq(a, *ea, b, *eb);
-                            assert_eq!(
-                                fa.map(|s| a.resolve(s)),
-                                fb.map(|s| b.resolve(s))
-                            );
+                            assert_eq!(fa.map(|s| a.resolve(s)), fb.map(|s| b.resolve(s)));
                         }
                         _ => panic!("fstring segment mismatch"),
                     }
@@ -714,10 +714,7 @@ mod tests {
                 assert_types_eq(a, ta, b, tb);
                 assert_eq!(aa.len(), ab.len());
                 for (xa, xb) in aa.iter().zip(ab) {
-                    assert_eq!(
-                        xa.name.map(|s| a.resolve(s)),
-                        xb.name.map(|s| b.resolve(s))
-                    );
+                    assert_eq!(xa.name.map(|s| a.resolve(s)), xb.name.map(|s| b.resolve(s)));
                     assert_expr_eq(a, xa.value, b, xb.value);
                 }
             }
@@ -934,7 +931,10 @@ mod tests {
         let i1 = format_source(src, "test.bag", &indent_opts);
         let b1 = format_source(&i1.formatted, "test.bag", &braces_opts);
         let i2 = format_source(&b1.formatted, "test.bag", &indent_opts);
-        assert_eq!(i1.formatted, i2.formatted, "indent->braces->indent mismatch");
+        assert_eq!(
+            i1.formatted, i2.formatted,
+            "indent->braces->indent mismatch"
+        );
 
         let b_start = format_source(src, "test.bag", &braces_opts);
         let i_mid = format_source(&b_start.formatted, "test.bag", &indent_opts);
@@ -1105,7 +1105,9 @@ def main(): # header comment
             },
         );
         assert!(!braces.diagnostics.has_errors());
-        assert!(braces.formatted.starts_with("#! style: braces\n//! stdout: 7\n//! lint: L0001\n"));
+        assert!(braces
+            .formatted
+            .starts_with("#! style: braces\n//! stdout: 7\n//! lint: L0001\n"));
         for expected in [
             "# Top-level comment",
             "# header comment",
@@ -1165,7 +1167,10 @@ def main(): # header comment
         };
         let w2 = format_source(src, "w2.bag", &w2_opts);
         assert!(!w2.diagnostics.has_errors());
-        assert_eq!(w2.formatted, "def main() {\n  if true {\n    pass\n  }\n}\n");
+        assert_eq!(
+            w2.formatted,
+            "def main() {\n  if true {\n    pass\n  }\n}\n"
+        );
         let _ = parse_checked(&w2.formatted);
     }
 
@@ -1244,10 +1249,14 @@ def main(): # header comment
             &FormatOptions::default(),
         );
         assert!(!only_comments.diagnostics.has_errors());
-        assert_eq!(only_comments.formatted, "//! stdout: none\n# just a comment\n");
+        assert_eq!(
+            only_comments.formatted,
+            "//! stdout: none\n# just a comment\n"
+        );
 
         // Style auto-detection with `style: None` preserves Braces.
-        let braces_src = "def f() {\n    if true {\n        pass\n    } else {\n        pass\n    }\n}\n";
+        let braces_src =
+            "def f() {\n    if true {\n        pass\n    } else {\n        pass\n    }\n}\n";
         let auto_braces = format_source(braces_src, "auto.bag", &FormatOptions::default());
         assert_eq!(auto_braces.detected_style, BlockStyle::Braces);
         assert_eq!(auto_braces.output_style, BlockStyle::Braces);
@@ -1330,7 +1339,10 @@ def main(): # header comment
                 assert_eq!(pass1.formatted, pass2.formatted);
             }
         }
-        assert!(tested >= 50, "expected >= 50 valid spec files, got {tested}");
+        assert!(
+            tested >= 50,
+            "expected >= 50 valid spec files, got {tested}"
+        );
     }
 
     #[test]
@@ -1390,15 +1402,21 @@ async def main():
                 ..FormatOptions::default()
             },
         );
-        assert!(indent.formatted.contains("pub async def fetch(self, n: int) -> int raises IoError:"));
+        assert!(indent
+            .formatted
+            .contains("pub async def fetch(self, n: int) -> int raises IoError:"));
         assert!(indent.formatted.contains("async def exec(self) -> int:"));
         assert!(indent.formatted.contains("b = 1 + await compute(2)"));
         assert!(indent.formatted.contains("c = await (a + b)"));
         assert!(indent.formatted.contains("s = Set[int].new()"));
         assert!(indent.formatted.contains("let f1 = |x| x + 1"));
-        assert!(indent.formatted.contains("let f2 = |a: int, b: int| -> int: a + b"));
+        assert!(indent
+            .formatted
+            .contains("let f2 = |a: int, b: int| -> int: a + b"));
         assert!(indent.formatted.contains("let f3 = || 42"));
-        assert!(indent.formatted.contains("let f4 = |req| { let y = req + 1; y }"));
+        assert!(indent
+            .formatted
+            .contains("let f4 = |req| { let y = req + 1; y }"));
         assert!(indent.formatted.contains("let f5 = || {}"));
         assert!(indent.formatted.contains("let imm = (|x| x + 1)(5)"));
         assert!(indent.formatted.contains("import std.async\n"));
@@ -1409,10 +1427,14 @@ async def main():
     fn windows_crlf_normalizes_cleanly_without_spurious_diff_or_broken_comments() {
         // Already canonically formatted except for CRLF endings: `changed` must be false
         // (no spurious diff on Windows checkouts) and output is clean LF.
-        let clean_crlf = "# Top comment\r\ndef main(): # header\r\n    let x = 1 # inline\r\n    return\r\n";
+        let clean_crlf =
+            "# Top comment\r\ndef main(): # header\r\n    let x = 1 # inline\r\n    return\r\n";
         let out_clean = format_source(clean_crlf, "crlf_clean.bag", &FormatOptions::default());
         assert!(!out_clean.diagnostics.has_errors());
-        assert!(!out_clean.changed, "already-formatted CRLF should not trigger spurious diff");
+        assert!(
+            !out_clean.changed,
+            "already-formatted CRLF should not trigger spurious diff"
+        );
         assert!(!out_clean.formatted.contains('\r'));
         assert_eq!(
             out_clean.formatted,
@@ -1428,7 +1450,9 @@ async def main():
         assert!(!out1.formatted.contains('\r'));
         assert!(out1.formatted.contains("# header\n"));
         assert!(out1.formatted.contains("# inside\n"));
-        assert!(out1.formatted.contains("x = 1 + await g(a, b) # trailing\n"));
+        assert!(out1
+            .formatted
+            .contains("x = 1 + await g(a, b) # trailing\n"));
 
         let out2 = format_source(&out1.formatted, "crlf_messy.bag", &FormatOptions::default());
         assert!(!out2.diagnostics.has_errors());

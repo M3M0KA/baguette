@@ -130,7 +130,10 @@ pub fn extract_module_exports(
                 kind: DefKind::Protocol,
                 is_pub: decl.vis.is_pub(),
             }),
-            ItemKind::Impl(_) | ItemKind::Import(_) | ItemKind::InlineRust { .. } | ItemKind::Error => {}
+            ItemKind::Impl(_)
+            | ItemKind::Import(_)
+            | ItemKind::InlineRust { .. }
+            | ItemKind::Error => {}
         }
     }
     exports
@@ -652,7 +655,10 @@ impl WildcardBinder<'_> {
                 self.bind_expr(*object);
                 if let Some(&odef) = self.resolved.expr_resolutions.get(object) {
                     if self.resolved.def(odef).kind == DefKind::Import {
-                        self.resolved.expr_resolutions.entry(expr_id).or_insert(odef);
+                        self.resolved
+                            .expr_resolutions
+                            .entry(expr_id)
+                            .or_insert(odef);
                     }
                 }
             }
@@ -1469,7 +1475,10 @@ mod tests {
             .iter()
             .filter(|d| d.code == Some(codes::E0203))
             .count();
-        assert_eq!(e0203_count, 2, "expected E0203 for both from-import and qualified access");
+        assert_eq!(
+            e0203_count, 2,
+            "expected E0203 for both from-import and qualified access"
+        );
     }
 
     #[test]

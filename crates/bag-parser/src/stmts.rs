@@ -137,9 +137,9 @@ impl Parser<'_, '_, '_> {
             TokenKind::KwRaise => {
                 self.advance();
                 let prev_allow_as = self.allow_as_cast;
-            self.allow_as_cast = false;
-            let expr = self.parse_expr();
-            self.allow_as_cast = prev_allow_as;
+                self.allow_as_cast = false;
+                let expr = self.parse_expr();
+                self.allow_as_cast = prev_allow_as;
                 let end = self.arena.expr(expr).span;
                 self.arena.alloc_stmt(Stmt {
                     kind: StmtKind::Raise(expr),

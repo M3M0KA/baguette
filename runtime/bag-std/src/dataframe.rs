@@ -1,4 +1,4 @@
-//! runtime implementation: `std.dataframe`
+//! Runtime implementation of `std.dataframe`: runtime implementation: `std.dataframe`
 //! (`DataFrame`, `Series`, `Row`, `GroupBy`, joins, CSV/JSON I/O).
 //!
 //! Zero external dependencies — built purely on Rust `std` and `crate::data` CSV/JSON helpers.
@@ -229,11 +229,7 @@ impl Series {
     pub fn min(&self) -> f64 {
         match self.data.as_ref() {
             SeriesData::Int(v) => v.iter().copied().min().map_or(0.0, f64::from),
-            SeriesData::Float(v) => v
-                .iter()
-                .copied()
-                .min_by(f64::total_cmp)
-                .unwrap_or(0.0),
+            SeriesData::Float(v) => v.iter().copied().min_by(f64::total_cmp).unwrap_or(0.0),
             SeriesData::Bool(v) => {
                 if v.is_empty() || v.iter().any(|&b| !b) {
                     0.0
@@ -249,11 +245,7 @@ impl Series {
     pub fn max(&self) -> f64 {
         match self.data.as_ref() {
             SeriesData::Int(v) => v.iter().copied().max().map_or(0.0, f64::from),
-            SeriesData::Float(v) => v
-                .iter()
-                .copied()
-                .max_by(f64::total_cmp)
-                .unwrap_or(0.0),
+            SeriesData::Float(v) => v.iter().copied().max_by(f64::total_cmp).unwrap_or(0.0),
             SeriesData::Bool(v) => {
                 if v.iter().any(|&b| b) {
                     1.0
@@ -390,7 +382,13 @@ impl Series {
         match self.data.as_ref() {
             SeriesData::Int(v) => f64::from(v[idx]),
             SeriesData::Float(v) => v[idx],
-            SeriesData::Bool(v) => if v[idx] { 1.0 } else { 0.0 },
+            SeriesData::Bool(v) => {
+                if v[idx] {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
             SeriesData::Str(_) => 0.0,
         }
     }
@@ -1406,7 +1404,9 @@ impl GroupBy {
             return DataFrame::new();
         };
         let folded = match val_series.data.as_ref() {
-            SeriesData::Float(vf) => self.fold_rows(|r| init_fn(vf[r]), |acc, r| step_fn(acc, vf[r])),
+            SeriesData::Float(vf) => {
+                self.fold_rows(|r| init_fn(vf[r]), |acc, r| step_fn(acc, vf[r]))
+            }
             SeriesData::Int(vi) => self.fold_rows(
                 |r| init_fn(f64::from(vi[r])),
                 |acc, r| step_fn(acc, f64::from(vi[r])),
@@ -1597,7 +1597,10 @@ mod tests {
         assert_eq!(df.column("age").unwrap().get_int(0), Some(30));
         assert_eq!(df.column("score").unwrap().get_f64(1), Some(88.0));
         assert_eq!(df.column("active").unwrap().get_bool(0), Some(true));
-        assert_eq!(df.column("name").unwrap().get_str(1).as_deref(), Some("Bob"));
+        assert_eq!(
+            df.column("name").unwrap().get_str(1).as_deref(),
+            Some("Bob")
+        );
 
         let out_csv = df.to_csv();
         let df2 = DataFrame::from_csv(&out_csv).expect("reparse csv");
@@ -1617,7 +1620,10 @@ mod tests {
         let json = df.to_json();
         let df2 = DataFrame::from_json(&json).expect("parse json");
         assert_eq!(df2.nrows(), 2);
-        assert_eq!(df2.column("city").unwrap().to_str_list(), vec!["Paris", "Lyon"]);
+        assert_eq!(
+            df2.column("city").unwrap().to_str_list(),
+            vec!["Paris", "Lyon"]
+        );
         assert_eq!(df2.column("pop").unwrap().to_i32_list(), vec![2100, 520]);
         assert_eq!(df2.column("temp").unwrap().to_f64_list(), vec![18.5, 21.0]);
         assert_eq!(df2.column("capital").unwrap().get_bool(0), Some(true));
@@ -1625,7 +1631,8 @@ mod tests {
 
     #[test]
     fn closure_and_vectorized_filters_and_sort() {
-        let csv = "dept,name,salary\neng,Alice,120.0\nsales,Bob,80.0\neng,Cara,150.0\nsales,Dan,95.0\n";
+        let csv =
+            "dept,name,salary\neng,Alice,120.0\nsales,Bob,80.0\neng,Cara,150.0\nsales,Dan,95.0\n";
         let df = DataFrame::from_csv(csv).unwrap();
 
         let filtered = df.filter(|row| row.f64_or("salary", 0.0) >= 100.0);
@@ -1647,7 +1654,10 @@ mod tests {
             vec!["Cara", "Alice", "Dan", "Bob"]
         );
         assert_eq!(sorted.head(2).nrows(), 2);
-        assert_eq!(sorted.tail(1).column("name").unwrap().get_str(0).as_deref(), Some("Bob"));
+        assert_eq!(
+            sorted.tail(1).column("name").unwrap().get_str(0).as_deref(),
+            Some("Bob")
+        );
     }
 
     #[test]
@@ -1657,20 +1667,35 @@ mod tests {
         let gb = df.group_by("dept");
 
         let counts = gb.count();
-        assert_eq!(counts.column("dept").unwrap().to_str_list(), vec!["eng", "sales"]);
+        assert_eq!(
+            counts.column("dept").unwrap().to_str_list(),
+            vec!["eng", "sales"]
+        );
         assert_eq!(counts.column("count").unwrap().to_i32_list(), vec![3, 2]);
 
         let sums = gb.sum("salary");
-        assert_eq!(sums.column("salary").unwrap().to_f64_list(), vec![450.0, 120.0]);
+        assert_eq!(
+            sums.column("salary").unwrap().to_f64_list(),
+            vec![450.0, 120.0]
+        );
 
         let means = gb.mean("salary");
-        assert_eq!(means.column("salary").unwrap().to_f64_list(), vec![150.0, 60.0]);
+        assert_eq!(
+            means.column("salary").unwrap().to_f64_list(),
+            vec![150.0, 60.0]
+        );
 
         let mins = gb.min("salary");
-        assert_eq!(mins.column("salary").unwrap().to_f64_list(), vec![100.0, 50.0]);
+        assert_eq!(
+            mins.column("salary").unwrap().to_f64_list(),
+            vec![100.0, 50.0]
+        );
 
         let maxs = gb.max("salary");
-        assert_eq!(maxs.column("salary").unwrap().to_f64_list(), vec![200.0, 70.0]);
+        assert_eq!(
+            maxs.column("salary").unwrap().to_f64_list(),
+            vec![200.0, 70.0]
+        );
     }
 
     #[test]
@@ -1711,15 +1736,39 @@ mod tests {
         assert_eq!(series_mul(&a, &b).to_i32_list(), vec![2, 8, 18]);
         assert_eq!(series_div(&a, &b).to_f64_list(), vec![2.0, 2.0, 2.0]);
 
-        assert_eq!(series_add_scalar(&a, 1.5).to_f64_list(), vec![3.5, 5.5, 7.5]);
-        assert_eq!(series_sub_scalar(&a, 1.0).to_f64_list(), vec![1.0, 3.0, 5.0]);
-        assert_eq!(series_mul_scalar(&a, 0.5).to_f64_list(), vec![1.0, 2.0, 3.0]);
-        assert_eq!(series_div_scalar(&a, 2.0).to_f64_list(), vec![1.0, 2.0, 3.0]);
+        assert_eq!(
+            series_add_scalar(&a, 1.5).to_f64_list(),
+            vec![3.5, 5.5, 7.5]
+        );
+        assert_eq!(
+            series_sub_scalar(&a, 1.0).to_f64_list(),
+            vec![1.0, 3.0, 5.0]
+        );
+        assert_eq!(
+            series_mul_scalar(&a, 0.5).to_f64_list(),
+            vec![1.0, 2.0, 3.0]
+        );
+        assert_eq!(
+            series_div_scalar(&a, 2.0).to_f64_list(),
+            vec![1.0, 2.0, 3.0]
+        );
 
-        assert_eq!(scalar_add_series(10.0, &a).to_f64_list(), vec![12.0, 14.0, 16.0]);
-        assert_eq!(scalar_sub_series(10.0, &a).to_f64_list(), vec![8.0, 6.0, 4.0]);
-        assert_eq!(scalar_mul_series(3.0, &a).to_f64_list(), vec![6.0, 12.0, 18.0]);
-        assert_eq!(scalar_div_series(12.0, &a).to_f64_list(), vec![6.0, 3.0, 2.0]);
+        assert_eq!(
+            scalar_add_series(10.0, &a).to_f64_list(),
+            vec![12.0, 14.0, 16.0]
+        );
+        assert_eq!(
+            scalar_sub_series(10.0, &a).to_f64_list(),
+            vec![8.0, 6.0, 4.0]
+        );
+        assert_eq!(
+            scalar_mul_series(3.0, &a).to_f64_list(),
+            vec![6.0, 12.0, 18.0]
+        );
+        assert_eq!(
+            scalar_div_series(12.0, &a).to_f64_list(),
+            vec![6.0, 3.0, 2.0]
+        );
         assert_eq!(series_neg(&a).to_i32_list(), vec![-2, -4, -6]);
 
         assert_eq!(a.sum(), 12.0);

@@ -45,6 +45,7 @@ pub struct PgoOutput {
 }
 
 fn next_pgo_temp_dir(target: &Path) -> PathBuf {
+    let pid = std::process::id();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -55,7 +56,26 @@ fn next_pgo_temp_dir(target: &Path) -> PathBuf {
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("bag_pgo");
-    env::temp_dir().join(format!("bag-pgo-{stem}-{nanos}-{seq}"))
+    env::temp_dir().join(format!("bag-pgo-{stem}-{pid}-{nanos}-{seq}"))
+}
+
+struct PgoArtifactGuard {
+    inst_dir: PathBuf,
+    inst_cache: PathBuf,
+    temp_root: PathBuf,
+}
+
+impl Drop for PgoArtifactGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.inst_dir);
+        let _ = fs::remove_dir_all(&self.inst_cache);
+        if let Ok(entries) = fs::read_dir(&self.temp_root) {
+            let count = entries.filter_map(|e| e.ok()).count();
+            if count == 0 {
+                let _ = fs::remove_dir_all(&self.temp_root);
+            }
+        }
+    }
 }
 
 /// Executes the full 3-stage LLVM PGO pipeline:
@@ -72,6 +92,12 @@ pub fn run_pgo(target: &Path, opts: &PgoOptions) -> Result<PgoOutput, String> {
         .pgo_data_dir
         .clone()
         .unwrap_or_else(|| temp_root.join("profraw"));
+
+    let _guard = PgoArtifactGuard {
+        inst_dir: inst_dir.clone(),
+        inst_cache: inst_cache.clone(),
+        temp_root: temp_root.clone(),
+    };
 
     fs::create_dir_all(&inst_dir).map_err(|e| {
         format!(
@@ -99,7 +125,6 @@ pub fn run_pgo(target: &Path, opts: &PgoOptions) -> Result<PgoOutput, String> {
 
     let instrumented_build = build_file(target, &step1_opts)?;
     if !instrumented_build.ok() {
-        let _ = fs::remove_dir_all(&temp_root);
         return Err(format!(
             "PGO step 1 (instrumented build) failed:\n{}",
             instrumented_build.rendered_diagnostics

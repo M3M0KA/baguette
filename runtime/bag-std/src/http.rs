@@ -1,4 +1,4 @@
-//! runtime module: `std.http` HTTP/1.1 client & threaded server.
+//! Runtime implementation of `std.http`: runtime module: `std.http` HTTP/1.1 client & threaded server.
 //!
 //! Zero-dependency plain HTTP/1.1 implementation built strictly on `std::net::{TcpListener, TcpStream}`.
 //! Requests targeting `https://` return an explicit [`HttpError`] pointing users to `bag.toml`
@@ -172,20 +172,12 @@ impl Server {
     }
 
     /// Registers a `GET` route handler for `path`.
-    pub fn get(
-        &self,
-        path: &str,
-        handler: impl Fn(Request) -> Response + Send + Sync + 'static,
-    ) {
+    pub fn get(&self, path: &str, handler: impl Fn(Request) -> Response + Send + Sync + 'static) {
         self.route("GET", path, handler);
     }
 
     /// Registers a `POST` route handler for `path`.
-    pub fn post(
-        &self,
-        path: &str,
-        handler: impl Fn(Request) -> Response + Send + Sync + 'static,
-    ) {
+    pub fn post(&self, path: &str, handler: impl Fn(Request) -> Response + Send + Sync + 'static) {
         self.route("POST", path, handler);
     }
 
@@ -546,7 +538,9 @@ fn append_parsed_header(
 ) -> Result<(), HttpError> {
     let name = raw_name.trim_end();
     if name.is_empty() || name.bytes().any(|b| b <= 0x20 || b == b':') {
-        return Err(HttpError::new(format!("invalid HTTP header name `{raw_name}`")));
+        return Err(HttpError::new(format!(
+            "invalid HTTP header name `{raw_name}`"
+        )));
     }
     let val = raw_val.trim();
     if val.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
@@ -630,8 +624,7 @@ fn build_request_bytes(
     }
     let _ = write!(&mut buf, "Connection: close\r\n");
 
-    let send_content_length =
-        !body.is_empty() || matches!(method, "POST" | "PUT" | "PATCH");
+    let send_content_length = !body.is_empty() || matches!(method, "POST" | "PUT" | "PATCH");
     if send_content_length {
         let _ = write!(&mut buf, "Content-Length: {}\r\n", body.len());
     }
@@ -736,7 +729,9 @@ fn read_header_block(reader: &mut impl BufRead) -> Result<HeaderBlock, HttpError
             break;
         }
         let Some((name, val)) = line.split_once(':') else {
-            return Err(HttpError::new(format!("malformed HTTP header line `{line}`")));
+            return Err(HttpError::new(format!(
+                "malformed HTTP header line `{line}`"
+            )));
         };
         append_parsed_header(&mut headers, name, val)?;
     }
@@ -765,9 +760,10 @@ fn read_body_bytes(
     }
 
     if let Some(cl_raw) = lookup_header(headers, "Content-Length") {
-        let len: usize = cl_raw.trim().parse().map_err(|_| {
-            HttpError::new(format!("invalid Content-Length header `{cl_raw}`"))
-        })?;
+        let len: usize = cl_raw
+            .trim()
+            .parse()
+            .map_err(|_| HttpError::new(format!("invalid Content-Length header `{cl_raw}`")))?;
         let mut buf = vec![0u8; len];
         reader
             .read_exact(&mut buf)
@@ -797,9 +793,8 @@ fn decode_chunked_body(reader: &mut impl BufRead) -> Result<Vec<u8>, HttpError> 
         if hex_part.is_empty() {
             return Err(HttpError::new("empty chunk size in chunked body"));
         }
-        let chunk_size = usize::from_str_radix(hex_part, 16).map_err(|_| {
-            HttpError::new(format!("invalid hex chunk size `{hex_part}`"))
-        })?;
+        let chunk_size = usize::from_str_radix(hex_part, 16)
+            .map_err(|_| HttpError::new(format!("invalid hex chunk size `{hex_part}`")))?;
 
         if chunk_size == 0 {
             // Drain optional trailing headers until blank line.
@@ -813,9 +808,13 @@ fn decode_chunked_body(reader: &mut impl BufRead) -> Result<Vec<u8>, HttpError> 
 
         let start = out.len();
         out.resize(start + chunk_size, 0);
-        reader.read_exact(&mut out[start..start + chunk_size]).map_err(|e| {
-            HttpError::new(format!("unexpected EOF inside HTTP chunk ({chunk_size} bytes): {e}"))
-        })?;
+        reader
+            .read_exact(&mut out[start..start + chunk_size])
+            .map_err(|e| {
+                HttpError::new(format!(
+                    "unexpected EOF inside HTTP chunk ({chunk_size} bytes): {e}"
+                ))
+            })?;
 
         let mut crlf = [0u8; 1];
         reader
@@ -849,8 +848,7 @@ fn read_response(stream: &mut TcpStream, is_head_request: bool) -> Result<Respon
     };
 
     let status = parse_status_line(&start_line)?;
-    let no_body =
-        is_head_request || (100..200).contains(&status) || status == 204 || status == 304;
+    let no_body = is_head_request || (100..200).contains(&status) || status == 204 || status == 304;
     let body_bytes = if no_body {
         Vec::new()
     } else {
@@ -881,9 +879,10 @@ fn parse_status_line(line: &str) -> Result<i32, HttpError> {
             "missing status code in HTTP status line `{line}`"
         )));
     };
-    let status: i32 = code_str.trim().parse().map_err(|_| {
-        HttpError::new(format!("invalid HTTP status code `{code_str}`"))
-    })?;
+    let status: i32 = code_str
+        .trim()
+        .parse()
+        .map_err(|_| HttpError::new(format!("invalid HTTP status code `{code_str}`")))?;
     if !(100..=599).contains(&status) {
         return Err(HttpError::new(format!(
             "HTTP status code out of range: {status}"
@@ -932,12 +931,12 @@ fn parse_request_line(line: &str) -> Result<(String, String), HttpError> {
         )));
     };
     let Some(version) = parts.next() else {
-        return Err(HttpError::new(format!(
-            "missing HTTP version in `{line}`"
-        )));
+        return Err(HttpError::new(format!("missing HTTP version in `{line}`")));
     };
     if parts.next().is_some() || !version.starts_with("HTTP/1.") {
-        return Err(HttpError::new(format!("malformed HTTP request line `{line}`")));
+        return Err(HttpError::new(format!(
+            "malformed HTTP request line `{line}`"
+        )));
     }
     Ok((method.to_ascii_uppercase(), target.to_owned()))
 }
@@ -1058,7 +1057,10 @@ mod tests {
             body: String::new(),
             headers,
         };
-        assert_eq!(req.header("content-type").as_deref(), Some("application/json"));
+        assert_eq!(
+            req.header("content-type").as_deref(),
+            Some("application/json")
+        );
         assert_eq!(req.header("X-TRACE-ID").as_deref(), Some("abc-123"));
         assert_eq!(req.header("missing"), None);
         assert_eq!(req.query_param("q").as_deref(), Some("rust lang"));
@@ -1079,7 +1081,9 @@ mod tests {
         let addr = server.local_addr();
         let greeting = "Bonjour".to_owned();
         server.get("/hello", move |req| {
-            let who = req.query_param("name").unwrap_or_else(|| "world".to_owned());
+            let who = req
+                .query_param("name")
+                .unwrap_or_else(|| "world".to_owned());
             Response::ok(&format!("{greeting} {who} ({})", req.path))
                 .with_header("X-Served-By", "baguette")
         });
@@ -1100,12 +1104,24 @@ mod tests {
         let r2 = post_json(&format!("http://{addr}/echo"), r#"{"ok":true}"#).unwrap();
         assert_eq!(r2.status, 200);
         assert_eq!(r2.body, r#"{"ok":true}"#);
-        assert_eq!(r2.header("content-type").as_deref(), Some("application/json"));
-        assert_eq!(r2.header("x-echo-type").as_deref(), Some("application/json"));
+        assert_eq!(
+            r2.header("content-type").as_deref(),
+            Some("application/json")
+        );
+        assert_eq!(
+            r2.header("x-echo-type").as_deref(),
+            Some("application/json")
+        );
 
         let mut custom_headers = HashMap::new();
         custom_headers.insert("X-Custom".to_owned(), "42".to_owned());
-        let r3 = request("POST", &format!("http://{addr}/echo"), "plain", &custom_headers).unwrap();
+        let r3 = request(
+            "POST",
+            &format!("http://{addr}/echo"),
+            "plain",
+            &custom_headers,
+        )
+        .unwrap();
         assert_eq!(r3.status, 200);
         assert_eq!(r3.body, "plain");
 

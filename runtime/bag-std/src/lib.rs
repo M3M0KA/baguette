@@ -249,12 +249,20 @@ pub mod prelude {
     pub mod math {
         #[inline]
         pub fn min<T: PartialOrd>(a: T, b: T) -> T {
-            if a < b { a } else { b }
+            if a < b {
+                a
+            } else {
+                b
+            }
         }
 
         #[inline]
         pub fn max<T: PartialOrd>(a: T, b: T) -> T {
-            if a > b { a } else { b }
+            if a > b {
+                a
+            } else {
+                b
+            }
         }
 
         #[inline]
@@ -274,11 +282,17 @@ pub mod prelude {
     pub mod async_rt {
         struct __BagThreadWaker(std::thread::Thread);
         impl std::task::Wake for __BagThreadWaker {
-            fn wake(self: std::sync::Arc<Self>) { self.0.unpark(); }
-            fn wake_by_ref(self: &std::sync::Arc<Self>) { self.0.unpark(); }
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.unpark();
+            }
+            fn wake_by_ref(self: &std::sync::Arc<Self>) {
+                self.0.unpark();
+            }
         }
         pub fn block_on<F: std::future::Future>(fut: F) -> F::Output {
-            let waker = std::task::Waker::from(std::sync::Arc::new(__BagThreadWaker(std::thread::current())));
+            let waker = std::task::Waker::from(std::sync::Arc::new(__BagThreadWaker(
+                std::thread::current(),
+            )));
             let mut cx = std::task::Context::from_waker(&waker);
             let mut fut = std::pin::pin!(fut);
             loop {

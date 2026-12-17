@@ -1,5 +1,5 @@
-//! runtime implementation: `std.async` multi-threaded executor,
-//! timer wheel, awaitable `Task[T]`, `join_all`, `timeout_ms`, async channels, and async TCP.
+//! Runtime implementation of `std.async_rt`: runtime implementation: `std.async` multi-threaded executor,
+//! Runtime implementation of `std.async_rt`: timer wheel, awaitable `Task[T]`, `join_all`, `timeout_ms`, async channels, and async TCP.
 //!
 //! Zero external dependencies and zero `unsafe` code: built purely on Rust `std` primitives
 //! (`std::task::Wake`, `Arc`, `Mutex`, `Condvar`, `BinaryHeap`, and worker threads).
@@ -287,9 +287,7 @@ pub struct Task<T> {
 impl<T> fmt::Debug for Task<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let finished = self.is_finished();
-        f.debug_struct("Task")
-            .field("finished", &finished)
-            .finish()
+        f.debug_struct("Task").field("finished", &finished).finish()
     }
 }
 
@@ -371,9 +369,7 @@ where
 }
 
 /// Spawns a future onto the multi-threaded executor and returns an awaitable [`Task<T>`].
-pub fn spawn_task<T: Send + 'static>(
-    fut: impl Future<Output = T> + Send + 'static,
-) -> Task<T> {
+pub fn spawn_task<T: Send + 'static>(fut: impl Future<Output = T> + Send + 'static) -> Task<T> {
     let slot = Arc::new(Mutex::new(TaskSlot {
         output: TaskOutput::Pending,
         waker: None,

@@ -1,11 +1,13 @@
-//! domain registry: `std.regex`, `std.rand`, `std.hash`,
+//! Runtime implementation of `std.text_util`: domain registry: `std.regex`, `std.rand`, `std.hash`,
 //! `std.encoding`, `std.cli`, `std.log`.
 
 use bag_bir::{BirType, BorrowMode};
 
-use crate::{ty_named, ty_param, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec};
+use crate::{
+    ty_named, ty_param, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec,
+};
 
-/// Returns domain module specifications owned by .
+/// Returns domain module specifications owned by `text_util` module.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![
         register_regex(),

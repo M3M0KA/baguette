@@ -7,13 +7,28 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn unique_temp_dir(label: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    env::temp_dir().join(format!("bag-cli-smoke-{label}-{nanos}-{seq}"))
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    fn new(label: &str) -> Self {
+        let pid = std::process::id();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = env::temp_dir().join(format!("bag-cli-smoke-{label}-{pid}-{nanos}-{seq}"));
+        fs::create_dir_all(&path).expect("create cli smoke temp dir");
+        Self { path }
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
 }
 
 fn recursion_fib_path() -> PathBuf {
@@ -56,7 +71,8 @@ fn bag_binary_version_and_help() {
 
 #[test]
 fn bag_check_strict_fails_on_style_mismatch() {
-    let dir = unique_temp_dir("strict-style");
+    let guard = TempDirGuard::new("strict-style");
+    let dir = &guard.path;
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(
         dir.join("bag.toml"),
@@ -67,27 +83,26 @@ fn bag_check_strict_fails_on_style_mismatch() {
 
     let bin = env!("CARGO_BIN_EXE_bag");
 
-    let non_strict = Command::new(bin).arg("check").arg(&dir).output().unwrap();
+    let non_strict = Command::new(bin).arg("check").arg(dir).output().unwrap();
     assert!(non_strict.status.success());
     assert!(String::from_utf8_lossy(&non_strict.stderr).contains("L0004"));
 
     let strict = Command::new(bin)
         .arg("check")
-        .arg(&dir)
+        .arg(dir)
         .arg("--strict")
         .output()
         .unwrap();
     assert!(!strict.status.success());
     assert!(String::from_utf8_lossy(&strict.stderr).contains("L0004"));
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn bag_cli_rust_emit_llvm_ir_and_pgo_generate_end_to_end() {
     let bin = env!("CARGO_BIN_EXE_bag");
-    let dir = unique_temp_dir("rust-ir-pgo");
-    fs::create_dir_all(&dir).unwrap();
+    let guard = TempDirGuard::new("rust-ir-pgo");
+    let dir = &guard.path;
+    fs::create_dir_all(dir).unwrap();
     let fib = dir.join("recursion_fib.bag");
     fs::copy(recursion_fib_path(), &fib).unwrap();
 
@@ -105,7 +120,11 @@ fn bag_cli_rust_emit_llvm_ir_and_pgo_generate_end_to_end() {
         String::from_utf8_lossy(&build_ir.stderr)
     );
     let ll_file = dir.join("fib_rust.ll");
-    assert!(ll_file.is_file(), "expected `{}` to exist", ll_file.display());
+    assert!(
+        ll_file.is_file(),
+        "expected `{}` to exist",
+        ll_file.display()
+    );
     let ir_text = fs::read_to_string(&ll_file).unwrap();
     assert!(ir_text.contains("define "));
 
@@ -134,15 +153,18 @@ fn bag_cli_rust_emit_llvm_ir_and_pgo_generate_end_to_end() {
         .unwrap()
         .filter_map(Result::ok)
         .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("profraw"));
-    assert!(has_profraw, "expected .profraw file in {}", pgo_dir.display());
-
-    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        has_profraw,
+        "expected .profraw file in {}",
+        pgo_dir.display()
+    );
 }
 
 #[test]
 fn bag_cli_llvm_backend_cranelift_fmt_and_lsp_smoke() {
     let bin = env!("CARGO_BIN_EXE_bag");
-    let dir = unique_temp_dir("m5-tools");
+    let guard = TempDirGuard::new("m5-tools");
+    let dir = &guard.path;
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(
         dir.join("bag.toml"),
@@ -182,7 +204,7 @@ fn bag_cli_llvm_backend_cranelift_fmt_and_lsp_smoke() {
     // `bag build --cranelift`
     let cl_cmd = Command::new(bin)
         .arg("build")
-        .arg(&dir)
+        .arg(dir)
         .arg("--cranelift")
         .arg("-o")
         .arg(dir.join("cl_bin"))
@@ -197,7 +219,7 @@ fn bag_cli_llvm_backend_cranelift_fmt_and_lsp_smoke() {
     // `bag fmt --check`
     let fmt_cmd = Command::new(bin)
         .arg("fmt")
-        .arg(&dir)
+        .arg(dir)
         .arg("--check")
         .output()
         .unwrap();
@@ -263,6 +285,4 @@ fn bag_cli_llvm_backend_cranelift_fmt_and_lsp_smoke() {
             String::from_utf8_lossy(&pgo_out.stderr)
         );
     }
-
-    let _ = fs::remove_dir_all(&dir);
 }
