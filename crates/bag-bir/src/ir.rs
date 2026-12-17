@@ -213,8 +213,6 @@ impl BirFn {
     }
 }
 
-
-
 /// Assignable memory location.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BirPlace {
@@ -338,8 +336,6 @@ pub enum BirStmtKind {
     },
 }
 
-
-
 /// Literal constant value in BIR.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BirLit {
@@ -459,7 +455,6 @@ pub enum BirExprKind {
     /// Unannotated local reference (before ownership analysis rewrites to `Move`/`Copy`/`Borrow`).
     Local(LocalId),
 
-
     Move(Box<BirExpr>),
     Copy(Box<BirExpr>),
     Borrow(Box<BirExpr>),
@@ -480,7 +475,6 @@ pub enum BirExprKind {
         expr: Box<BirExpr>,
         mutable: bool,
     },
-
 
     Unary {
         op: BirUnaryOp,

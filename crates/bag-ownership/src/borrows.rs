@@ -22,7 +22,7 @@ fn join_mode(a: BorrowMode, b: BorrowMode) -> BorrowMode {
     }
 }
 
-/// Phase 3: Computes the minimal [`BorrowMode`] (`SharedRef` < `MutRef` < `Owned`) for every
+/// Computes the minimal [`BorrowMode`] (`SharedRef` < `MutRef` < `Owned`) for every
 /// parameter (including `self`) of every function and method in `module` via fixed-point
 /// iteration over the call graph.
 pub(crate) fn infer_borrow_modes(module: &mut BirModule) {
@@ -966,11 +966,7 @@ fn expr_consumes_local(
     }
 }
 
-// ============================================================================
-// Phase 4: Local Mutability (`BirLocal.is_mut`) Inference
-// ============================================================================
-
-/// Phase 4: Sets `BirLocal.is_mut = true` iff a local is reassigned, field/index-mutated,
+/// Sets `BirLocal.is_mut = true` iff a local is reassigned, field/index-mutated,
 /// `AugAssign`-mutated, or passed by `MutRef` (respecting interior-mutability smart pointers).
 pub(crate) fn infer_local_mutability(module: &mut BirModule) {
     let fn_modes = build_fn_param_modes(module);

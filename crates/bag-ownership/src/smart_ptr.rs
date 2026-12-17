@@ -15,8 +15,6 @@ use crate::{
     OwnershipConfig,
 };
 
-
-
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 enum TypeNode {
     Struct(StructId),
@@ -638,8 +636,6 @@ fn rewrite_expr_for_box_fields(
         | BirExprKind::InlineRust { .. } => {}
     }
 }
-
-
 
 #[derive(Default, Debug)]
 struct SpawnLocalStats {
@@ -1755,8 +1751,6 @@ fn local_has_explicit_wrap(stmts: &[BirStmt], target: LocalId) -> bool {
     false
 }
 
-
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum SharedFieldSlot {
     Struct(StructId, String),
@@ -2380,7 +2374,7 @@ fn scan_expr_single_thread(
     }
 }
 
-/// Quick local check used during Phase 2B before Phase 3 finishes: does `func` directly mutate
+/// Quick local check used before borrow modes finish: does `func` directly mutate
 /// its `self` parameter?
 fn fn_mutates_self(func: &BirFn) -> bool {
     let Some(self_param) = func.params.iter().find(|p| p.is_self) else {
@@ -2446,8 +2440,6 @@ fn expr_mutates_local(expr: &BirExpr, target: LocalId) -> bool {
         _ => false,
     }
 }
-
-
 
 fn rewrite_stmts_for_wrapped_locals(
     stmts: &mut [BirStmt],

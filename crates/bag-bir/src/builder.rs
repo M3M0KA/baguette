@@ -244,8 +244,6 @@ impl FnBuilder {
     }
 }
 
-
-
 pub fn expr_i32(v: i32) -> BirExpr {
     BirExpr::new(BirExprKind::Lit(BirLit::Int(v as i128)), BirType::I32, Span::dummy())
 }

@@ -168,7 +168,7 @@ impl ModuleSigTable {
     }
 }
 
-/// Phase 5: Runs backward liveness and rewrites every function in `module` with explicit
+/// Runs backward liveness and rewrites every function in `module` with explicit
 /// `Copy`/`Move`/`Borrow`/`MutBorrow`/`Clone` annotations and `L0001` diagnostics.
 pub(crate) fn rewrite_ownership(
     module: &mut BirModule,

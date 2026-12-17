@@ -31,6 +31,16 @@ pub(crate) struct FnLowerer<'a, 'b> {
     pub temp_counter: u32,
 }
 
+pub(crate) struct EnumInitParams {
+    pub enum_id: bag_bir::EnumId,
+    pub enum_name: String,
+    pub variant: String,
+    pub type_args: Vec<BirType>,
+    pub args: Vec<CallArg>,
+    pub ret_ty: Option<BirType>,
+    pub span: Span,
+}
+
 impl<'a, 'b> FnLowerer<'a, 'b> {
     pub fn lower_fn(
         lowerer: &'a mut Lowerer<'b>,
@@ -2366,9 +2376,15 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                     if let Some((eid, ename, vname)) =
                         self.lowerer.def_to_variant.get(&callee_def).cloned()
                     {
-                        return self.lower_enum_init(
-                            eid, ename, vname, type_args, args, ret_ty, span,
-                        );
+                        return self.lower_enum_init(EnumInitParams {
+                            enum_id: eid,
+                            enum_name: ename,
+                            variant: vname,
+                            type_args,
+                            args: args.to_vec(),
+                            ret_ty,
+                            span,
+                        });
                     }
                 }
                 DefKind::Builtin => {
@@ -2423,9 +2439,15 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                 let odef = self.lowerer.resolved.def(obj_def).clone();
                 if odef.kind == DefKind::Enum {
                     if let Some(&eid) = self.lowerer.def_to_enum.get(&obj_def) {
-                        return self.lower_enum_init(
-                            eid, odef.name, field_name, type_args, args, ret_ty, span,
-                        );
+                        return self.lower_enum_init(EnumInitParams {
+                            enum_id: eid,
+                            enum_name: odef.name,
+                            variant: field_name,
+                            type_args,
+                            args: args.to_vec(),
+                            ret_ty,
+                            span,
+                        });
                     }
                 } else if odef.kind == DefKind::Import {
                     let lowered_args = args.iter().map(|a| self.lower_expr(a.value)).collect();
@@ -2521,15 +2543,15 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
                 .collect();
             if names.len() == 2 {
                 if let Some(&eid) = self.lowerer.name_to_enum.get(&names[0]) {
-                    return self.lower_enum_init(
-                        eid,
-                        names[0].clone(),
-                        names[1].clone(),
+                    return self.lower_enum_init(EnumInitParams {
+                        enum_id: eid,
+                        enum_name: names[0].clone(),
+                        variant: names[1].clone(),
                         type_args,
-                        args,
+                        args: args.to_vec(),
                         ret_ty,
                         span,
-                    );
+                    });
                 }
                 let lowered_args = args.iter().map(|a| self.lower_expr(a.value)).collect();
                 return BirExpr::new(
@@ -2712,17 +2734,19 @@ impl<'a, 'b> FnLowerer<'a, 'b> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn lower_enum_init(
         &mut self,
-        enum_id: bag_bir::EnumId,
-        enum_name: String,
-        variant: String,
-        type_args: Vec<BirType>,
-        args: &[CallArg],
-        ret_ty: Option<BirType>,
-        span: Span,
+        params: EnumInitParams,
     ) -> BirExpr {
+        let EnumInitParams {
+            enum_id,
+            enum_name,
+            variant,
+            type_args,
+            args,
+            ret_ty,
+            span,
+        } = params;
         let vfields: Vec<(String, BirType)> = self
             .lowerer
             .bir
