@@ -117,8 +117,9 @@ pub fn discover_bagi_shims(
                     candidate.display()
                 ));
             }
-            let text = fs::read_to_string(&candidate)
-                .map_err(|e| format!("failed to read `.bagi` shim `{}`: {e}", candidate.display()))?;
+            let text = fs::read_to_string(&candidate).map_err(|e| {
+                format!("failed to read `.bagi` shim `{}`: {e}", candidate.display())
+            })?;
             let shim = parse_bagi_shim(crate_name, candidate, &text)?;
             shims.insert(crate_name.clone(), shim);
             continue;
@@ -350,7 +351,9 @@ fn parse_bagi_fn_line(
     } else if ret_part.is_empty() {
         "()".to_owned()
     } else {
-        return Err(format!("unexpected trailing tokens `{ret_part}` in `{rest}`"));
+        return Err(format!(
+            "unexpected trailing tokens `{ret_part}` in `{rest}`"
+        ));
     };
 
     Ok(BagiShimFn {
@@ -615,8 +618,7 @@ fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create dir `{}`: {e}", parent.display()))?;
     }
-    fs::write(path, content)
-        .map_err(|e| format!("failed to write `{}`: {e}", path.display()))
+    fs::write(path, content).map_err(|e| format!("failed to write `{}`: {e}", path.display()))
 }
 
 /// Builds `compile`'s emitted Rust source via a synthesized cached Cargo project.
@@ -671,7 +673,11 @@ pub fn build_with_cargo_bridge(
     fp.push(0xff);
     fp.extend_from_slice(compile.codegen.rust_source.as_bytes());
     fp.push(0xff);
-    fp.extend_from_slice(if effective_release { b"release" } else { b"debug" });
+    fp.extend_from_slice(if effective_release {
+        b"release"
+    } else {
+        b"debug"
+    });
     fp.push(0xff);
     if let Some(rf) = &rustflags {
         fp.extend_from_slice(rf.as_bytes());
@@ -736,9 +742,16 @@ pub fn build_with_cargo_bridge(
     }
 
     let built_exe = parsed.executable.unwrap_or_else(|| {
-        let profile_subdir = if effective_release { "release" } else { "debug" };
+        let profile_subdir = if effective_release {
+            "release"
+        } else {
+            "debug"
+        };
         let exe_name = format!("{pkg_name}{}", env::consts::EXE_SUFFIX);
-        bridge_dir.join("target").join(profile_subdir).join(exe_name)
+        bridge_dir
+            .join("target")
+            .join(profile_subdir)
+            .join(exe_name)
     });
 
     if !built_exe.is_file() {
@@ -907,21 +920,6 @@ mod tests {
     use super::*;
     use crate::manifest::parse_manifest;
     use crate::{build_file, run_file, BuildOptions};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    fn temp_workspace(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = env::temp_dir().join(format!("bag-cargo-bridge-{label}-{nanos}-{seq}"));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     #[test]
     fn should_use_cargo_bridge_only_when_dependencies_non_empty() {
@@ -953,7 +951,8 @@ mod tests {
 
     #[test]
     fn synthesize_cargo_toml_injects_tokio_when_async_runtime_is_tokio() {
-        let root = temp_workspace("tokio-manifest");
+        let guard = crate::test_util::TempDirGuard::new("tokio-manifest");
+        let root = &guard.path;
         let manifest = parse_manifest(
             r#"
 [package]
@@ -964,7 +963,7 @@ runtime = "tokio"
 "#,
         )
         .unwrap();
-        let toml = synthesize_cargo_toml(&manifest, &root, None);
+        let toml = synthesize_cargo_toml(&manifest, root, None);
         assert!(
             toml.contains("tokio = { version = \"1\", features = [\"full\"] }"),
             "expected synthesized Cargo.toml to include default tokio dep:\n{toml}"
@@ -984,20 +983,19 @@ tokio = { version = "1.40", features = ["rt-multi-thread", "macros"] }
 "#,
         )
         .unwrap();
-        let custom_toml = synthesize_cargo_toml(&custom, &root, None);
+        let custom_toml = synthesize_cargo_toml(&custom, root, None);
         assert_eq!(
             custom_toml.matches("tokio =").count(),
             1,
             "expected explicit tokio dep not to be duplicated:\n{custom_toml}"
         );
         assert!(custom_toml.contains("version = \"1.40\""));
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn parses_and_discovers_bagi_shims() {
-        let root = temp_workspace("bagi-shims");
+        let guard = crate::test_util::TempDirGuard::new("bagi-shims");
+        let root = &guard.path;
         let shims_dir = root.join("shims");
         fs::create_dir_all(&shims_dir).unwrap();
 
@@ -1036,7 +1034,7 @@ shim = "custom_greeter.bagi"
         )
         .unwrap();
 
-        let discovered = discover_bagi_shims(&manifest, &root).unwrap();
+        let discovered = discover_bagi_shims(&manifest, root).unwrap();
         assert_eq!(discovered.len(), 2);
 
         let math = &discovered["tiny_math_rs"];
@@ -1075,14 +1073,13 @@ shim = "does_not_exist.bagi"
 "#,
         )
         .unwrap();
-        assert!(discover_bagi_shims(&missing, &root).is_err());
-
-        let _ = fs::remove_dir_all(&root);
+        assert!(discover_bagi_shims(&missing, root).is_err());
     }
 
     #[test]
     fn offline_e2e_cargo_bridge_builds_runs_and_caches_local_rust_crate() {
-        let ws = temp_workspace("offline-e2e");
+        let guard = crate::test_util::TempDirGuard::new("offline-e2e");
+        let ws = guard.path.clone();
 
         // 1. Create a local Rust library crate `tiny_math_rs` (100% offline, zero crates.io deps)
         let rust_lib_dir = ws.join("tiny_math_rs");
@@ -1145,7 +1142,10 @@ def main():
             "first build failed:\n{}",
             run1.build.rendered_diagnostics
         );
-        assert!(!run1.build.cache_hit, "first build should not be a cache hit");
+        assert!(
+            !run1.build.cache_hit,
+            "first build should not be a cache hit"
+        );
         assert_eq!(run1.exit_code, Some(0));
         assert_eq!(run1.stdout.trim(), "42");
 
@@ -1174,13 +1174,12 @@ def main():
         );
         assert_eq!(run3.exit_code, Some(0));
         assert_eq!(run3.stdout.trim(), "56");
-
-        let _ = fs::remove_dir_all(&ws);
     }
 
     #[test]
     fn offline_e2e_cargo_bridge_maps_rustc_json_diagnostics_on_bad_call() {
-        let ws = temp_workspace("error-mapping");
+        let guard = crate::test_util::TempDirGuard::new("error-mapping");
+        let ws = guard.path.clone();
 
         let rust_lib_dir = ws.join("tiny_math_rs");
         fs::create_dir_all(rust_lib_dir.join("src")).unwrap();
@@ -1243,7 +1242,5 @@ def main():
             "expected bag_diagmap mapped error, got:\n{}",
             out.rendered_diagnostics
         );
-
-        let _ = fs::remove_dir_all(&ws);
     }
 }

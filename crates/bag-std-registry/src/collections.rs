@@ -1,4 +1,4 @@
-//! Lane 2 (`stdlib-collections`) domain registry: `std.collections` (`Set[T]`, `Deque[T]`,
+//! Domain registry for `std.collections` (`Set[T]`, `Deque[T]`,
 //! `Heap[T]`, `BTreeMap[K, V]`, `str` methods), `std.iter`, expanded `std.math`, and `std.parse`.
 
 use bag_bir::{BirType, BorrowMode};
@@ -8,7 +8,7 @@ use crate::{
     StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by Lane 2 (`stdlib-collections`).
+/// Returns the domain module specifications declared by the `collections` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![
         register_collections(),
@@ -114,7 +114,13 @@ fn register_collections() -> StdModuleSpec {
             vec![StdParamSpec::shared("v", t.clone())],
             BirType::Bool,
         ),
-        method("len", "len", BorrowMode::SharedRef, Vec::new(), BirType::I32),
+        method(
+            "len",
+            "len",
+            BorrowMode::SharedRef,
+            Vec::new(),
+            BirType::I32,
+        ),
         method(
             "is_empty",
             "is_empty",
@@ -122,7 +128,13 @@ fn register_collections() -> StdModuleSpec {
             Vec::new(),
             BirType::Bool,
         ),
-        method("clear", "clear", BorrowMode::MutRef, Vec::new(), BirType::Unit),
+        method(
+            "clear",
+            "clear",
+            BorrowMode::MutRef,
+            Vec::new(),
+            BirType::Unit,
+        ),
         method(
             "union",
             "union",
@@ -195,7 +207,13 @@ fn register_collections() -> StdModuleSpec {
             Vec::new(),
             opt_t.clone(),
         ),
-        method("len", "len", BorrowMode::SharedRef, Vec::new(), BirType::I32),
+        method(
+            "len",
+            "len",
+            BorrowMode::SharedRef,
+            Vec::new(),
+            BirType::I32,
+        ),
         method(
             "is_empty",
             "is_empty",
@@ -227,7 +245,13 @@ fn register_collections() -> StdModuleSpec {
         ),
         method("pop", "pop", BorrowMode::MutRef, Vec::new(), opt_t.clone()),
         method("peek", "peek", BorrowMode::SharedRef, Vec::new(), opt_t),
-        method("len", "len", BorrowMode::SharedRef, Vec::new(), BirType::I32),
+        method(
+            "len",
+            "len",
+            BorrowMode::SharedRef,
+            Vec::new(),
+            BirType::I32,
+        ),
         method(
             "is_empty",
             "is_empty",
@@ -303,7 +327,13 @@ fn register_collections() -> StdModuleSpec {
             Vec::new(),
             BirType::List(Box::new(v)),
         ),
-        method("len", "len", BorrowMode::SharedRef, Vec::new(), BirType::I32),
+        method(
+            "len",
+            "len",
+            BorrowMode::SharedRef,
+            Vec::new(),
+            BirType::I32,
+        ),
         method(
             "is_empty",
             "is_empty",

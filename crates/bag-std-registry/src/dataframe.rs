@@ -1,4 +1,4 @@
-//! Lane 3 (`lib-dataframe`) domain registry: `std.dataframe`
+//! Domain registry for `std.dataframe`
 //! (`DataFrame`, `Series`, `Row`, `GroupBy`, joins, CSV/JSON I/O).
 
 use bag_bir::{BirType, BorrowMode};
@@ -7,7 +7,7 @@ use crate::{
     ty_fn, ty_named, StdMethodSpec, StdModuleSpec, StdOpKind, StdOpSpec, StdParamSpec, StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by Lane 3 (`lib-dataframe`).
+/// Returns the domain module specifications declared by the `dataframe` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_dataframe()]
 }
@@ -73,9 +73,7 @@ fn register_dataframe() -> StdModuleSpec {
     let io_err = ty_named("IoError", vec![]);
     let json_err = ty_named("JsonError", vec![]);
 
-    // -----------------------------------------------------------------------
     // Series
-    // -----------------------------------------------------------------------
     let mut series_spec = StdTypeSpec::new("Series", "bag_std::dataframe::Series");
     series_spec.static_methods = vec![
         static_method_path(
@@ -288,9 +286,7 @@ fn register_dataframe() -> StdModuleSpec {
         },
     ];
 
-    // -----------------------------------------------------------------------
     // Row
-    // -----------------------------------------------------------------------
     let mut row_spec = StdTypeSpec::new("Row", "bag_std::dataframe::Row");
     row_spec.methods = vec![
         method(
@@ -346,9 +342,7 @@ fn register_dataframe() -> StdModuleSpec {
         ),
     ];
 
-    // -----------------------------------------------------------------------
     // GroupBy
-    // -----------------------------------------------------------------------
     let mut groupby_spec = StdTypeSpec::new("GroupBy", "bag_std::dataframe::GroupBy");
     groupby_spec.methods = vec![
         method("count", Vec::new(), df_ty.clone(), None),
@@ -378,16 +372,17 @@ fn register_dataframe() -> StdModuleSpec {
         ),
     ];
 
-    // -----------------------------------------------------------------------
     // DataFrame
-    // -----------------------------------------------------------------------
     let mut df_spec = StdTypeSpec::new("DataFrame", "bag_std::dataframe::DataFrame");
     df_spec.static_methods = vec![
         static_method("new", Vec::new(), df_ty.clone(), None),
         static_method_path(
             "from_series",
             "bag_std::dataframe::dataframe_from_series_owned",
-            vec![StdParamSpec::owned("cols", BirType::list(series_ty.clone()))],
+            vec![StdParamSpec::owned(
+                "cols",
+                BirType::list(series_ty.clone()),
+            )],
             df_ty.clone(),
             Some(csv_err.clone()),
         ),

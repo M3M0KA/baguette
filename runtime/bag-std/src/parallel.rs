@@ -1,4 +1,4 @@
-//! Lane 4 (`lib-parallel`) runtime implementation: `std.parallel` scoped thread-pool parallelism.
+//! Runtime implementation of `std.parallel`: scoped thread-pool parallelism.
 //!
 //! Zero external dependencies — built purely on `std::thread::scope` and `std::sync::atomic`.
 
@@ -332,28 +332,18 @@ pub fn par_sum_f64(xs: &[f64]) -> f64 {
 }
 
 /// Returns `true` if `pred` holds for any element of `xs`, short-circuiting across threads.
-pub fn par_any<T: Clone + Send + Sync>(
-    xs: &[T],
-    pred: impl Fn(T) -> bool + Send + Sync,
-) -> bool {
+pub fn par_any<T: Clone + Send + Sync>(xs: &[T], pred: impl Fn(T) -> bool + Send + Sync) -> bool {
     par_short_circuit(xs, true, pred)
 }
 
 /// Returns `true` if `pred` holds for all elements of `xs`, short-circuiting across threads.
-pub fn par_all<T: Clone + Send + Sync>(
-    xs: &[T],
-    pred: impl Fn(T) -> bool + Send + Sync,
-) -> bool {
+pub fn par_all<T: Clone + Send + Sync>(xs: &[T], pred: impl Fn(T) -> bool + Send + Sync) -> bool {
     par_short_circuit(xs, false, pred)
 }
 
 /// Zero-allocation parallel map-reduce over the half-open `i64` range `[start, end)`.
 #[inline]
-pub fn par_range_sum(
-    start: i64,
-    end: i64,
-    f: impl Fn(i64) -> i64 + Send + Sync,
-) -> i64 {
+pub fn par_range_sum(start: i64, end: i64, f: impl Fn(i64) -> i64 + Send + Sync) -> i64 {
     if end <= start {
         return 0;
     }
@@ -467,14 +457,14 @@ mod tests {
 
         let strs: Vec<String> = (0..2500).map(|i| format!("{i}")).collect();
         let joined = par_reduce(&strs, String::from("head:"), |a, b| format!("{a}{b}"));
-        let expected_joined = format!(
-            "head:{}",
-            strs.concat()
-        );
+        let expected_joined = format!("head:{}", strs.concat());
         assert_eq!(joined, expected_joined);
 
         assert_eq!(par_map_reduce(&empty, 11i64, |x| x * 2, |a, b| a + b), 11);
-        assert_eq!(par_map_reduce(&[5i32], 11i64, |x| i64::from(x) * 2, |a, b| a + b), 21);
+        assert_eq!(
+            par_map_reduce(&[5i32], 11i64, |x| i64::from(x) * 2, |a, b| a + b),
+            21
+        );
 
         let ints: Vec<i32> = (0..50_000).collect();
         let got_mr = par_map_reduce(&ints, 7i64, |x| i64::from(x) * i64::from(x), |a, b| a + b);

@@ -1,4 +1,4 @@
-//! Lane 1 (`lib-async`) domain registry: `std.async` runtime, timers, channels & async TCP.
+//! Domain registry for `std.async`: runtime, timers, channels & async TCP.
 //!
 //! Registers `std.async` functions (`block_on`, `spawn_task`, `sleep_ms`, `yield_now`, `join_all`,
 //! `timeout_ms`, `worker_threads`, `async_channel`) and types (`Task[T]` with
@@ -11,7 +11,7 @@ use crate::{
     ty_named, ty_param, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by Lane 1 (`lib-async`).
+/// Returns the domain module specifications declared by the `async_rt` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_async()]
 }
@@ -346,10 +346,16 @@ mod tests {
 
         let stream = reg.find_type("AsyncTcpStream").expect("AsyncTcpStream");
         assert!(!stream.is_clone);
-        assert!(reg.find_static_method("AsyncTcpStream", "connect").is_some());
+        assert!(reg
+            .find_static_method("AsyncTcpStream", "connect")
+            .is_some());
         assert!(reg.find_method("AsyncTcpStream", "write_str").is_some());
-        assert!(reg.find_method("AsyncTcpStream", "read_to_string").is_some());
-        assert!(reg.find_method("AsyncTcpStream", "shutdown_write").is_some());
+        assert!(reg
+            .find_method("AsyncTcpStream", "read_to_string")
+            .is_some());
+        assert!(reg
+            .find_method("AsyncTcpStream", "shutdown_write")
+            .is_some());
 
         let wt = reg.find_fn("async", "worker_threads").unwrap();
         assert_eq!(wt.ret_ty, BirType::I32);

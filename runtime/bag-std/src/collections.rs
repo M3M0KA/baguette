@@ -1,15 +1,15 @@
-//! Lane 2 (`stdlib-collections`) runtime module: `BagSet`, `BagDeque`, `BagHeap`, `BagBTreeMap`,
+//! Runtime module providing `BagSet`, `BagDeque`, `BagHeap`, `BagBTreeMap`,
 //! `std.iter`, expanded `std.math`, `std.parse`, and `str` UFCS helpers.
 
-use std::collections::{binary_heap, btree_map, hash_set, vec_deque, BTreeMap, BinaryHeap, HashSet, VecDeque};
+use std::collections::{
+    binary_heap, btree_map, hash_set, vec_deque, BTreeMap, BinaryHeap, HashSet, VecDeque,
+};
 use std::hash::Hash;
 
 use crate::errors::ParseError;
 use crate::prelude::BagLen;
 
-// ============================================================================
 // Lookup Marker Types & Trait (handles `T`, `&T`, and `&str` cleanly)
-// ============================================================================
 
 #[doc(hidden)]
 pub struct ByVal;
@@ -246,9 +246,7 @@ impl BagLookup<String, ByStrRef> for &&str {
     }
 }
 
-// ============================================================================
 // Set[T] -> BagSet<T>
-// ============================================================================
 
 /// Hash-based unordered set exposed to Baguette as `std.collections.Set[T]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -365,9 +363,7 @@ impl<'a, T: Eq + Hash> IntoIterator for &'a BagSet<T> {
     }
 }
 
-// ============================================================================
 // Deque[T] -> BagDeque<T>
-// ============================================================================
 
 /// Double-ended queue exposed to Baguette as `std.collections.Deque[T]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -484,9 +480,7 @@ impl<'a, T> IntoIterator for &'a BagDeque<T> {
     }
 }
 
-// ============================================================================
 // Heap[T] -> BagHeap<T>
-// ============================================================================
 
 /// Max-heap priority queue exposed to Baguette as `std.collections.Heap[T]`.
 #[derive(Clone, Debug)]
@@ -581,9 +575,7 @@ impl<'a, T> IntoIterator for &'a BagHeap<T> {
     }
 }
 
-// ============================================================================
 // BTreeMap[K, V] -> BagBTreeMap<K, V>
-// ============================================================================
 
 /// Ordered key-value map exposed to Baguette as `std.collections.BTreeMap[K, V]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -713,9 +705,7 @@ impl<'a, K, V> IntoIterator for &'a BagBTreeMap<K, V> {
     }
 }
 
-// ============================================================================
 // std.iter helpers
-// ============================================================================
 
 /// Pairs each element of `xs` with its 0-based `i32` index.
 #[inline]
@@ -796,20 +786,14 @@ pub fn iter_chunks<T: Clone>(xs: &[T], size: i32) -> Vec<Vec<T>> {
 
 /// Folds `xs` left-to-right starting from `init` with accumulator function `f`.
 #[inline]
-pub fn iter_fold<T: Clone, Acc>(
-    xs: &[T],
-    mut init: Acc,
-    mut f: impl FnMut(Acc, T) -> Acc,
-) -> Acc {
+pub fn iter_fold<T: Clone, Acc>(xs: &[T], mut init: Acc, mut f: impl FnMut(Acc, T) -> Acc) -> Acc {
     for x in xs {
         init = f(init, x.clone());
     }
     init
 }
 
-// ============================================================================
 // Expanded std.math helpers & constants
-// ============================================================================
 
 /// Circle constant tau (`2 * PI`).
 pub const MATH_TAU: f64 = std::f64::consts::TAU;
@@ -904,9 +888,7 @@ pub fn math_clamp_f64(x: f64, lo: f64, hi: f64) -> f64 {
     x.clamp(lo, hi)
 }
 
-// ============================================================================
 // std.parse helpers
-// ============================================================================
 
 /// Parses a trimmed string slice into `i32`, returning [`ParseError`] on failure.
 #[inline]
@@ -942,9 +924,7 @@ pub fn parse_bool(s: &str) -> Result<bool, ParseError> {
     }
 }
 
-// ============================================================================
 // str UFCS helpers
-// ============================================================================
 
 /// Replaces all non-overlapping occurrences of `from` with `to` in `s`.
 #[inline]
@@ -1010,9 +990,7 @@ pub fn str_repeat(s: &str, n: i32) -> String {
     }
 }
 
-// ============================================================================
 // Unit Tests
-// ============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -1180,7 +1158,10 @@ mod tests {
         assert!(!iter_any(&[1, 2, 3], |x| x > 10));
         assert!(iter_all(&[2, 4, 6], |x| x % 2 == 0));
         assert!(!iter_all(&[2, 3, 6], |x| x % 2 == 0));
-        assert_eq!(iter_chunks(&[1, 2, 3, 4, 5], 2), vec![vec![1, 2], vec![3, 4], vec![5]]);
+        assert_eq!(
+            iter_chunks(&[1, 2, 3, 4, 5], 2),
+            vec![vec![1, 2], vec![3, 4], vec![5]]
+        );
         assert!(iter_chunks(&[1, 2], 0).is_empty());
         assert_eq!(iter_fold(&[1, 2, 3, 4], 0, |acc, x| acc + x), 10);
     }

@@ -1,12 +1,10 @@
-//! Lane 4 (`lib-data`) domain registry: `std.json`, `std.csv`, `std.toml`.
+//! Domain registry for `std.json`, `std.csv`, `std.toml`.
 
 use bag_bir::{BirType, BorrowMode};
 
-use crate::{
-    ty_named, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec,
-};
+use crate::{ty_named, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec};
 
-/// Returns domain module specifications owned by Lane 4 (`lib-data`).
+/// Returns the domain module specifications declared by the `data` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_json(), register_csv(), register_toml()]
 }
@@ -67,7 +65,10 @@ fn register_json() -> StdModuleSpec {
             rust_name: "array".to_owned(),
             receiver_mode: BorrowMode::Owned,
             type_params: Vec::new(),
-            params: vec![StdParamSpec::owned("items", BirType::list(json_val.clone()))],
+            params: vec![StdParamSpec::owned(
+                "items",
+                BirType::list(json_val.clone()),
+            )],
             ret_ty: json_val.clone(),
             err_ty: None,
         },

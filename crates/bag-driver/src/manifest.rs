@@ -328,12 +328,13 @@ pub fn parse_manifest(input: &str) -> Result<BagManifest, String> {
         }
 
         let Some((raw_key, raw_val)) = split_key_value(line) else {
-            return Err(format!("line {line_num}: expected `key = value`, found `{line}`"));
+            return Err(format!(
+                "line {line_num}: expected `key = value`, found `{line}`"
+            ));
         };
         let key = parse_key(raw_key)
             .ok_or_else(|| format!("line {line_num}: invalid key `{raw_key}`"))?;
-        let val = parse_value(raw_val.trim())
-            .map_err(|e| format!("line {line_num}: {e}"))?;
+        let val = parse_value(raw_val.trim()).map_err(|e| format!("line {line_num}: {e}"))?;
 
         match current_section.as_str() {
             "package" => match key.as_str() {
@@ -383,10 +384,7 @@ pub fn parse_manifest(input: &str) -> Result<BagManifest, String> {
                             "line {line_num}: `profile.dev.codegen-backend` must be a string"
                         ));
                     };
-                    if !matches!(
-                        backend.as_str(),
-                        "cranelift" | "llvm" | "rust" | "default"
-                    ) {
+                    if !matches!(backend.as_str(), "cranelift" | "llvm" | "rust" | "default") {
                         return Err(format!(
                             "line {line_num}: invalid `profile.dev.codegen-backend` `{backend}` (expected \"cranelift\", \"llvm\", \"rust\", or \"default\")"
                         ));
@@ -1098,14 +1096,12 @@ pgo = true
 backend = "llvm"
 "#;
         let m = parse_manifest(toml).unwrap();
-        assert_eq!(
-            m.profile.dev.codegen_backend.as_deref(),
-            Some("cranelift")
-        );
+        assert_eq!(m.profile.dev.codegen_backend.as_deref(), Some("cranelift"));
         assert!(m.profile.release.pgo);
         assert_eq!(m.profile.release.backend, Some(BackendKind::Llvm));
 
-        let rust_backend = "[package]\nname = \"r\"\n[profile.release]\npgo = false\nbackend = \"rust\"\n";
+        let rust_backend =
+            "[package]\nname = \"r\"\n[profile.release]\npgo = false\nbackend = \"rust\"\n";
         let m2 = parse_manifest(rust_backend).unwrap();
         assert!(!m2.profile.release.pgo);
         assert_eq!(m2.profile.release.backend, Some(BackendKind::Rust));
@@ -1146,7 +1142,10 @@ criterion = { version = "0.5", features = ["html_reports"] }
 
         let sj = &m.dependencies["serde_json"];
         assert_eq!(sj.version.as_deref(), Some("1.0"));
-        assert_eq!(sj.to_cargo_toml_line("serde_json", None), "serde_json = \"1.0\"");
+        assert_eq!(
+            sj.to_cargo_toml_line("serde_json", None),
+            "serde_json = \"1.0\""
+        );
 
         let serde = &m.dependencies["serde"];
         assert_eq!(serde.version.as_deref(), Some("1.0"));
@@ -1166,7 +1165,10 @@ criterion = { version = "0.5", features = ["html_reports"] }
         );
 
         let git_dep = &m.dependencies["foo"];
-        assert_eq!(git_dep.git.as_deref(), Some("https://github.com/example/foo.git"));
+        assert_eq!(
+            git_dep.git.as_deref(),
+            Some("https://github.com/example/foo.git")
+        );
         assert_eq!(git_dep.branch.as_deref(), Some("main"));
         assert_eq!(
             git_dep.to_cargo_toml_line("foo", None),
@@ -1175,7 +1177,10 @@ criterion = { version = "0.5", features = ["html_reports"] }
 
         let shimmed = &m.dependencies["shimmed_crate"];
         assert_eq!(shimmed.path.as_deref(), Some("../shimmed_crate"));
-        assert_eq!(shimmed.bagi_shim.as_deref(), Some("shims/shimmed_crate.bagi"));
+        assert_eq!(
+            shimmed.bagi_shim.as_deref(),
+            Some("shims/shimmed_crate.bagi")
+        );
         assert_eq!(shimmed.features, vec!["fast"]);
         // `.bagi` shim is Baguette-only and must not leak into Cargo.toml!
         let cargo_line = shimmed.to_cargo_toml_line("shimmed_crate", None);
@@ -1200,19 +1205,30 @@ criterion = { version = "0.5", features = ["html_reports"] }
         // Missing version/path/git
         assert!(parse_manifest("[dependencies]\nfoo = { features = [\"a\"] }\n").is_err());
         // Unknown key
-        assert!(parse_manifest("[dependencies]\nfoo = { version = \"1.0\", bogus = true }\n").is_err());
+        assert!(
+            parse_manifest("[dependencies]\nfoo = { version = \"1.0\", bogus = true }\n").is_err()
+        );
         // `branch` without `git`
-        assert!(parse_manifest("[dependencies]\nfoo = { version = \"1.0\", branch = \"main\" }\n").is_err());
+        assert!(
+            parse_manifest("[dependencies]\nfoo = { version = \"1.0\", branch = \"main\" }\n")
+                .is_err()
+        );
         // Both `branch` and `tag`
         assert!(
             parse_manifest("[dependencies]\nfoo = { git = \"https://example.com/a.git\", branch = \"main\", tag = \"v1\" }\n")
                 .is_err()
         );
         // Non-string feature element
-        assert!(parse_manifest("[dependencies]\nfoo = { version = \"1.0\", features = [1] }\n").is_err());
+        assert!(
+            parse_manifest("[dependencies]\nfoo = { version = \"1.0\", features = [1] }\n")
+                .is_err()
+        );
         // Unclosed inline table
         assert!(parse_manifest("[dependencies]\nfoo = { version = \"1.0\"\n").is_err());
         // Unclosed features array
-        assert!(parse_manifest("[dependencies]\nfoo = { version = \"1.0\", features = [\"a\" }\n").is_err());
+        assert!(
+            parse_manifest("[dependencies]\nfoo = { version = \"1.0\", features = [\"a\" }\n")
+                .is_err()
+        );
     }
 }

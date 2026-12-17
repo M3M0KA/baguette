@@ -1,5 +1,5 @@
 //! Multi-file `.bag` project discovery, topological compilation, cross-module BIR lowering
-//! adaptation, `.bagi` interface emission, and multi-module Rust codegen for Lane 7 (`modules`).
+//! adaptation, `.bagi` interface emission, and multi-module Rust codegen (`modules`).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -15,7 +15,7 @@ use bag_bir::{
     FnId, LocalId, StructId,
 };
 use bag_codegen_rust::multi_module::{emit_multi_module, ModuleCodegenUnit};
-use bag_diag::{codes, Diagnostic, DiagnosticBag, LintKind};
+use bag_diag::{codes, Diagnostic, DiagnosticBag};
 use bag_diagmap::{SpanMapTable, SpanMapping};
 use bag_ownership::OwnershipConfig;
 use bag_resolve::modules::{
@@ -25,7 +25,7 @@ use bag_resolve::modules::{
 use bag_resolve::ResolvedModule;
 use bag_span::{FileId, SourceMap, Span};
 use bag_std_registry::StdRegistry;
-use bag_token::{BlockStyle, TokenKind};
+use bag_token::BlockStyle;
 use bag_types::modules::{
     extract_external_extras, typecheck_with_external_modules, ExternalModuleInterfaces,
 };
@@ -72,8 +72,12 @@ pub fn emit_project_bagi_files(
     output_dir: &Path,
     interfaces: &[(Vec<String>, BagiInterface)],
 ) -> Result<Vec<PathBuf>, String> {
-    fs::create_dir_all(output_dir)
-        .map_err(|e| format!("failed to create `.bagi` output dir `{}`: {e}", output_dir.display()))?;
+    fs::create_dir_all(output_dir).map_err(|e| {
+        format!(
+            "failed to create `.bagi` output dir `{}`: {e}",
+            output_dir.display()
+        )
+    })?;
     let mut written = Vec::with_capacity(interfaces.len());
     for (mod_path, iface) in interfaces {
         let mut rel = PathBuf::new();
@@ -86,9 +90,8 @@ pub fn emit_project_bagi_files(
         }
         let dest = output_dir.join(rel);
         if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                format!("failed to create `.bagi` dir `{}`: {e}", parent.display())
-            })?;
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create `.bagi` dir `{}`: {e}", parent.display()))?;
         }
         fs::write(&dest, iface.to_string())
             .map_err(|e| format!("failed to write `{}`: {e}", dest.display()))?;
@@ -99,8 +102,8 @@ pub fn emit_project_bagi_files(
 
 /// Compiles a Baguette file or multi-file project rooted at `entry_path`.
 ///
-/// Keeps the fast single-file [`crate::compile_source`] path unchanged whenever `entry_source`
-/// has no local `.bag` imports.
+/// When `entry_source` has no local `.bag` imports, the already lexed/parsed entry AST is reused
+/// via [`crate::compile_from_parsed`] instead of re-parsing.
 pub fn compile_project(
     entry_path: &Path,
     entry_source: &str,
@@ -108,6 +111,15 @@ pub fn compile_project(
     opts: &CompileOptions,
 ) -> Result<CompileResult, String> {
     Ok(compile_project_detailed(entry_path, entry_source, project_root, opts)?.compile)
+}
+
+/// Lexed and parsed entry file plus the diagnostics gathered so far.
+struct EntryParse {
+    sources: SourceMap,
+    file_id: FileId,
+    lex: bag_lexer::LexOutput,
+    parse: bag_parser::ParseOutput,
+    diagnostics: DiagnosticBag,
 }
 
 /// Compiles a Baguette file or multi-file project and also returns `.bagi` interfaces for all
@@ -120,23 +132,21 @@ pub fn compile_project_detailed(
 ) -> Result<ProjectCompileOutput, String> {
     let display_name = entry_path.to_string_lossy().replace('\\', "/");
 
-    // Quick parse check: keep the single-file fast path completely unchanged when there are no
-    // local `.bag` imports.
-    let mut sources = SourceMap::new();
-    let entry_file_id = sources.add_file(&display_name, entry_source);
-    let mut diagnostics = DiagnosticBag::with_strict(opts.strict);
+    // Lex and parse the entry once; the AST is reused by `compile_from_parsed` on the
+    // single-file fast path (no local `.bag` imports) and seeds module discovery otherwise.
+    let entry = lex_parse_entry(&display_name, entry_source, opts);
 
-    let entry_lex = bag_lexer::lex(entry_file_id, entry_source, &mut diagnostics);
-    check_style_mismatch(entry_file_id, &entry_lex, opts.project_style, &mut diagnostics);
-    let entry_parse = bag_parser::parse(
-        entry_file_id,
-        entry_source,
-        &entry_lex.tokens,
-        &mut diagnostics,
-    );
-
-    if !has_local_imports(&entry_parse.arena, &entry_parse.module) {
-        let compile = crate::compile_source(&display_name, entry_source, opts);
+    if !has_local_imports(&entry.parse.arena, &entry.parse.module) {
+        let module_name = crate::module_name_from_path_str(&display_name);
+        let compile = crate::compile_from_parsed(
+            entry.sources,
+            entry.file_id,
+            module_name,
+            entry.lex,
+            entry.parse,
+            entry.diagnostics,
+            opts,
+        );
         return Ok(ProjectCompileOutput {
             compile,
             module_interfaces: Vec::new(),
@@ -144,6 +154,111 @@ pub fn compile_project_detailed(
     }
 
     let entry_name = module_stem_from_path(entry_path);
+    let entry_file_id = entry.file_id;
+    let entry_style = entry.lex.style;
+    let discovery = discover_modules(entry_path, project_root, &entry_name, entry, opts)?;
+
+    let ModuleDiscovery {
+        sources,
+        mut diagnostics,
+        mut parsed,
+        topo_order,
+        ..
+    } = discovery;
+
+    if diagnostics.has_errors() {
+        return Ok(error_result(
+            sources,
+            entry_style,
+            entry_name,
+            entry_file_id,
+            diagnostics,
+            Vec::new(),
+        ));
+    }
+
+    let compiled = compile_modules_topo(&mut parsed, topo_order, opts, &mut diagnostics);
+    Ok(assemble_entry_output(
+        sources,
+        entry_name,
+        entry_file_id,
+        entry_style,
+        compiled,
+        diagnostics,
+        opts,
+    ))
+}
+
+/// Builds an early-return `CompileResult` with an empty BIR for `entry_name` and no codegen.
+fn error_result(
+    sources: SourceMap,
+    style: BlockStyle,
+    entry_name: String,
+    entry_file_id: FileId,
+    diagnostics: DiagnosticBag,
+    module_interfaces: Vec<(Vec<String>, BagiInterface)>,
+) -> ProjectCompileOutput {
+    let bir = BirModule::new(entry_name, entry_file_id);
+    let interface = BagiInterface::from_module(&bir);
+    finish_with_errors(
+        sources,
+        style,
+        bir,
+        interface,
+        diagnostics,
+        module_interfaces,
+    )
+}
+
+/// Wraps already-lowered BIR and diagnostics into a codegen-less `ProjectCompileOutput`.
+fn finish_with_errors(
+    sources: SourceMap,
+    style: BlockStyle,
+    bir: BirModule,
+    interface: BagiInterface,
+    diagnostics: DiagnosticBag,
+    module_interfaces: Vec<(Vec<String>, BagiInterface)>,
+) -> ProjectCompileOutput {
+    ProjectCompileOutput {
+        compile: CompileResult {
+            sources,
+            style,
+            bir,
+            interface,
+            codegen: bag_codegen_rust::CodegenOutput::default(),
+            span_table: SpanMapTable::default(),
+            diagnostics,
+        },
+        module_interfaces,
+    }
+}
+
+/// Lexes, style-checks, and parses the entry file.
+fn lex_parse_entry(display_name: &str, entry_source: &str, opts: &CompileOptions) -> EntryParse {
+    let mut sources = SourceMap::new();
+    let file_id = sources.add_file(display_name, entry_source);
+    let mut diagnostics = DiagnosticBag::with_strict(opts.strict);
+
+    let lex = bag_lexer::lex(file_id, entry_source, &mut diagnostics);
+    crate::check_project_style(file_id, &lex, opts.project_style, &mut diagnostics);
+    let parse = bag_parser::parse(file_id, entry_source, &lex.tokens, &mut diagnostics);
+    EntryParse {
+        sources,
+        file_id,
+        lex,
+        parse,
+        diagnostics,
+    }
+}
+
+/// Seeds a [`ModuleDiscovery`] with the parsed entry module and walks its local imports.
+fn discover_modules(
+    entry_path: &Path,
+    project_root: &Path,
+    entry_name: &str,
+    entry: EntryParse,
+    opts: &CompileOptions,
+) -> Result<ModuleDiscovery, String> {
     let entry_dir = entry_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -153,10 +268,10 @@ pub fn compile_project_detailed(
     let mut discovery = ModuleDiscovery {
         entry_dir,
         project_root: project_root.to_path_buf(),
-        entry_name: entry_name.clone(),
+        entry_name: entry_name.to_owned(),
         project_style: opts.project_style,
-        sources,
-        diagnostics,
+        sources: entry.sources,
+        diagnostics: entry.diagnostics,
         parsed: HashMap::new(),
         path_to_key: HashMap::new(),
         visiting: Vec::new(),
@@ -171,52 +286,45 @@ pub fn compile_project_detailed(
     discovery.parsed.insert(
         entry_key.clone(),
         ParsedMod {
-            file_id: entry_file_id,
             file_path: entry_path.to_path_buf(),
-            mod_name: entry_name.clone(),
-            style: entry_lex.style,
-            arena: entry_parse.arena,
-            module: entry_parse.module,
+            mod_name: entry_name.to_owned(),
+            style: entry.lex.style,
+            arena: entry.parse.arena,
+            module: entry.parse.module,
         },
     );
 
-    discovery.dfs_visit(entry_key.clone())?;
+    discovery.dfs_visit(entry_key)?;
+    Ok(discovery)
+}
 
-    let ModuleDiscovery {
-        sources,
-        mut diagnostics,
-        mut parsed,
-        topo_order,
-        ..
-    } = discovery;
+/// Result of compiling every discovered module in topological order.
+struct CompiledModules {
+    entry_bir: Option<BirModule>,
+    entry_interface: Option<BagiInterface>,
+    entry_style: Option<BlockStyle>,
+    compiled_submodules: Vec<(Vec<String>, BirModule)>,
+    module_interfaces: Vec<(Vec<String>, BagiInterface)>,
+}
 
-    if diagnostics.has_errors() {
-        let bir = BirModule::new(entry_name, entry_file_id);
-        let interface = BagiInterface::from_module(&bir);
-        return Ok(ProjectCompileOutput {
-            compile: CompileResult {
-                sources,
-                style: entry_lex.style,
-                bir,
-                interface,
-                codegen: bag_codegen_rust::CodegenOutput::default(),
-                span_table: SpanMapTable::default(),
-                diagnostics,
-            },
-            module_interfaces: Vec::new(),
-        });
-    }
-
-    // Topological compilation: leaves first -> entry last.
+/// Resolves, type-checks, lowers, and ownership-analyzes each module, leaves first and the entry
+/// last, threading cross-module exports/interfaces/BIR through the dependency tables.
+fn compile_modules_topo(
+    parsed: &mut HashMap<Vec<String>, ParsedMod>,
+    topo_order: Vec<Vec<String>>,
+    opts: &CompileOptions,
+    diagnostics: &mut DiagnosticBag,
+) -> CompiledModules {
     let mut external_resolve = ExternalModuleTable::new();
     let mut external_types = ExternalModuleInterfaces::new();
     let mut dep_birs: HashMap<Vec<String>, BirModule> = HashMap::new();
-    let mut compiled_submodules: Vec<(Vec<String>, BirModule)> = Vec::new();
-    let mut module_interfaces: Vec<(Vec<String>, BagiInterface)> = Vec::new();
-
-    let mut entry_bir: Option<BirModule> = None;
-    let mut entry_interface: Option<BagiInterface> = None;
-    let mut entry_style = entry_lex.style;
+    let mut out = CompiledModules {
+        entry_bir: None,
+        entry_interface: None,
+        entry_style: None,
+        compiled_submodules: Vec::new(),
+        module_interfaces: Vec::new(),
+    };
 
     for mod_key in topo_order {
         let Some(pm) = parsed.remove(&mod_key) else {
@@ -224,18 +332,14 @@ pub fn compile_project_detailed(
         };
         let is_entry = mod_key.is_empty();
 
-        let resolved = resolve_with_external_modules(
-            &pm.arena,
-            &pm.module,
-            &external_resolve,
-            &mut diagnostics,
-        );
+        let resolved =
+            resolve_with_external_modules(&pm.arena, &pm.module, &external_resolve, diagnostics);
         let typed = typecheck_with_external_modules(
             &pm.arena,
             &pm.module,
             &resolved,
             &external_types,
-            &mut diagnostics,
+            diagnostics,
         );
 
         let exports = extract_module_exports(&pm.arena, &pm.module, &resolved);
@@ -257,18 +361,13 @@ pub fn compile_project_detailed(
             &pm.module,
             &resolved,
             &typed,
-            &mut diagnostics,
+            diagnostics,
         );
 
         let mut orig_type_lens = None;
         if !dep_birs.is_empty() {
-            let (stub_structs, stub_enums) = rewrite_bir_before_ownership(
-                &mut bir,
-                &pm.arena,
-                &pm.module,
-                &resolved,
-                &dep_birs,
-            );
+            let (stub_structs, stub_enums) =
+                rewrite_bir_before_ownership(&mut bir, &pm.arena, &pm.module, &resolved, &dep_birs);
             orig_type_lens = Some((bir.structs.len(), bir.enums.len()));
             bir.structs.extend(stub_structs);
             bir.enums.extend(stub_enums);
@@ -279,7 +378,7 @@ pub fn compile_project_detailed(
             &OwnershipConfig {
                 strict: opts.strict,
             },
-            &mut diagnostics,
+            diagnostics,
         );
 
         if let Some((orig_s, orig_e)) = orig_type_lens {
@@ -297,34 +396,51 @@ pub fn compile_project_detailed(
         }
 
         if is_entry {
-            entry_style = pm.style;
-            entry_bir = Some(bir);
-            entry_interface = Some(interface);
+            out.entry_style = Some(pm.style);
+            out.entry_bir = Some(bir);
+            out.entry_interface = Some(interface);
         } else {
             external_resolve.insert_module(mod_key.clone(), exports);
             external_types.insert_with_extras(mod_key.clone(), interface.clone(), extras);
             dep_birs.insert(mod_key.clone(), bir.clone());
-            compiled_submodules.push((mod_key.clone(), bir));
-            module_interfaces.push((mod_key, interface));
+            out.compiled_submodules.push((mod_key.clone(), bir));
+            out.module_interfaces.push((mod_key, interface));
         }
     }
+    out
+}
+
+/// Emits multi-module Rust codegen (when error-free) and packages the final project output.
+fn assemble_entry_output(
+    sources: SourceMap,
+    entry_name: String,
+    entry_file_id: FileId,
+    parsed_entry_style: BlockStyle,
+    compiled: CompiledModules,
+    mut diagnostics: DiagnosticBag,
+    opts: &CompileOptions,
+) -> ProjectCompileOutput {
+    let CompiledModules {
+        entry_bir,
+        entry_interface,
+        entry_style,
+        compiled_submodules,
+        module_interfaces,
+    } = compiled;
+    let entry_style = entry_style.unwrap_or(parsed_entry_style);
 
     let final_bir = entry_bir.unwrap_or_else(|| BirModule::new(entry_name, entry_file_id));
     let final_interface = entry_interface.unwrap_or_else(|| BagiInterface::from_module(&final_bir));
 
     if diagnostics.has_errors() {
-        return Ok(ProjectCompileOutput {
-            compile: CompileResult {
-                sources,
-                style: entry_style,
-                bir: final_bir,
-                interface: final_interface,
-                codegen: bag_codegen_rust::CodegenOutput::default(),
-                span_table: SpanMapTable::default(),
-                diagnostics,
-            },
+        return finish_with_errors(
+            sources,
+            entry_style,
+            final_bir,
+            final_interface,
+            diagnostics,
             module_interfaces,
-        });
+        );
     }
 
     let units: Vec<ModuleCodegenUnit<'_>> = compiled_submodules
@@ -347,7 +463,7 @@ pub fn compile_project_detailed(
         .collect();
     let span_table = SpanMapTable::new(mappings);
 
-    Ok(ProjectCompileOutput {
+    ProjectCompileOutput {
         compile: CompileResult {
             sources,
             style: entry_style,
@@ -358,16 +474,12 @@ pub fn compile_project_detailed(
             diagnostics,
         },
         module_interfaces,
-    })
+    }
 }
 
-// =============================================================================
 // Module Discovery & Dependency Graph (DFS + Cycle Detection + Topo Sort)
-// =============================================================================
 
 struct ParsedMod {
-    #[allow(dead_code)]
-    file_id: FileId,
     file_path: PathBuf,
     mod_name: String,
     style: BlockStyle,
@@ -466,7 +578,12 @@ impl ModuleDiscovery {
             let dep_display = dep_file.to_string_lossy().replace('\\', "/");
             let dep_fid = self.sources.add_file(&dep_display, &dep_source);
             let dep_lex = bag_lexer::lex(dep_fid, &dep_source, &mut self.diagnostics);
-            check_style_mismatch(dep_fid, &dep_lex, self.project_style, &mut self.diagnostics);
+            crate::check_project_style(
+                dep_fid,
+                &dep_lex,
+                self.project_style,
+                &mut self.diagnostics,
+            );
             let dep_parse =
                 bag_parser::parse(dep_fid, &dep_source, &dep_lex.tokens, &mut self.diagnostics);
 
@@ -474,7 +591,6 @@ impl ModuleDiscovery {
             self.parsed.insert(
                 target_key.clone(),
                 ParsedMod {
-                    file_id: dep_fid,
                     file_path: dep_file,
                     mod_name: target_key
                         .last()
@@ -567,45 +683,7 @@ fn module_stem_from_path(path: &Path) -> String {
         .to_owned()
 }
 
-fn check_style_mismatch(
-    file_id: FileId,
-    lex_out: &bag_lexer::LexOutput,
-    project_style: Option<BlockStyle>,
-    diagnostics: &mut DiagnosticBag,
-) {
-    let Some(expected) = project_style else {
-        return;
-    };
-    if lex_out.style == expected {
-        return;
-    }
-    let span = lex_out
-        .tokens
-        .iter()
-        .find(|t| matches!(t.kind, TokenKind::StylePragma(_)))
-        .or_else(|| lex_out.tokens.iter().find(|t| !t.is_eof()))
-        .map(|t| t.span)
-        .unwrap_or_else(|| Span::point(file_id, 0));
-
-    diagnostics.emit(
-        Diagnostic::lint(
-            LintKind::StyleMismatch,
-            format!(
-                "file uses `{}` block style, but project specifies `{}`",
-                lex_out.style, expected
-            ),
-        )
-        .with_primary_label(span, format!("expected `{expected}` block style here"))
-        .with_help(format!(
-            "convert this file to `{expected}` style or set `style = \"{}\"` in `bag.toml`",
-            lex_out.style
-        )),
-    );
-}
-
-// =============================================================================
 // Pre-Ownership Cross-Module BIR Canonicalization & Struct/Enum Init Lowering
-// =============================================================================
 
 struct ExternalBirIndex<'a> {
     local_roots: HashSet<String>,
@@ -838,7 +916,13 @@ fn rewrite_bir_before_ownership(
         rewrite_bir_type(&mut c.ty, &idx);
         let empty_locals: Vec<bag_bir::BirLocal> = Vec::new();
         let empty_defined: HashSet<LocalId> = HashSet::new();
-        rewrite_bir_expr(&mut c.value, &empty_locals, &empty_defined, &idx, &call_arg_names);
+        rewrite_bir_expr(
+            &mut c.value,
+            &empty_locals,
+            &empty_defined,
+            &idx,
+            &call_arg_names,
+        );
     }
 
     for s in &mut bir.structs {
@@ -869,7 +953,13 @@ fn rewrite_bir_before_ownership(
         let defined_locals = collect_defined_locals(func);
         let locals_snapshot = func.locals.clone();
         for stmt in &mut func.body {
-            rewrite_bir_stmt(stmt, &locals_snapshot, &defined_locals, &idx, &call_arg_names);
+            rewrite_bir_stmt(
+                stmt,
+                &locals_snapshot,
+                &defined_locals,
+                &idx,
+                &call_arg_names,
+            );
         }
     }
 
@@ -1185,11 +1275,10 @@ fn rewrite_bir_stmt(
     call_arg_names: &HashMap<Span, Vec<Option<String>>>,
 ) {
     match &mut stmt.kind {
-        BirStmtKind::Let { value, .. }
-        | BirStmtKind::Expr(value)
-        | BirStmtKind::Raise(value) => rewrite_bir_expr(value, locals, defined, idx, call_arg_names),
-        BirStmtKind::Assign { target, value }
-        | BirStmtKind::AugAssign { target, value, .. } => {
+        BirStmtKind::Let { value, .. } | BirStmtKind::Expr(value) | BirStmtKind::Raise(value) => {
+            rewrite_bir_expr(value, locals, defined, idx, call_arg_names)
+        }
+        BirStmtKind::Assign { target, value } | BirStmtKind::AugAssign { target, value, .. } => {
             rewrite_bir_place(target, locals, defined, idx, call_arg_names);
             rewrite_bir_expr(value, locals, defined, idx, call_arg_names);
         }
@@ -1271,9 +1360,7 @@ fn rewrite_bir_place(
 fn rewrite_bir_pattern(pat: &mut BirPattern, idx: &ExternalBirIndex<'_>) {
     match pat {
         BirPattern::Variant {
-            enum_name,
-            fields,
-            ..
+            enum_name, fields, ..
         } => {
             if let Some(canon) = idx.canonicalize_path(enum_name) {
                 if idx.enums.contains_key(&canon) {
@@ -1403,13 +1490,11 @@ fn rewrite_bir_expr(
                     // 2. Imported Enum variant constructor (`Color.Rgb(1, 2, 3)`)
                     if let Some((enum_canon, var_name)) = canon.rsplit_once("::") {
                         if let Some(&(ext_eid, ext_enum)) = idx.enums.get(enum_canon) {
-                            if let Some(v) = ext_enum.variants.iter().find(|v| v.name == var_name)
-                            {
+                            if let Some(v) = ext_enum.variants.iter().find(|v| v.name == var_name) {
                                 let moved_args = std::mem::take(args);
                                 let moved_targs = std::mem::take(type_args);
                                 let is_tuple = v.fields.iter().all(|f| {
-                                    f.name.is_empty()
-                                        || f.name.chars().all(|c| c.is_ascii_digit())
+                                    f.name.is_empty() || f.name.chars().all(|c| c.is_ascii_digit())
                                 });
                                 let vfields = if is_tuple {
                                     moved_args.into_iter().map(|a| (None, a)).collect()
@@ -1571,7 +1656,9 @@ fn order_named_fields(
     let mut slots: Vec<Option<BirExpr>> = (0..fields.len()).map(|_| None).collect();
     let mut pos = 0usize;
     for (i, arg) in args.into_iter().enumerate() {
-        let named = arg_names.and_then(|ns| ns.get(i)).and_then(Option::as_deref);
+        let named = arg_names
+            .and_then(|ns| ns.get(i))
+            .and_then(Option::as_deref);
         if let Some(fname) = named {
             if let Some(fidx) = fields.iter().position(|f| f.name == fname) {
                 slots[fidx] = Some(arg);
@@ -1671,7 +1758,10 @@ fn collect_call_arg_names_item(
             }
         }
         ItemKind::Const(c) => collect_call_arg_names_expr(arena, c.value, out),
-        ItemKind::TypeAlias(_) | ItemKind::Import(_) | ItemKind::InlineRust { .. } | ItemKind::Error => {}
+        ItemKind::TypeAlias(_)
+        | ItemKind::Import(_)
+        | ItemKind::InlineRust { .. }
+        | ItemKind::Error => {}
     }
 }
 
@@ -1798,7 +1888,9 @@ fn collect_call_arg_names_expr(
             }
         }
         ExprKind::Field { object, .. }
-        | ExprKind::Unary { operand: object, .. }
+        | ExprKind::Unary {
+            operand: object, ..
+        }
         | ExprKind::TryPropagate(object)
         | ExprKind::Cast { expr: object, .. } => {
             collect_call_arg_names_expr(arena, *object, out);
@@ -1906,9 +1998,7 @@ fn collect_call_arg_names_comp(
     }
 }
 
-// =============================================================================
 // Post-Ownership Cross-Module Borrow Mode Adaptation
-// =============================================================================
 
 fn adapt_cross_module_borrows(bir: &mut BirModule, dep_birs: &HashMap<Vec<String>, BirModule>) {
     let empty_arena = AstArena::new();
@@ -2159,7 +2249,9 @@ fn adapt_expr_borrows(
 fn external_type_name(ty: &BirType) -> Option<&str> {
     match ty {
         BirType::Ref { inner, .. } | BirType::SmartPtr { inner, .. } => external_type_name(inner),
-        BirType::Struct { name, .. } | BirType::Enum { name, .. } if name.starts_with("crate::") => {
+        BirType::Struct { name, .. } | BirType::Enum { name, .. }
+            if name.starts_with("crate::") =>
+        {
             Some(name.as_str())
         }
         _ => None,
@@ -2204,7 +2296,10 @@ fn adapt_arg_to_mode(
 
     match expected {
         BorrowMode::SharedRef => {
-            if matches!(owned.kind, BirExprKind::Borrow(_) | BirExprKind::MutBorrow(_)) {
+            if matches!(
+                owned.kind,
+                BirExprKind::Borrow(_) | BirExprKind::MutBorrow(_)
+            ) {
                 *arg = owned;
                 return;
             }
@@ -2255,29 +2350,12 @@ fn adapt_arg_to_mode(
     }
 }
 
-// =============================================================================
 // Comprehensive Multi-File Project Unit & E2E Integration Tests
-// =============================================================================
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{build_file, check_file, run_file, BuildOptions, CompileOptions};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    fn make_temp_project(label: &str) -> PathBuf {
-        let id = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "bag_m6_modules_{label}_{}_{}",
-            std::process::id(),
-            id
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create temp project dir");
-        dir
-    }
 
     fn write_project_file(root: &Path, rel: &str, content: &str) -> PathBuf {
         let path = root.join(rel);
@@ -2290,9 +2368,10 @@ mod tests {
 
     #[test]
     fn e2e_multi_file_imports_aliases_and_from_import_run_cleanly() {
-        let root = make_temp_project("basic_utils");
+        let guard = crate::test_util::TempDirGuard::new("basic_utils");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/utils.bag",
             r#"pub def add(a, b):
     return a + b
@@ -2305,7 +2384,7 @@ pub def greet_name(name: str) -> str:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import utils
 import utils as u
@@ -2332,15 +2411,14 @@ def main():
         assert_eq!(run.exit_code, Some(0));
         let lines: Vec<&str> = run.stdout.lines().collect();
         assert_eq!(lines, vec!["5", "30", "40", "hi baguette"]);
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn e2e_nested_submodule_struct_methods_and_cross_module_functions() {
-        let root = make_temp_project("nested_models");
+        let guard = crate::test_util::TempDirGuard::new("nested_models");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/models/user.bag",
             r#"pub struct User:
     pub name: str
@@ -2357,7 +2435,7 @@ pub def greet(u: User) -> str:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import models.user
 import models.user as mu
@@ -2374,7 +2452,8 @@ def main():
 "#,
         );
 
-        let run = run_file(&main, &BuildOptions::default(), &[]).expect("run nested module project");
+        let run =
+            run_file(&main, &BuildOptions::default(), &[]).expect("run nested module project");
         assert!(
             run.build.ok(),
             "build failed:\n{}\nrust:\n{}",
@@ -2392,15 +2471,14 @@ def main():
                 "Hello, Bob (25)!"
             ]
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn static_typecheck_catches_bad_call_to_unannotated_pub_def_in_other_module() {
-        let root = make_temp_project("unannotated_check");
+        let guard = crate::test_util::TempDirGuard::new("unannotated_check");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/utils.bag",
             r#"pub def double(x):
     return x * 2
@@ -2410,7 +2488,7 @@ pub def add(a, b):
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import utils
 
@@ -2423,7 +2501,10 @@ def main():
         );
 
         let check = check_file(&main, &CompileOptions::default()).expect("check project");
-        assert!(!check.ok(), "expected type errors on invalid cross-module calls");
+        assert!(
+            !check.ok(),
+            "expected type errors on invalid cross-module calls"
+        );
         let codes_found: Vec<_> = check
             .diagnostics
             .diagnostics()
@@ -2438,15 +2519,14 @@ def main():
             codes_found.contains(&codes::E0302),
             "expected E0302 for `utils.add(true, false)`, got: {codes_found:?}"
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn privacy_error_on_non_pub_function_in_other_module() {
-        let root = make_temp_project("privacy_err");
+        let guard = crate::test_util::TempDirGuard::new("privacy_err");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/utils.bag",
             r#"pub def open_fn(x: int) -> int:
     return x + 1
@@ -2456,7 +2536,7 @@ def secret_fn(x: int) -> int:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import utils
 from utils import secret_fn
@@ -2481,15 +2561,14 @@ def main():
             "expected E0203 for both `from utils import secret_fn` and `utils.secret_fn`, got: {:?}",
             check.diagnostics.diagnostics()
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn circular_import_emits_crisp_cycle_diagnostic() {
-        let root = make_temp_project("cycle_err");
+        let guard = crate::test_util::TempDirGuard::new("cycle_err");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/a.bag",
             r#"import b
 
@@ -2498,7 +2577,7 @@ pub def fa() -> int:
 "#,
         );
         write_project_file(
-            &root,
+            root,
             "src/b.bag",
             r#"import a
 
@@ -2507,7 +2586,7 @@ pub def fb() -> int:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import a
 
@@ -2523,15 +2602,14 @@ def main():
             rendered.contains("E0203") && rendered.contains("a -> b -> a"),
             "expected crisp cycle path `a -> b -> a` with E0203, got:\n{rendered}"
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn missing_module_emits_e0202_with_searched_paths() {
-        let root = make_temp_project("missing_mod");
+        let guard = crate::test_util::TempDirGuard::new("missing_mod");
+        let root = &guard.path;
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import nonexistent.helper
 
@@ -2547,15 +2625,14 @@ def main():
             rendered.contains("E0202") && rendered.contains("nonexistent/helper.bag"),
             "expected E0202 with searched paths, got:\n{rendered}"
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn emits_bagi_interfaces_for_library_submodules() {
-        let root = make_temp_project("bagi_emit");
+        let guard = crate::test_util::TempDirGuard::new("bagi_emit");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/math_ext.bag",
             r#"pub def add(a, b):
     return a + b
@@ -2565,7 +2642,7 @@ pub def triple(x: int) -> int:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import math_ext
 
@@ -2574,15 +2651,21 @@ def main():
 "#,
         );
         let main_src = fs::read_to_string(&main).unwrap();
-        let detailed = compile_project_detailed(&main, &main_src, &root, &CompileOptions::default())
+        let detailed = compile_project_detailed(&main, &main_src, root, &CompileOptions::default())
             .expect("compile detailed");
         assert!(detailed.compile.ok());
         assert_eq!(detailed.module_interfaces.len(), 1);
         let (path, iface) = &detailed.module_interfaces[0];
         assert_eq!(path, &vec!["math_ext".to_owned()]);
         let text = iface.to_string();
-        assert!(text.contains("pub def add[T: Add](a: T, b: T) -> T"), "got:\n{text}");
-        assert!(text.contains("pub def triple(x: i32) -> i32"), "got:\n{text}");
+        assert!(
+            text.contains("pub def add[T: Add](a: T, b: T) -> T"),
+            "got:\n{text}"
+        );
+        assert!(
+            text.contains("pub def triple(x: i32) -> i32"),
+            "got:\n{text}"
+        );
 
         let bagi_dir = root.join("target").join("bagi");
         let written = emit_project_bagi_files(&bagi_dir, &detailed.module_interfaces)
@@ -2592,15 +2675,14 @@ def main():
 
         let build = build_file(&main, &BuildOptions::default()).expect("build project");
         assert!(build.ok(), "build failed:\n{}", build.rendered_diagnostics);
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn e2e_mod_bag_directory_module_and_transitive_imports() {
-        let root = make_temp_project("mod_bag_transitive");
+        let guard = crate::test_util::TempDirGuard::new("mod_bag_transitive");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/core/mod.bag",
             r#"pub const FACTOR: int = 3
 
@@ -2609,7 +2691,7 @@ pub def scale(x: int) -> int:
 "#,
         );
         write_project_file(
-            &root,
+            root,
             "src/service.bag",
             r#"import core
 
@@ -2618,7 +2700,7 @@ pub def compute(v: int) -> int:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"from service import compute
 
@@ -2636,15 +2718,14 @@ def main():
         );
         assert_eq!(run.exit_code, Some(0));
         assert_eq!(run.stdout.trim(), "15");
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn e2e_cross_module_raises_enum_match_shared_prefix_and_wildcard() {
-        let root = make_temp_project("advanced_cross_mod");
+        let guard = crate::test_util::TempDirGuard::new("advanced_cross_mod");
+        let root = &guard.path;
         write_project_file(
-            &root,
+            root,
             "src/models/user.bag",
             r#"pub struct User:
     name: str
@@ -2655,7 +2736,7 @@ def main():
 "#,
         );
         write_project_file(
-            &root,
+            root,
             "src/models/post.bag",
             r#"from models.user import User
 
@@ -2668,7 +2749,7 @@ pub struct Post:
 "#,
         );
         write_project_file(
-            &root,
+            root,
             "src/ops.bag",
             r#"pub enum Status:
     Done
@@ -2686,7 +2767,7 @@ pub def make_status(n: int) -> Status:
 "#,
         );
         let main = write_project_file(
-            &root,
+            root,
             "src/main.bag",
             r#"import models.user
 import models.post
@@ -2723,11 +2804,14 @@ def main():
         );
         assert_eq!(run.exit_code, Some(0));
         let lines: Vec<&str> = run.stdout.lines().collect();
-        assert_eq!(lines, vec!["Notes by Ada:36", "10", "must be positive", "42"]);
+        assert_eq!(
+            lines,
+            vec!["Notes by Ada:36", "10", "must be positive", "42"]
+        );
 
         // Also verify unhandled `raises` across module boundary emits E0304.
         let unhandled = write_project_file(
-            &root,
+            root,
             "src/unhandled.bag",
             r#"from ops import check_positive
 
@@ -2746,7 +2830,5 @@ def main():
             "expected E0304 for unhandled cross-module `raises`, got: {:?}",
             check.diagnostics.diagnostics()
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -151,8 +151,7 @@ pub fn discover_specs(root: &Path) -> Result<Vec<SpecCase>, String> {
     for path in paths {
         let source = fs::read_to_string(&path)
             .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-        let header =
-            parse_header(&source).map_err(|e| format!("{}: {e}", path.display()))?;
+        let header = parse_header(&source).map_err(|e| format!("{}: {e}", path.display()))?;
         cases.push(SpecCase {
             path,
             source,
@@ -185,7 +184,11 @@ impl TempDirGuard {
     fn new(prefix: &str) -> Result<Self, String> {
         let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("{prefix}_{pid}_{id}"));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!("{prefix}_{pid}_{nanos}_{id}"));
         fs::create_dir_all(&path)
             .map_err(|e| format!("failed to create temp dir {}: {e}", path.display()))?;
         Ok(Self { path })
@@ -488,7 +491,10 @@ fn main() {
         let header_with_err =
             parse_header("//! strict\n//! lint: L0001\n//! error: L0001\n").unwrap();
         assert!(header_with_err.strict);
-        assert_eq!(header_with_err.expected_lints, vec![LintKind::ImplicitClone]);
+        assert_eq!(
+            header_with_err.expected_lints,
+            vec![LintKind::ImplicitClone]
+        );
         assert_eq!(header_with_err.expected_errors, vec!["L0001"]);
 
         let header_without_err = parse_header("//! strict\n//! lint: L0001\n").unwrap();

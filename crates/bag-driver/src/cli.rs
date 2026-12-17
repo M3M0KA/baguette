@@ -557,9 +557,9 @@ fn parse_backend_flag(val: &str) -> Result<BackendKind, String> {
 }
 
 fn parse_indent_width_flag(val: &str) -> Result<usize, String> {
-    let width = val
-        .parse::<usize>()
-        .map_err(|_| format!("invalid `--indent-width` value `{val}` (expected positive integer)"))?;
+    let width = val.parse::<usize>().map_err(|_| {
+        format!("invalid `--indent-width` value `{val}` (expected positive integer)")
+    })?;
     if width == 0 {
         return Err("`--indent-width` must be at least 1".to_owned());
     }

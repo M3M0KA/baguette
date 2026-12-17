@@ -83,8 +83,8 @@ pub fn collect_bag_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
 }
 
 fn walk_bag_dir(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let entries = fs::read_dir(dir)
-        .map_err(|e| format!("failed to read `{}`: {e}", dir.display()))?;
+    let entries =
+        fs::read_dir(dir).map_err(|e| format!("failed to read `{}`: {e}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("dir entry error: {e}"))?;
         let path = entry.path();
@@ -173,20 +173,11 @@ fn lookup_project_style(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::env;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn unique_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        env::temp_dir().join(format!("bag-driver-fmt-{label}-{nanos}"))
-    }
 
     #[test]
     fn collect_bag_files_skips_ignored_dirs_and_dedups() {
-        let root = unique_temp_dir("walk");
+        let guard = crate::test_util::TempDirGuard::new("walk");
+        let root = &guard.path;
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("target/debug")).unwrap();
         fs::create_dir_all(root.join(".git/hooks")).unwrap();
@@ -196,17 +187,23 @@ mod tests {
         let helper_bag = root.join("helper.bag");
         fs::write(&main_bag, "def main():\n    pass\n").unwrap();
         fs::write(&helper_bag, "def helper():\n    pass\n").unwrap();
-        fs::write(root.join("target/debug/ignored.bag"), "def x():\n    pass\n").unwrap();
+        fs::write(
+            root.join("target/debug/ignored.bag"),
+            "def x():\n    pass\n",
+        )
+        .unwrap();
         fs::write(root.join(".git/hooks/ignored.bag"), "def y():\n    pass\n").unwrap();
-        fs::write(root.join(".worktrees/foo/ignored.bag"), "def z():\n    pass\n").unwrap();
+        fs::write(
+            root.join(".worktrees/foo/ignored.bag"),
+            "def z():\n    pass\n",
+        )
+        .unwrap();
         fs::write(root.join("README.md"), "not bag").unwrap();
 
         let files = collect_bag_files(&[root.clone(), main_bag.clone()]).unwrap();
         assert_eq!(files.len(), 2);
         assert!(files.iter().any(|p| p.ends_with("helper.bag")));
         assert!(files.iter().any(|p| p.ends_with("main.bag")));
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -217,7 +214,8 @@ mod tests {
 
     #[test]
     fn format_paths_resolves_manifest_style_and_runs_check_mode() {
-        let root = unique_temp_dir("manifest-style");
+        let guard = crate::test_util::TempDirGuard::new("manifest-style");
+        let root = &guard.path;
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(
             root.join("bag.toml"),
@@ -228,7 +226,7 @@ mod tests {
         fs::write(&main_bag, "def main() {\n    pass\n}\n").unwrap();
 
         let report = format_paths(
-            std::slice::from_ref(&root),
+            std::slice::from_ref(root),
             &FmtCliOptions {
                 style: None,
                 check: true,
@@ -238,14 +236,13 @@ mod tests {
         .unwrap();
         assert_eq!(report.total_files, 1);
         assert!(report.is_ok());
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn format_paths_check_passes_on_crlf_formatted_file() {
-        let root = unique_temp_dir("crlf-check");
-        fs::create_dir_all(&root).unwrap();
+        let guard = crate::test_util::TempDirGuard::new("crlf-check");
+        let root = &guard.path;
+        fs::create_dir_all(root).unwrap();
         let main_bag = root.join("crlf.bag");
         fs::write(&main_bag, "def main():\r\n    pass\r\n").unwrap();
 
@@ -263,7 +260,5 @@ mod tests {
             "CRLF-only differences must pass `bag fmt --check`: unformatted={:?}",
             report.unformatted_files
         );
-
-        let _ = fs::remove_dir_all(&root);
     }
 }

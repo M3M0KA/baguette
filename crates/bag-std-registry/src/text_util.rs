@@ -1,11 +1,13 @@
-//! Lane 5 (`lib-text-util`) domain registry: `std.regex`, `std.rand`, `std.hash`,
+//! Domain registry for `std.regex`, `std.rand`, `std.hash`,
 //! `std.encoding`, `std.cli`, `std.log`.
 
 use bag_bir::{BirType, BorrowMode};
 
-use crate::{ty_named, ty_param, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec};
+use crate::{
+    ty_named, ty_param, StdFnSpec, StdMethodSpec, StdModuleSpec, StdParamSpec, StdTypeSpec,
+};
 
-/// Returns domain module specifications owned by Lane 5 (`lib-text-util`).
+/// Returns the domain module specifications declared by the `text_util` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![
         register_regex(),

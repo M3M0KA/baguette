@@ -1,4 +1,4 @@
-//! Lane 2 (`lib-ndarray`) runtime implementation: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
+//! Runtime implementation of `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
 //!
 //! Provides contiguous row-major `NdArray` (`f64`) and `IntArray` (`i32`) with:
 //! - NumPy-style right-aligned broadcasting on elementwise arithmetic operators
@@ -11,9 +11,7 @@ use std::fmt;
 
 use crate::prelude::BagLen;
 
-// ============================================================================
 // Internal Shape, Indexing, and Broadcasting Helpers
-// ============================================================================
 
 /// Converts a Baguette `List[int]` shape slice into `Vec<usize>` and computes total element count.
 fn parse_shape(shape: &[i32]) -> (Vec<usize>, usize) {
@@ -74,8 +72,9 @@ fn parse_reshape(shape: &[i32], total_len: usize) -> Vec<usize> {
 /// Converts a Baguette `i32` flat index into a checked `usize` index.
 #[inline]
 fn checked_flat_index(idx: i32, len: usize) -> usize {
-    let i = usize::try_from(idx)
-        .unwrap_or_else(|_| panic!("ndarray: index out of bounds: negative index {idx} for len {len}"));
+    let i = usize::try_from(idx).unwrap_or_else(|_| {
+        panic!("ndarray: index out of bounds: negative index {idx} for len {len}")
+    });
     assert!(
         i < len,
         "ndarray: index out of bounds: index {idx} for len {len}"
@@ -275,9 +274,7 @@ fn broadcast_binary<T: Copy>(
     (out, out_shape)
 }
 
-// ============================================================================
 // High-Speed Cache-Blocked Tiled Matmul Kernel
-// ============================================================================
 
 /// Cache-blocked, 4-row register-blocked `i-k-j` matrix multiply kernel: `C += A * B`.
 ///
@@ -385,9 +382,7 @@ fn matmul_blocked_kernel(a: &[f64], b: &[f64], c: &mut [f64], m: usize, k: usize
     }
 }
 
-// ============================================================================
 // NdArray (f64)
-// ============================================================================
 
 /// High-speed contiguous row-major N-dimensional `f64` array (`std.ndarray.NdArray`).
 #[derive(Clone, Debug, PartialEq)]
@@ -877,7 +872,10 @@ impl NdArray {
     /// Returns the minimum element.
     #[inline]
     pub fn min(&self) -> f64 {
-        assert!(!self.data.is_empty(), "ndarray: min() called on empty array");
+        assert!(
+            !self.data.is_empty(),
+            "ndarray: min() called on empty array"
+        );
         let mut best = self.data[0];
         for &x in &self.data[1..] {
             if x < best {
@@ -890,7 +888,10 @@ impl NdArray {
     /// Returns the maximum element.
     #[inline]
     pub fn max(&self) -> f64 {
-        assert!(!self.data.is_empty(), "ndarray: max() called on empty array");
+        assert!(
+            !self.data.is_empty(),
+            "ndarray: max() called on empty array"
+        );
         let mut best = self.data[0];
         for &x in &self.data[1..] {
             if x > best {
@@ -1241,33 +1242,29 @@ pub fn from_2d(rows: &[Vec<f64>]) -> NdArray {
 
 #[inline]
 pub fn nd_add(lhs: &NdArray, rhs: &NdArray) -> NdArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a + b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a + b);
     NdArray { data, shape }
 }
 
 #[inline]
 pub fn nd_sub(lhs: &NdArray, rhs: &NdArray) -> NdArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a - b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a - b);
     NdArray { data, shape }
 }
 
 #[inline]
 pub fn nd_mul(lhs: &NdArray, rhs: &NdArray) -> NdArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a * b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a * b);
     NdArray { data, shape }
 }
 
 #[inline]
 pub fn nd_div(lhs: &NdArray, rhs: &NdArray) -> NdArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a / b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a / b);
     NdArray { data, shape }
 }
 
@@ -1348,9 +1345,7 @@ pub fn nd_index(base: &NdArray, index: i32) -> f64 {
     base.at(index)
 }
 
-// ============================================================================
 // IntArray (i32)
-// ============================================================================
 
 /// High-speed contiguous row-major N-dimensional `i32` array (`std.ndarray.IntArray`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1571,25 +1566,22 @@ impl fmt::Display for IntArray {
 
 #[inline]
 pub fn int_add(lhs: &IntArray, rhs: &IntArray) -> IntArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a + b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a + b);
     IntArray { data, shape }
 }
 
 #[inline]
 pub fn int_sub(lhs: &IntArray, rhs: &IntArray) -> IntArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a - b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a - b);
     IntArray { data, shape }
 }
 
 #[inline]
 pub fn int_mul(lhs: &IntArray, rhs: &IntArray) -> IntArray {
-    let (data, shape) = broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| {
-        a * b
-    });
+    let (data, shape) =
+        broadcast_binary(&lhs.data, &lhs.shape, &rhs.data, &rhs.shape, |a, b| a * b);
     IntArray { data, shape }
 }
 
@@ -1654,9 +1646,7 @@ pub fn int_index(base: &IntArray, index: i32) -> i32 {
     base.at(index)
 }
 
-// ============================================================================
 // Unit Tests
-// ============================================================================
 
 #[cfg(test)]
 mod tests {

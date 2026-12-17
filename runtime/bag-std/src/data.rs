@@ -1,4 +1,4 @@
-//! Lane 4 (`lib-data`) runtime module: `std.json`, `std.csv`, `std.toml`.
+//! Runtime module for `std.json`, `std.csv`, `std.toml`.
 //!
 //! Provides a full zero-dependency RFC 8259 JSON parser/serializer and `JsonValue` type,
 //! RFC 4180 CSV parser/serializer, general TOML parser and `TomlValue` type, plus the
@@ -11,9 +11,7 @@ use std::fmt;
 use crate::errors::{CsvError, JsonError, TomlError};
 use crate::json_traits::{BagFromJson, BagToJson};
 
-// ===========================================================================
 // std.json — Full RFC 8259 JSON engine & JsonValue
-// ===========================================================================
 
 const MAX_JSON_DEPTH: usize = 256;
 
@@ -530,7 +528,10 @@ impl<'a> JsonParser<'a> {
     }
 
     fn err(&self, msg: &str) -> JsonError {
-        JsonError::new(format!("JSON error at line {}, col {}: {msg}", self.line, self.col))
+        JsonError::new(format!(
+            "JSON error at line {}, col {}: {msg}",
+            self.line, self.col
+        ))
     }
 
     fn parse_value(&mut self, depth: usize) -> Result<JsonValue, JsonError> {
@@ -814,9 +815,7 @@ impl<'a> JsonParser<'a> {
     }
 }
 
-// ===========================================================================
 // std.csv — RFC 4180 CSV parser & writer
-// ===========================================================================
 
 /// Parses RFC 4180 CSV text into rows of string fields.
 ///
@@ -842,7 +841,9 @@ pub fn csv_parse(text: &str) -> Result<Vec<Vec<String>>, CsvError> {
                 let mut field = String::new();
                 let mut closed = false;
                 while pos < bytes.len() {
-                    let ch = text[pos..].chars().next().unwrap();
+                    let Some(ch) = text[pos..].chars().next() else {
+                        break;
+                    };
                     pos += ch.len_utf8();
                     if ch == '"' {
                         if pos < bytes.len() && bytes[pos] == b'"' {
@@ -914,7 +915,9 @@ pub fn csv_parse(text: &str) -> Result<Vec<Vec<String>>, CsvError> {
                             )));
                         }
                         _ => {
-                            let ch = text[pos..].chars().next().unwrap();
+                            let Some(ch) = text[pos..].chars().next() else {
+                                break;
+                            };
                             pos += ch.len_utf8();
                             col += 1;
                         }
@@ -1003,9 +1006,7 @@ pub fn csv_stringify(rows: &[Vec<String>]) -> String {
     out
 }
 
-// ===========================================================================
 // std.toml — General TOML parser & TomlValue
-// ===========================================================================
 
 /// Dynamic TOML value exposed to Baguette programs as `std.toml.TomlValue`.
 #[derive(Clone, Debug, PartialEq)]
@@ -1167,7 +1168,10 @@ impl<'a> TomlParser<'a> {
     }
 
     fn err(&self, msg: &str) -> TomlError {
-        TomlError::new(format!("TOML error at line {}, col {}: {msg}", self.line, self.col))
+        TomlError::new(format!(
+            "TOML error at line {}, col {}: {msg}",
+            self.line, self.col
+        ))
     }
 
     fn skip_inline_ws(&mut self) {
@@ -1338,13 +1342,17 @@ impl<'a> TomlParser<'a> {
             }
             Some(b'[') => self.parse_array(),
             Some(b'{') => self.parse_inline_table(),
-            Some(b't') if self.src[self.pos..].starts_with("true") && is_toml_delim(self.peek_at(4)) => {
+            Some(b't')
+                if self.src[self.pos..].starts_with("true") && is_toml_delim(self.peek_at(4)) =>
+            {
                 for _ in 0..4 {
                     self.advance_ascii();
                 }
                 Ok(TomlValue::Bool(true))
             }
-            Some(b'f') if self.src[self.pos..].starts_with("false") && is_toml_delim(self.peek_at(5)) => {
+            Some(b'f')
+                if self.src[self.pos..].starts_with("false") && is_toml_delim(self.peek_at(5)) =>
+            {
                 for _ in 0..5 {
                     self.advance_ascii();
                 }
@@ -1397,7 +1405,9 @@ impl<'a> TomlParser<'a> {
                 }
                 return Ok(out);
             }
-            let ch = self.next_char().unwrap();
+            let Some(ch) = self.next_char() else {
+                break;
+            };
             if ch == '\\' {
                 if matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
                     while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
@@ -1450,8 +1460,7 @@ impl<'a> TomlParser<'a> {
             };
             val = (val << 4) | d;
         }
-        char::from_u32(val)
-            .ok_or_else(|| self.err(&format!("invalid unicode scalar U+{val:04X}")))
+        char::from_u32(val).ok_or_else(|| self.err(&format!("invalid unicode scalar U+{val:04X}")))
     }
 
     fn parse_literal_string(&mut self) -> Result<String, TomlError> {
@@ -1490,7 +1499,10 @@ impl<'a> TomlParser<'a> {
                 }
                 return Ok(out);
             }
-            out.push(self.next_char().unwrap());
+            let Some(ch) = self.next_char() else {
+                break;
+            };
+            out.push(ch);
         }
         Err(self.err("unterminated multiline literal string"))
     }
@@ -1735,9 +1747,7 @@ fn insert_dotted_key(
     Ok(())
 }
 
-// ===========================================================================
 // Comprehensive Unit Tests
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {
@@ -1770,10 +1780,7 @@ mod tests {
         assert_eq!(emoji.as_str().as_deref(), Some("hi 😀!"));
 
         // Surrogate pair via raw helper used by BagFromJson for String
-        assert_eq!(
-            parse_json_string_raw(r#""\uD83E\uDD56""#).unwrap(),
-            "🥖"
-        );
+        assert_eq!(parse_json_string_raw(r#""\uD83E\uDD56""#).unwrap(), "🥖");
 
         // Escapes: \b \f \n \r \t \/ \\ \"
         let escaped = parse_json_string_raw(r#""a\/b\bc\fd\ne\rf\tg\\h\"i""#).unwrap();
@@ -1795,12 +1802,12 @@ mod tests {
             r#""unterminated"#,
             "\"raw\nnewline\"",
             r#""\x20""#,
-            r#""\uD83D""#,         // lone high surrogate
-            r#""\uD83Dabc""#,      // high surrogate not followed by \u
-            r#""\uD83D\u0041""#,   // high surrogate followed by non-low surrogate
-            r#""\uDE00""#,         // lone low surrogate
-            "true false",          // trailing token
-            r#"{1: "a"}"#,         // non-string key
+            r#""\uD83D""#,       // lone high surrogate
+            r#""\uD83Dabc""#,    // high surrogate not followed by \u
+            r#""\uD83D\u0041""#, // high surrogate followed by non-low surrogate
+            r#""\uDE00""#,       // lone low surrogate
+            "true false",        // trailing token
+            r#"{1: "a"}"#,       // non-string key
         ];
         for bad in cases {
             let err = json_parse(bad).expect_err(&format!("should reject: {bad:?}"));
@@ -1831,7 +1838,10 @@ mod tests {
             obj.keys(),
             vec!["extra", "name", "nums", "ratio", "ready", "version"]
         );
-        assert_eq!(obj.get("name").unwrap().as_str().as_deref(), Some("baguette"));
+        assert_eq!(
+            obj.get("name").unwrap().as_str().as_deref(),
+            Some("baguette")
+        );
         assert_eq!(obj.get("version").unwrap().as_int(), Some(6));
         assert_eq!(
             obj.get("nums").unwrap().get_index(1).unwrap().as_int(),
@@ -1874,7 +1884,8 @@ mod tests {
 
     #[test]
     fn csv_parse_stringify_and_headers_roundtrip() {
-        let input = "name,note,score\r\nAlice,\"hello, \"\"world\"\"\",95\r\nBob,\"line1\nline2\",88\r\n";
+        let input =
+            "name,note,score\r\nAlice,\"hello, \"\"world\"\"\",95\r\nBob,\"line1\nline2\",88\r\n";
         let rows = csv_parse(input).unwrap();
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0], vec!["name", "note", "score"]);
@@ -1946,7 +1957,10 @@ max_size = 16
             Some(16)
         );
         assert_eq!(
-            root.get_path("database.meta.env").unwrap().as_str().as_deref(),
+            root.get_path("database.meta.env")
+                .unwrap()
+                .as_str()
+                .as_deref(),
             Some("prod")
         );
         assert_eq!(

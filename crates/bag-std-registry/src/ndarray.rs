@@ -1,4 +1,4 @@
-//! Lane 2 (`lib-ndarray`) domain registry: `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
+//! Domain registry for `std.ndarray` (`NdArray`, `IntArray`, math & matmul).
 //!
 //! Registers `NdArray` (`f64`) and `IntArray` (`i32`) with declarative `StdOpSpec` operator
 //! overloads (`+`, `-`, `*`, `/`, unary `-`, indexing), module-level & static constructors,
@@ -11,7 +11,7 @@ use crate::{
     StdTypeSpec,
 };
 
-/// Returns domain module specifications owned by Lane 2 (`lib-ndarray`).
+/// Returns the domain module specifications declared by the `ndarray` registry.
 pub fn register() -> Vec<StdModuleSpec> {
     vec![register_ndarray()]
 }
@@ -645,7 +645,10 @@ mod tests {
             "from_list",
             "from_2d",
         ] {
-            assert!(reg.find_fn("ndarray", f).is_some(), "missing std.ndarray.{f}");
+            assert!(
+                reg.find_fn("ndarray", f).is_some(),
+                "missing std.ndarray.{f}"
+            );
             assert!(
                 reg.find_static_method("NdArray", f).is_some(),
                 "missing NdArray.{f}"
