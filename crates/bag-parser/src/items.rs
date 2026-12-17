@@ -2,8 +2,8 @@
 
 use bag_ast::{
     ConstDecl, EnumDecl, FieldDecl, FnDecl, GenericParam, ImplDecl, ImportDecl, ImportItem,
-    ImportKind, Item, ItemId, ItemKind, Module, Param, ProtocolDecl, SelfParam, StructDecl,
-    Symbol, TypeAliasDecl, VariantDecl, VariantField, VariantFields, Visibility,
+    ImportKind, Item, ItemId, ItemKind, Module, Param, ProtocolDecl, SelfParam, StructDecl, Symbol,
+    TypeAliasDecl, VariantDecl, VariantField, VariantFields, Visibility,
 };
 use bag_diag::codes;
 use bag_span::Span;
@@ -152,7 +152,10 @@ impl Parser<'_, '_, '_> {
             self.error(
                 codes::E0100,
                 tok.span,
-                format!("expected raw string literal after `rust`, found `{}`", tok.kind),
+                format!(
+                    "expected raw string literal after `rust`, found `{}`",
+                    tok.kind
+                ),
             );
             (self.arena.intern(""), start.merge(tok.span))
         }
@@ -346,8 +349,9 @@ impl Parser<'_, '_, '_> {
                 methods.push(self.parse_fn_decl(m_vis, false, m_start));
             } else if self.at(TokenKind::KwAsync) {
                 methods.push(self.parse_fn_decl(m_vis, true, m_start));
-            } else if self.at(TokenKind::Ident) {
-                let (f_name, f_sp) = self.expect_ident().unwrap();
+            } else if let Some(tok) = self.eat(TokenKind::Ident) {
+                let f_name = self.intern_span(tok.span);
+                let f_sp = tok.span;
                 let mut f_end = f_sp;
                 let ty = if self.eat(TokenKind::Colon).is_some() {
                     let t = self.parse_stored_field_type();
@@ -444,8 +448,9 @@ impl Parser<'_, '_, '_> {
                 methods.push(self.parse_fn_decl(m_vis, false, m_start));
             } else if self.at(TokenKind::KwAsync) {
                 methods.push(self.parse_fn_decl(m_vis, true, m_start));
-            } else if self.at(TokenKind::Ident) {
-                let (v_name, v_sp) = self.expect_ident().unwrap();
+            } else if let Some(tok) = self.eat(TokenKind::Ident) {
+                let v_name = self.intern_span(tok.span);
+                let v_sp = tok.span;
                 let mut v_end = v_sp;
                 let fields = if self.eat(TokenKind::LParen).is_some() {
                     let mut vfields = Vec::new();

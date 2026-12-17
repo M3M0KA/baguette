@@ -1,4 +1,4 @@
-//! Multi-file module resolution and visibility checking for Lane 7 (`modules`).
+//! Multi-file module resolution and visibility checking for modules.
 //!
 //! Tracks exported items across local `.bag` modules, validates cross-module `pub` visibility
 //! (`E0203`), handles shared-prefix imports (`import models.user` + `import models.post`) and

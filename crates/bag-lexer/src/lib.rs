@@ -1,4 +1,4 @@
-//! Baguette lexer (Lane A).
+//! Baguette lexer.
 //!
 //! High-throughput, zero-copy `&[u8]` scanner with SWAR (`u64`) fast paths, `#! style:` /
 //! first-block style detection, `E0001` mixed-style and mixed-tab/space enforcement, and
@@ -37,6 +37,14 @@ struct IndentFrame {
     level: usize,
     kind: BlockKind,
     error_recovery: bool,
+}
+
+#[derive(Clone, Copy)]
+struct StringStart {
+    tok_start: usize,
+    quote_pos: usize,
+    quote: u8,
+    raw: bool,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -412,7 +420,17 @@ impl<'a, 'd> Lexer<'a, 'd> {
                             continue;
                         }
                     }
-                    self.lex_string_or_triple(start, start, b, false, &mut pos, tokens, &mut flags);
+                    self.lex_string_or_triple(
+                        StringStart {
+                            tok_start: start,
+                            quote_pos: start,
+                            quote: b,
+                            raw: false,
+                        },
+                        &mut pos,
+                        tokens,
+                        &mut flags,
+                    );
                 }
                 b'(' => {
                     pos = start + 1;
@@ -1695,24 +1713,64 @@ impl<'a, 'd> Lexer<'a, 'd> {
             b'f' if matches!(next, Some(b'"' | b'\'' | b'r')) => {
                 if matches!(next, Some(b'"' | b'\'')) {
                     let q = next.unwrap();
-                    self.lex_fstring(start, start + 1, q, false, pos, tokens, flags);
+                    self.lex_fstring(
+                        StringStart {
+                            tok_start: start,
+                            quote_pos: start + 1,
+                            quote: q,
+                            raw: false,
+                        },
+                        pos,
+                        tokens,
+                        flags,
+                    );
                     return true;
                 }
                 if matches!(self.bytes.get(start + 2), Some(b'"' | b'\'')) {
                     let q = self.bytes[start + 2];
-                    self.lex_fstring(start, start + 2, q, true, pos, tokens, flags);
+                    self.lex_fstring(
+                        StringStart {
+                            tok_start: start,
+                            quote_pos: start + 2,
+                            quote: q,
+                            raw: true,
+                        },
+                        pos,
+                        tokens,
+                        flags,
+                    );
                     return true;
                 }
             }
             b'r' if matches!(next, Some(b'"' | b'\'' | b'f' | b'#')) => {
                 if matches!(next, Some(b'"' | b'\'')) {
                     let q = next.unwrap();
-                    self.lex_string_or_triple(start, start + 1, q, true, pos, tokens, flags);
+                    self.lex_string_or_triple(
+                        StringStart {
+                            tok_start: start,
+                            quote_pos: start + 1,
+                            quote: q,
+                            raw: true,
+                        },
+                        pos,
+                        tokens,
+                        flags,
+                    );
                     return true;
                 }
                 if next == Some(b'f') && matches!(self.bytes.get(start + 2), Some(b'"' | b'\'')) {
                     let q = self.bytes[start + 2];
-                    self.lex_fstring(start, start + 2, q, true, pos, tokens, flags);
+                    self.lex_fstring(
+                        StringStart {
+                            tok_start: start,
+                            quote_pos: start + 2,
+                            quote: q,
+                            raw: true,
+                        },
+                        pos,
+                        tokens,
+                        flags,
+                    );
                     return true;
                 }
                 if next == Some(b'#') {
@@ -1777,17 +1835,19 @@ impl<'a, 'd> Lexer<'a, 'd> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn lex_string_or_triple(
         &mut self,
-        tok_start: usize,
-        q_pos: usize,
-        quote: u8,
-        raw: bool,
+        start: StringStart,
         pos: &mut usize,
         tokens: &mut Vec<Token>,
         flags: &mut u32,
     ) {
+        let StringStart {
+            tok_start,
+            quote_pos: q_pos,
+            quote,
+            raw,
+        } = start;
         let is_triple =
             self.bytes.get(q_pos + 1) == Some(&quote) && self.bytes.get(q_pos + 2) == Some(&quote);
 
@@ -1966,17 +2026,19 @@ impl<'a, 'd> Lexer<'a, 'd> {
         *flags = (*flags & KEEP_GROUP_HEADER_MASK) | FLAG_CAN_END_EXPR;
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn lex_fstring(
         &mut self,
-        prefix_start: usize,
-        quote_pos: usize,
-        quote: u8,
-        raw: bool,
+        start: StringStart,
         pos: &mut usize,
         tokens: &mut Vec<Token>,
         flags: &mut u32,
     ) {
+        let StringStart {
+            tok_start: prefix_start,
+            quote_pos,
+            quote,
+            raw,
+        } = start;
         let multiline = self.bytes.get(quote_pos + 1) == Some(&quote)
             && self.bytes.get(quote_pos + 2) == Some(&quote);
         let delim_len = if multiline { 3 } else { 1 };
@@ -2234,7 +2296,17 @@ impl<'a, 'd> Lexer<'a, 'd> {
                 *flags = (*flags & KEEP_GROUP_HEADER_MASK) | FLAG_CAN_END_EXPR;
             }
             b'"' | b'\'' => {
-                self.lex_string_or_triple(start, start, b, false, pos, tokens, flags);
+                self.lex_string_or_triple(
+                    StringStart {
+                        tok_start: start,
+                        quote_pos: start,
+                        quote: b,
+                        raw: false,
+                    },
+                    pos,
+                    tokens,
+                    flags,
+                );
             }
             b'(' => {
                 *pos = start + 1;

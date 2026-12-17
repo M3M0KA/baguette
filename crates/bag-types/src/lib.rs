@@ -1,4 +1,4 @@
-//! Bidirectional static type inference and checking for Baguette (Lane C).
+//! Bidirectional static type inference and checking for Baguette.
 //!
 //! Performs call-graph SCC parameter/return/field inference, automatic generalization with
 //! inferred trait bounds, `raises` / `T?` checking, and `.bagi` signature extraction.
@@ -69,7 +69,7 @@ pub struct EnumTypeInfo {
 }
 
 /// Inferred static types and resolution side-tables produced by [`typecheck`] and consumed by
-/// `bag-lower` (Lane D).
+/// `bag-lower`.
 #[derive(Clone, Debug, Default)]
 pub struct TypedModule {
     /// Static type of every expression node.

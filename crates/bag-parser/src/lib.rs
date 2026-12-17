@@ -1,4 +1,4 @@
-//! Baguette recursive-descent + Pratt parser (Lane B).
+//! Baguette recursive-descent + Pratt parser.
 //!
 //! Consumes style-agnostic tokens from `bag-lexer` and builds an arena-allocated [`Module`] AST.
 

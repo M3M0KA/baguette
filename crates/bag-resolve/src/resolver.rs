@@ -327,9 +327,7 @@ impl<'a> Resolver<'a> {
             .alloc_def(name, Some(sym), kind, parent, vis.is_pub(), span)
     }
 
-    // =========================================================================
     // Pass 1: Item Collection
-    // =========================================================================
 
     fn collect_item(&mut self, item_id: ItemId, is_top_level: bool) {
         let item = self.arena.item(item_id);
@@ -752,9 +750,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    // =========================================================================
     // Pass 2: Full Item & Body Resolution
-    // =========================================================================
 
     fn resolve_item(&mut self, item_id: ItemId) {
         let item = self.arena.item(item_id);
@@ -1011,9 +1007,7 @@ impl<'a> Resolver<'a> {
         self.bind_value_checked(param.name, pid, param.span);
     }
 
-    // =========================================================================
     // Blocks & Statements
-    // =========================================================================
 
     fn resolve_block(&mut self, block: &Block) {
         self.push_scope(ScopeKind::Block);
@@ -1246,9 +1240,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    // =========================================================================
     // Expressions
-    // =========================================================================
 
     fn resolve_expr(&mut self, expr_id: ExprId) {
         let expr = self.arena.expr(expr_id);
@@ -1536,9 +1528,7 @@ impl<'a> Resolver<'a> {
         self.emit_unresolved("path", &path_str, span);
     }
 
-    // =========================================================================
     // Patterns
-    // =========================================================================
 
     fn resolve_pattern(&mut self, pat_id: PatternId, is_match: bool) {
         self.resolve_pattern_inner(pat_id, is_match, None);
@@ -1716,9 +1706,7 @@ impl<'a> Resolver<'a> {
         self.emit_unresolved("variant pattern", &path_str, span);
     }
 
-    // =========================================================================
     // Types
-    // =========================================================================
 
     fn resolve_type(&mut self, ty_id: TypeId) {
         let ty = self.arena.ty(ty_id);
