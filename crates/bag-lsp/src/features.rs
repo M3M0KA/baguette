@@ -41,9 +41,7 @@ const SYMBOL_TYPE_PARAMETER: u32 = 26;
 // LSP InlayHintKind::Type = 1.
 const INLAY_HINT_TYPE: u32 = 1;
 
-// ============================================================================
 // Hover (`textDocument/hover`)
-// ============================================================================
 
 /// Computes a Markdown hover card at `pos`, or `None` if nothing hoverable is under the cursor.
 pub fn hover(doc: &AnalyzedDocument, pos: LspPosition) -> Option<JsonValue> {
@@ -618,9 +616,7 @@ fn smart_ptr_in_type(ty: &BirType) -> Option<SmartPtrKind> {
     }
 }
 
-// ============================================================================
 // Inlay Hints (`textDocument/inlayHint`)
-// ============================================================================
 
 /// Computes LSP inlay hints (unannotated params, return types, locals, struct fields, consts).
 pub fn inlay_hints(doc: &AnalyzedDocument, range: Option<LspRange>) -> Vec<JsonValue> {
@@ -1150,9 +1146,7 @@ fn format_local_inlay_label(
         .map(|ty| format!(": {}", format_type(ty)))
 }
 
-// ============================================================================
 // Go-to-Definition (`textDocument/definition`)
-// ============================================================================
 
 /// Resolves the definition [`Location`] for the reference under `pos`.
 pub fn goto_definition(doc: &AnalyzedDocument, pos: LspPosition) -> Option<JsonValue> {
@@ -1218,9 +1212,7 @@ fn find_definition_target(doc: &AnalyzedDocument, offset: u32) -> Option<DefId> 
     best.map(|(_, _, d)| d)
 }
 
-// ============================================================================
 // Document Symbols (`textDocument/documentSymbol`)
-// ============================================================================
 
 /// Returns hierarchical LSP `DocumentSymbol` objects for all declarations in `doc`.
 pub fn document_symbols(doc: &AnalyzedDocument) -> Vec<JsonValue> {
@@ -1454,9 +1446,7 @@ fn format_ast_type_brief(doc: &AnalyzedDocument, type_id: TypeId) -> String {
     }
 }
 
-// ============================================================================
 // Formatting (`textDocument/formatting`)
-// ============================================================================
 
 /// Formats `doc` via `bag_fmt::format_source` and returns a full-document `TextEdit` if changed.
 pub fn format_document(doc: &AnalyzedDocument, options: Option<&JsonValue>) -> Vec<JsonValue> {
@@ -1483,9 +1473,7 @@ pub fn format_document(doc: &AnalyzedDocument, options: Option<&JsonValue>) -> V
     ])]
 }
 
-// ============================================================================
 // Shared lookup & span helpers
-// ============================================================================
 
 enum FieldOrMethodHit {
     Method {
@@ -1781,9 +1769,7 @@ fn find_fn_params_rparen_end(source: &str, decl: &FnDecl) -> Option<u32> {
     None
 }
 
-// ============================================================================
-// Async/Await, StdRegistry, Operator Overload & Cross-Module Helpers (M7)
-// ============================================================================
+// Async/Await, StdRegistry, Operator Overload & Cross-Module Helpers
 
 fn format_async_future_return(ret_ty: &BirType, err_ty: Option<&BirType>) -> String {
     let output = match err_ty {
@@ -2148,9 +2134,7 @@ fn format_std_module_member(reg: &StdRegistry, module: &str, item: &str) -> Opti
     None
 }
 
-// ============================================================================
-// Cross-Module Go-to-Definition & Hover (M7)
-// ============================================================================
+// Cross-Module Go-to-Definition & Hover
 
 struct ExternalTarget<'a> {
     ext_doc: &'a ExternalModuleDoc,

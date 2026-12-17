@@ -11,7 +11,7 @@ bag-diag.workspace = true
 bag-bir.workspace = true
 
 [dev-dependencies]
-bag-bir-fixtures = { path = "../../tests/bir-fixtures" }
+bag-bir-fixtures.workspace = true
 bag-lexer.workspace = true
 bag-parser.workspace = true
 bag-resolve.workspace = true

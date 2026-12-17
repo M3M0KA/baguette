@@ -2,14 +2,13 @@
 resolver = "2"
 exclude = [".worktrees"]
 members = [
-    # Frozen contract crates (Phase 0)
     "crates/bag-span",
     "crates/bag-diag",
     "crates/bag-token",
     "crates/bag-ast",
     "crates/bag-bir",
     "crates/bag-std-registry",
-    # Parallel lane crates (Lanes A-F)
+    "crates/bag-json",
     "crates/bag-lexer",
     "crates/bag-parser",
     "crates/bag-resolve",
@@ -19,11 +18,9 @@ members = [
     "crates/bag-codegen-rust",
     "crates/bag-diagmap",
     "crates/bag-driver",
-    # M5 parallel lane crates
     "crates/bag-fmt",
     "crates/bag-lsp",
     "crates/bag-codegen-llvm",
-    # Runtime & testing harness
     "runtime/bag-std",
     "crates/bag-spec-runner",
     "tests/bir-fixtures",
@@ -42,6 +39,7 @@ bag-token = { path = "crates/bag-token" }
 bag-ast = { path = "crates/bag-ast" }
 bag-bir = { path = "crates/bag-bir" }
 bag-std-registry = { path = "crates/bag-std-registry" }
+bag-json = { path = "crates/bag-json" }
 bag-lexer = { path = "crates/bag-lexer" }
 bag-parser = { path = "crates/bag-parser" }
 bag-resolve = { path = "crates/bag-resolve" }
@@ -55,6 +53,7 @@ bag-fmt = { path = "crates/bag-fmt" }
 bag-lsp = { path = "crates/bag-lsp" }
 bag-codegen-llvm = { path = "crates/bag-codegen-llvm" }
 bag-std = { path = "runtime/bag-std" }
+bag-bir-fixtures = { path = "tests/bir-fixtures" }
 
 [workspace.lints.clippy]
 all = "warn"

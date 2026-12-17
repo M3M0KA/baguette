@@ -5,7 +5,7 @@
 
 mod analysis;
 mod features;
-mod json;
+pub use bag_json as json;
 mod position;
 mod protocol;
 
@@ -1381,17 +1381,44 @@ def demo() raises IoError:
         );
     }
 
+    struct TempDirGuard {
+        path: std::path::PathBuf,
+    }
+
+    impl TempDirGuard {
+        fn new(prefix: &str) -> Self {
+            static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let unique = format!(
+                "{}_{}_{}_{}",
+                prefix,
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+                count
+            );
+            let path = std::env::temp_dir().join(unique);
+            std::fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
     #[test]
     fn cross_module_goto_definition_and_hover_across_files() {
-        let unique = format!(
-            "bag_lsp_xmod_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        );
-        let root = std::env::temp_dir().join(unique);
+        let guard = TempDirGuard::new("bag_lsp_xmod");
+        let root = guard.path();
         let models_dir = root.join("models");
         std::fs::create_dir_all(&models_dir).unwrap();
 
@@ -1518,9 +1545,6 @@ def main():
             req(8, "shutdown", JsonValue::Null),
             notif("exit", JsonValue::Null),
         ]);
-
-        // Clean up temp dir before assertions so we never leak temp files.
-        let _ = std::fs::remove_dir_all(&root);
 
         // 0. Multi-file analysis produces 0 hard errors.
         let diag_notifs = find_all_diagnostics(&msgs);

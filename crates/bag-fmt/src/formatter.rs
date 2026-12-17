@@ -24,18 +24,21 @@ pub(crate) struct Formatter<'a> {
     w: Writer,
 }
 
+pub(crate) struct FormatterConfig {
+    pub(crate) detected_style: BlockStyle,
+    pub(crate) target_style: BlockStyle,
+    pub(crate) indent_width: usize,
+    pub(crate) use_tabs: bool,
+    pub(crate) emit_style_pragma: bool,
+}
+
 impl<'a> Formatter<'a> {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         source: &'a str,
         tokens: &'a [Token],
         arena: &'a AstArena,
         trivia: &'a Trivia,
-        detected_style: BlockStyle,
-        target_style: BlockStyle,
-        indent_width: usize,
-        use_tabs: bool,
-        emit_style_pragma: bool,
+        config: FormatterConfig,
     ) -> Self {
         Self {
             source,
@@ -43,10 +46,10 @@ impl<'a> Formatter<'a> {
             arena,
             trivia,
             cursor: CommentCursor::new(&trivia.comments),
-            detected_style,
-            target_style,
-            emit_style_pragma,
-            w: Writer::new(indent_width, use_tabs, source.len()),
+            detected_style: config.detected_style,
+            target_style: config.target_style,
+            emit_style_pragma: config.emit_style_pragma,
+            w: Writer::new(config.indent_width, config.use_tabs, source.len()),
         }
     }
 
@@ -289,9 +292,7 @@ impl<'a> Formatter<'a> {
         }
     }
 
-    // =========================================================================
     // Items
-    // =========================================================================
 
     fn format_item(&mut self, item_id: ItemId) {
         let item = self.arena.item(item_id).clone();
@@ -900,9 +901,7 @@ impl<'a> Formatter<'a> {
         }
     }
 
-    // =========================================================================
     // Blocks & Statements
-    // =========================================================================
 
     fn format_block(&mut self, block: &Block, header_indent: usize) {
         let is_inline_single = block.stmts.len() == 1
@@ -1346,9 +1345,7 @@ impl<'a> Formatter<'a> {
         }
     }
 
-    // =========================================================================
     // Types
-    // =========================================================================
 
     fn format_type(&mut self, ty_id: TypeId) {
         let ty = self.arena.ty(ty_id).clone();
@@ -1436,9 +1433,7 @@ impl<'a> Formatter<'a> {
         }
     }
 
-    // =========================================================================
     // Patterns
-    // =========================================================================
 
     fn format_pattern(&mut self, pat_id: PatternId) {
         let pat = self.arena.pattern(pat_id).clone();
@@ -1525,9 +1520,7 @@ impl<'a> Formatter<'a> {
         self.format_pattern(fp.pattern);
     }
 
-    // =========================================================================
     // Expressions
-    // =========================================================================
 
     fn format_expr(&mut self, expr_id: ExprId) {
         self.format_expr_prec(expr_id, 0);
