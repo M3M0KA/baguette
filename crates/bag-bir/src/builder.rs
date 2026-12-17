@@ -1,5 +1,5 @@
 //! Ergonomic builder helpers for constructing [`BirModule`] and [`BirFn`] instances by hand
-//! (in `bag-lower`, `tests/bir-fixtures`, and Lane D/E unit tests).
+//! (in `bag-lower`, `tests/bir-fixtures`, and unit tests).
 
 use bag_span::{FileId, Span};
 
@@ -243,8 +243,6 @@ impl FnBuilder {
         self.func
     }
 }
-
-// --- Concise expression constructors ---
 
 pub fn expr_i32(v: i32) -> BirExpr {
     BirExpr::new(BirExprKind::Lit(BirLit::Int(v as i128)), BirType::I32, Span::dummy())

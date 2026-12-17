@@ -15,10 +15,6 @@ use crate::{
     OwnershipConfig,
 };
 
-// ============================================================================
-// Phase 1: Recursive Types -> `Box<T>` / `Option<Box<T>>`
-// ============================================================================
-
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 enum TypeNode {
     Struct(StructId),
@@ -640,10 +636,6 @@ fn rewrite_expr_for_box_fields(
         | BirExprKind::InlineRust { .. } => {}
     }
 }
-
-// ============================================================================
-// Phase 2A: Cross-Thread Sharing (`Spawn`) -> `Arc` / `ArcMutex` / `ArcRwLock`
-// ============================================================================
 
 #[derive(Default, Debug)]
 struct SpawnLocalStats {
@@ -1759,10 +1751,6 @@ fn local_has_explicit_wrap(stmts: &[BirStmt], target: LocalId) -> bool {
     false
 }
 
-// ============================================================================
-// Phase 2B: Single-Thread Multi-Ownership -> `Rc` / `RcRefCell`
-// ============================================================================
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum SharedFieldSlot {
     Struct(StructId, String),
@@ -2386,7 +2374,7 @@ fn scan_expr_single_thread(
     }
 }
 
-/// Quick local check used during Phase 2B before Phase 3 finishes: does `func` directly mutate
+/// Quick local check used before borrow modes finish: does `func` directly mutate
 /// its `self` parameter?
 fn fn_mutates_self(func: &BirFn) -> bool {
     let Some(self_param) = func.params.iter().find(|p| p.is_self) else {
@@ -2452,10 +2440,6 @@ fn expr_mutates_local(expr: &BirExpr, target: LocalId) -> bool {
         _ => false,
     }
 }
-
-// ============================================================================
-// Shared Rewriters for Wrapped Locals & Upgraded Rc Struct/Enum Fields
-// ============================================================================
 
 fn rewrite_stmts_for_wrapped_locals(
     stmts: &mut [BirStmt],

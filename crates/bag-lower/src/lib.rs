@@ -1,4 +1,4 @@
-//! AST + typed metadata lowering to Baguette IR (BIR) (Lane D).
+//! AST + typed metadata lowering to Baguette IR (BIR).
 //!
 //! Converts `(Module, AstArena, ResolvedModule, TypedModule)` into an unannotated [`BirModule`]
 //! with canonical BIR IDs, lowered consts/structs/enums/protocols/impls/functions/methods,
@@ -36,9 +36,9 @@ pub fn lower(
     module: &Module,
     resolved: &ResolvedModule,
     typed: &TypedModule,
-    diags: &mut DiagnosticBag,
+    _diags: &mut DiagnosticBag,
 ) -> BirModule {
-    let mut lowerer = Lowerer::new(module_name, module.file, arena, resolved, typed, diags);
+    let mut lowerer = Lowerer::new(module_name, module.file, arena, resolved, typed);
 
     // Pass 1: Pre-register all declarations (structs, enums, protocols, impls, functions, methods,
     // type aliases) and assign canonical BIR IDs so forward & mutual references resolve cleanly.
@@ -89,8 +89,6 @@ pub(crate) struct Lowerer<'a> {
     pub arena: &'a AstArena,
     pub resolved: &'a ResolvedModule,
     pub typed: &'a TypedModule,
-    #[allow(dead_code)]
-    pub diags: &'a mut DiagnosticBag,
     pub bir: BirModule,
 
     pub def_to_struct: HashMap<DefId, StructId>,
@@ -122,13 +120,11 @@ impl<'a> Lowerer<'a> {
         arena: &'a AstArena,
         resolved: &'a ResolvedModule,
         typed: &'a TypedModule,
-        diags: &'a mut DiagnosticBag,
     ) -> Self {
         Self {
             arena,
             resolved,
             typed,
-            diags,
             bir: BirModule::new(module_name, file),
             def_to_struct: HashMap::new(),
             name_to_struct: HashMap::new(),

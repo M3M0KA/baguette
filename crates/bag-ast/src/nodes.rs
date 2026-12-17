@@ -222,10 +222,6 @@ pub struct ImportItem {
     pub span: Span,
 }
 
-// ============================================================================
-// Type expressions
-// ============================================================================
-
 /// Syntactic type annotation node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeExpr {
@@ -268,10 +264,6 @@ pub enum TypeKind {
     Error,
 }
 
-// ============================================================================
-// Patterns
-// ============================================================================
-
 /// Pattern used in `match`, `for`, and destructuring assignments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pattern {
@@ -309,10 +301,6 @@ pub struct FieldPattern {
     pub pattern: PatternId,
     pub span: Span,
 }
-
-// ============================================================================
-// Statements
-// ============================================================================
 
 /// Statement inside a [`Block`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -428,10 +416,6 @@ pub struct WithItem {
     pub binding: Option<Symbol>,
     pub span: Span,
 }
-
-// ============================================================================
-// Expressions
-// ============================================================================
 
 /// Literal value stored with raw interned text for lossless range/type checking.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]

@@ -168,7 +168,7 @@ impl ModuleSigTable {
     }
 }
 
-/// Phase 5: Runs backward liveness and rewrites every function in `module` with explicit
+/// Runs backward liveness and rewrites every function in `module` with explicit
 /// `Copy`/`Move`/`Borrow`/`MutBorrow`/`Clone` annotations and `L0001` diagnostics.
 pub(crate) fn rewrite_ownership(
     module: &mut BirModule,
@@ -479,9 +479,8 @@ impl<'a> FnRewriter<'a> {
                 body,
             } => {
                 // Decide borrow vs move on `iter`:
-                // Per Lane E (`bag-codegen-rust`) alignment (#29), `BirStmtKind::For` emits
-                // `&`/`&mut` directly from `by_ref`, so we MUST NOT also wrap `iter` in
-                // `BirExprKind::Borrow` when `by_ref == BorrowMode::SharedRef`!
+                // `BirStmtKind::For` emits `&`/`&mut` directly from `by_ref`, so we MUST NOT
+                // also wrap `iter` in `BirExprKind::Borrow` when `by_ref == BorrowMode::SharedRef`!
                 // - Owned non-Copy local live after loop or loop-outer -> `by_ref = SharedRef`,
                 //   `iter` kept as bare `Local(lid)` (codegen emits `for x in &xs`).
                 // - Already-borrowed `SharedRef` param -> `by_ref = Owned` (avoid `&&xs`),
@@ -1420,19 +1419,13 @@ impl<'a> FnRewriter<'a> {
             if occurrences.len() < 2 {
                 continue;
             }
-            let has_mut = occurrences.iter().any(|(_, m)| *m == BorrowMode::MutRef);
             let has_owned = occurrences.iter().any(|(_, m)| *m == BorrowMode::Owned);
             let has_shared = occurrences.iter().any(|(_, m)| *m == BorrowMode::SharedRef);
 
-            if has_mut {
+            if let Some(first_mut_slot) = occurrences.iter().find_map(|&(i, m)| (m == BorrowMode::MutRef).then_some(i)) {
                 // Keep the FIRST `MutRef` slot targeting the original variable so mutations take
                 // effect on it; clone all other conflicting slots (`SharedRef`, extra `MutRef`,
                 // or `Owned`) into hoisted temporaries!
-                let first_mut_slot = occurrences
-                    .iter()
-                    .find(|(_, m)| *m == BorrowMode::MutRef)
-                    .map(|(i, _)| *i)
-                    .unwrap();
                 for &(slot, _) in occurrences {
                     if slot != first_mut_slot {
                         conflict_clone_slots.insert(slot);
